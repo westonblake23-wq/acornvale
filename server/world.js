@@ -142,41 +142,74 @@ function nearElite(mob, elite) {
     && Math.abs((mob.y + mob.h / 2) - (elite.y + elite.h / 2)) < 100;
 }
 
-function routeFor(map) {
-  const floorY = Math.max(...map.platforms.map((platform) => platform.y));
-  const floors = map.platforms.filter((platform) => Math.abs(platform.y - floorY) < 4).sort((a, b) => a.x - b.x);
-  const points = [];
-  const seen = new Set();
-  function push(x, feet) {
-    const prev = points[points.length - 1];
-    if (prev && Math.abs(prev.x - x) < 12 && Math.abs(prev.feet - feet) < 8) return;
-    points.push({ x, feet });
-  }
-  function visit(platform) {
-    const id = `${platform.x}:${platform.y}`;
-    if (seen.has(id)) return;
-    seen.add(id);
-    push(Math.min(platform.x + 48, platform.x + platform.w - 30), platform.y);
-    const ups = map.ladders.filter((ladder) => (
-      Math.abs(ladder.y + ladder.h - platform.y) < 12
-      && ladderMid(ladder) >= platform.x - 4
-      && ladderMid(ladder) <= platform.x + platform.w + 4
-    )).sort((a, b) => a.x - b.x);
-    for (const ladder of ups) {
-      const top = map.platforms.find((next) => (
-        next !== platform
-        && Math.abs(next.y - ladder.y) < 12
-        && ladderMid(ladder) >= next.x - 4
-        && ladderMid(ladder) <= next.x + next.w + 4
-      ));
-      push(ladderMid(ladder), ladder.y);
-      if (top) visit(top);
-      push(ladderMid(ladder), platform.y);
+function platformAt(map, x, feet) {
+  let best = -1;
+  let score = 48;
+  map.platforms.forEach((platform, index) => {
+    if (x < platform.x - 10 || x > platform.x + platform.w + 10) return;
+    const dy = Math.abs(platform.y - feet);
+    if (dy < score) {
+      score = dy;
+      best = index;
     }
-    push(platform.x + platform.w - 30, platform.y);
+  });
+  return best;
+}
+
+function buildGraph(map) {
+  const count = map.platforms.length;
+  const adj = Array.from({ length: count }, () => []);
+  for (let i = 0; i < count; i += 1) {
+    for (let j = i + 1; j < count; j += 1) {
+      const a = map.platforms[i];
+      const b = map.platforms[j];
+      if (Math.abs(a.y - b.y) > 30) continue;
+      const gap = a.x + a.w < b.x ? b.x - (a.x + a.w) : b.x + b.w < a.x ? a.x - (b.x + b.w) : 0;
+      if (gap > 6 && gap < 140) {
+        adj[i].push({ to: j, kind: "jump", dir: b.x >= a.x ? 1 : -1 });
+        adj[j].push({ to: i, kind: "jump", dir: a.x >= b.x ? 1 : -1 });
+      }
+    }
   }
-  for (const floor of floors) visit(floor);
-  return points;
+  map.ladders.forEach((ladder, index) => {
+    const x = ladderMid(ladder);
+    const top = platformAt(map, x, ladder.y);
+    const bottom = platformAt(map, x, ladder.y + ladder.h);
+    if (top < 0 || bottom < 0 || top === bottom) return;
+    adj[bottom].push({ to: top, kind: "ladder", dir: "up", ladder: index, x, feet: ladder.y });
+    adj[top].push({ to: bottom, kind: "ladder", dir: "down", ladder: index, x, feet: ladder.y + ladder.h });
+  });
+  return adj;
+}
+
+function findPath(adj, from, to) {
+  if (from < 0 || to < 0) return null;
+  if (from === to) return [];
+  const prev = new Map([[from, null]]);
+  const queue = [from];
+  while (queue.length) {
+    const current = queue.shift();
+    for (const edge of adj[current]) {
+      if (prev.has(edge.to)) continue;
+      prev.set(edge.to, { from: current, edge });
+      if (edge.to === to) {
+        const path = [];
+        let node = to;
+        while (prev.get(node)) {
+          path.push(prev.get(node).edge);
+          node = prev.get(node).from;
+        }
+        return path.reverse();
+      }
+      queue.push(edge.to);
+    }
+  }
+  return null;
+}
+
+function standingOn(map, body) {
+  if (!body.onGround) return -1;
+  return platformAt(map, centerX(body), feetY(body));
 }
 
 function autoInput(player, mobs, map, zone) {
@@ -200,57 +233,109 @@ function autoInput(player, mobs, map, zone) {
     }
   }
 
-  if (!mem.route) mem.route = routeFor(map);
-  const route = mem.route;
-  if (!route.length) return input;
-  let guard = 0;
-  while (guard < route.length) {
-    const point = route[mem.cursor % route.length];
-    const crowded = underleveled && elite && Math.abs(point.x - (elite.x + elite.w / 2)) < 160
-      && Math.abs(point.feet - (elite.y + elite.h)) < 80;
-    const arrived = body.onGround && Math.abs(cx - point.x) < 30 && Math.abs(feet - point.feet) < 28;
-    if (!crowded && !arrived) break;
-    mem.cursor += 1;
-    mem.stuck = 0;
-    guard += 1;
+  if (mem.graphMap !== map) {
+    mem.graph = buildGraph(map);
+    mem.graphMap = map;
+    mem.order = map.platforms.map((_, index) => index);
+    mem.cursor = 0;
+    mem.path = null;
+    mem.climb = null;
   }
-  const point = route[mem.cursor % route.length];
-  const goalX = point.x;
-  const goalFeet = point.feet;
 
-  if (body.onLadder) {
-    if (goalFeet + 12 < feet) input.up = true;
-    else if (goalFeet - 12 > feet) input.down = true;
-  } else if (!body.onGround) {
-    Object.assign(input, steer(map, body, goalX));
-  } else if (Math.abs(goalFeet - feet) > 24) {
-    const goingUp = goalFeet < feet;
-    const ladders = map.ladders.filter((ladder) => (
-      goingUp
-        ? Math.abs(ladder.y + ladder.h - feet) < 28 && ladder.y < feet - 20
-        : Math.abs(ladder.y - feet) < 28 && ladder.y + ladder.h > feet + 20
-    ));
-    const ladder = ladders.slice().sort((a, b) => Math.abs(ladderMid(a) - goalX) - Math.abs(ladderMid(b) - goalX))[0];
-    const dest = ladder ? ladderMid(ladder) : goalX;
-    if (ladder && Math.abs(cx - dest) <= 14) {
-      if (goingUp) input.up = true;
-      else if (mem.dropped < mem.step) {
-        input.down = true;
-        input.jump = true;
-        mem.dropped = mem.step + 8;
-      } else input.down = true;
-    } else Object.assign(input, steer(map, body, dest));
-  } else {
-    Object.assign(input, steer(map, body, goalX));
+  if (mem.climb) {
+    const moved = Math.abs(body.x - mem.x) + Math.abs(body.y - mem.y);
+    mem.climb.still = moved < 1.5 ? mem.climb.still + 1 : 0;
+    const finished = body.onGround && Math.abs(feet - mem.climb.feet) < 20 && mem.step > mem.climb.started + 2;
+    const expired = mem.step > mem.climb.expire || mem.climb.still > 60;
+    if (finished || expired) {
+      mem.banLadder = mem.climb.ladder;
+      mem.banUntil = mem.step + (finished ? 48 : 70);
+      mem.climb = null;
+      mem.path = null;
+      mem.stuck = 0;
+      if (expired) mem.cursor += 1;
+    } else {
+      if (mem.climb.dir === "down" && !body.onLadder && body.onGround) body.y += 12;
+      input.up = mem.climb.dir === "up";
+      input.down = mem.climb.dir === "down";
+      mem.x = body.x;
+      mem.y = body.y;
+      return input;
+    }
   }
+
+  const here = standingOn(map, body);
+  if (!mem.path || !mem.path.length || mem.pathTo == null) {
+    let guard = 0;
+    while (guard < mem.order.length) {
+      const goal = mem.order[mem.cursor % mem.order.length];
+      const platform = map.platforms[goal];
+      const crowded = underleveled && elite && Math.abs((platform.x + platform.w / 2) - (elite.x + elite.w / 2)) < 150
+        && Math.abs(platform.y - (elite.y + elite.h)) < 70;
+      if (!crowded && goal !== here) {
+        const path = here < 0 ? null : findPath(mem.graph, here, goal);
+        const banned = path && path[0]?.kind === "ladder" && path[0].ladder === mem.banLadder && mem.step < mem.banUntil;
+        if (path && !banned) {
+          mem.path = path;
+          mem.pathTo = goal;
+          break;
+        }
+      }
+      mem.cursor += 1;
+      guard += 1;
+    }
+  }
+
+  const edge = mem.path?.[0];
+  let goalX = cx < map.w / 2 ? map.w - 80 : 80;
+  if (edge?.kind === "ladder") {
+    goalX = edge.x;
+    if (Math.abs(cx - edge.x) <= 12 && (body.onGround || body.onLadder)) {
+      if (edge.dir === "down" && body.onGround) body.y += 12;
+      mem.climb = {
+        dir: edge.dir,
+        ladder: edge.ladder,
+        feet: edge.feet,
+        started: mem.step,
+        expire: mem.step + 90,
+        still: 0,
+      };
+      input.up = edge.dir === "up";
+      input.down = edge.dir === "down";
+      mem.path.shift();
+      mem.x = body.x;
+      mem.y = body.y;
+      return input;
+    }
+  } else if (edge?.kind === "jump") {
+    const dest = map.platforms[edge.to];
+    goalX = edge.dir > 0 ? dest.x + 28 : dest.x + dest.w - 28;
+    if (here === edge.to) mem.path.shift();
+  } else if (mem.pathTo != null && here === mem.pathTo) {
+    const dest = map.platforms[mem.pathTo];
+    goalX = dest.x + dest.w / 2;
+    if (Math.abs(cx - goalX) < 36) {
+      mem.cursor += 1;
+      mem.path = null;
+      mem.pathTo = null;
+    }
+  } else if (edge) {
+    const dest = map.platforms[edge.to];
+    goalX = dest.x + Math.min(dest.w - 24, Math.max(24, cx - dest.x));
+    if (here === edge.to) mem.path.shift();
+  }
+
+  if (!body.onGround) Object.assign(input, steer(map, body, goalX));
+  else Object.assign(input, steer(map, body, goalX));
 
   const moved = Math.abs(body.x - mem.x) + Math.abs(body.y - mem.y);
   mem.stuck = moved < 2 ? mem.stuck + 1 : 0;
-  if (mem.stuck > 28) {
+  if (mem.stuck > 62) {
     mem.stuck = 0;
     mem.cursor += 1;
-    const dir = goalX >= cx ? 1 : -1;
-    if (body.onGround && !input.up && !input.down && landingAcross(map, body, dir)) input.jump = true;
+    mem.path = null;
+    mem.pathTo = null;
+    mem.climb = null;
   }
   mem.x = body.x;
   mem.y = body.y;
@@ -358,6 +443,7 @@ function swing(player, mobs, shape, spec, rng, emit, skillName) {
 }
 
 function chooseAttack(player, mobs, manual) {
+  if (player.body?.onLadder && player.autoHunt !== false && !manual.skill && !manual.attack) return null;
   const skill = activeSkill(player);
   if (manual.skill && skill && player.cool.skill <= 0) return "skill";
   if (manual.attack && player.cool.swing <= 0) return "basic";
@@ -387,7 +473,9 @@ function stepMob(mob, players, map, dt, zoneId) {
     const goalX = target ? target.body.x : mob.homeX;
     mob.facing = goalX < mob.x ? -1 : 1;
     mob.x += Math.max(-70, Math.min(70, (goalX - mob.x) * 0.04));
+    mob.x = Math.max(0, Math.min(map.w - mob.w, mob.x));
     mob.y = mob.homeFeet - mob.h + Math.sin(mob.phase + performanceNow(dt)) * 16;
+    if (!Number.isFinite(mob.y) || mob.y > map.h - mob.h || mob.y < -80) mob.y = mob.homeFeet - mob.h;
     mob.phase += dt / 280;
     return;
   }

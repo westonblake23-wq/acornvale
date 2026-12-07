@@ -75,15 +75,47 @@ export function stepBody(body, map, dtMs, input = {}) {
     }
   }
 
+  body.x = clamp(body.x, 0, Math.max(0, map.w - body.w));
   body.fell = false;
-  if (body.y > map.h + 40) {
-    body.x = map.spawn.x;
-    body.y = map.spawn.y;
+  const feet = body.y + body.h;
+  if (!Number.isFinite(body.x) || !Number.isFinite(body.y) || feet > map.h + 8 || body.y < -120) {
+    const safe = nearestStand(map, body);
+    body.x = safe.x;
+    body.y = safe.y;
     body.vx = 0;
     body.vy = 0;
+    body.onGround = true;
+    body.onLadder = false;
     body.fell = true;
   }
   return body;
+}
+
+function clamp(value, min, max) {
+  if (!Number.isFinite(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function nearestStand(map, body) {
+  const width = body.w || 26;
+  const height = body.h || 40;
+  const x = clamp(body.x, 0, Math.max(0, map.w - width));
+  const cx = x + width / 2;
+  let best = null;
+  let score = Infinity;
+  for (const platform of map.platforms) {
+    if (cx < platform.x - 4 || cx > platform.x + platform.w + 4) continue;
+    const dy = platform.y - (body.y + height);
+    const penalty = dy < -8 ? 800 : 0;
+    const next = Math.abs(dy) + penalty;
+    if (next < score) {
+      score = next;
+      best = platform;
+    }
+  }
+  if (!best) return { x: map.spawn.x, y: map.spawn.y };
+  const standX = clamp(x, best.x, Math.max(best.x, best.x + best.w - width));
+  return { x: standX, y: best.y - height };
 }
 
 export function ladderUnder(map, body) {

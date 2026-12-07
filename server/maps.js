@@ -10,10 +10,7 @@ function rope(x, y, h) {
 
 function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns }) {
   const platforms = [
-    plat(0, 486, 440),
-    plat(550, 486, 520),
-    plat(1180, 486, 500),
-    plat(1780, 486, 620),
+    plat(0, 486, 2400),
     plat(160, 372, 250),
     plat(690, 332, 300),
     plat(1140, 360, 230),

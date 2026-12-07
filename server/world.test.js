@@ -1,9 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { stepBody } from "../public/js/physics.js";
+import { ZONE_BY_ID } from "./content.js";
 import { MAPS } from "./maps.js";
-import { choosePath, createPlayer, upgradeSkill, viewCombatant } from "./sim.js";
+import { choosePath, createPlayer, derive, upgradeSkill, viewCombatant } from "./sim.js";
 import { attackTargets, resetWorlds, stepZones, testingSetMobs } from "./world.js";
+
+test("nothing can fall off the map", () => {
+  const map = MAPS.clover;
+  const body = {
+    x: 480, y: 200, vx: 0, vy: 900, w: 26, h: 40, facing: 1,
+    onGround: false, onLadder: false, dropUntil: 0,
+  };
+  for (let i = 0; i < 80; i += 1) stepBody(body, map, 32, {});
+  assert.equal(body.onGround, true);
+  assert.ok(body.y + body.h <= map.h);
+  assert.ok(body.x >= 0 && body.x + body.w <= map.w);
+  body.x = -40;
+  body.y = 10;
+  stepBody(body, map, 32, { left: true });
+  assert.ok(body.x >= 0);
+  body.x = map.w + 50;
+  stepBody(body, map, 32, { right: true });
+  assert.ok(body.x + body.w <= map.w);
+  body.y = Number.NaN;
+  body.x = Number.NaN;
+  stepBody(body, map, 32, {});
+  assert.equal(Number.isFinite(body.x), true);
+  assert.equal(Number.isFinite(body.y), true);
+  assert.ok(body.y + body.h <= map.h);
+});
 
 test("a hero lands on the grove and can jump", () => {
   const map = MAPS.clover;
@@ -219,4 +245,56 @@ test("auto-hunt fires the skill, then basic attacks, and both splash every mob i
   });
   assert.ok(manual.length >= 2);
   assert.equal(player.pose.kind, "attack");
+});
+
+test("auto-hunt climbs every grove without leaving the map or sticking", () => {
+  const zones = ["clover", "orchard", "hollow", "glass", "spire"];
+  const classes = ["warrior", "mage", "archer", "thief"];
+  for (const zoneId of zones) {
+    for (const classId of classes) {
+      resetWorlds();
+      const player = createPlayer(`${classId}-${zoneId}`);
+      choosePath(player, classId);
+      player.level = ZONE_BY_ID.get(zoneId).minLevel;
+      player.hp = derive(player).maxHp;
+      player.zoneId = zoneId;
+      player.body = null;
+      player.autoHunt = true;
+      const grouped = new Map([[zoneId, [player]]]);
+      const map = MAPS[zoneId];
+      let stuck = 0;
+      let maxStuck = 0;
+      let grabs = 0;
+      let finished = 0;
+      let climbing = false;
+      let climbStart = 0;
+      let previous = null;
+      const steps = Math.round(20000 / 32);
+      for (let i = 0; i < steps; i += 1) {
+        const views = stepZones(grouped, 32, () => {});
+        const body = player.body;
+        const entities = [body, ...(views.get(zoneId) || [])];
+        for (const entity of entities) {
+          assert.equal(Number.isFinite(entity.x) && Number.isFinite(entity.y), true, `${zoneId} ${classId} left the numbers`);
+          assert.ok(entity.x >= -1, `${zoneId} ${classId} past the left edge`);
+          assert.ok(!entity.w || entity.x + entity.w <= map.w + 1, `${zoneId} ${classId} past the right edge`);
+          assert.ok(entity.y <= map.h + 2, `${zoneId} ${classId} fell through the floor`);
+        }
+        const moved = previous ? Math.abs(body.x - previous.x) + Math.abs(body.y - previous.y) : 5;
+        if (player.combat?.down > 0 || moved >= 1.5) stuck = 0;
+        else stuck += 1;
+        maxStuck = Math.max(maxStuck, stuck);
+        if (body.onLadder && !climbing) {
+          grabs += 1;
+          climbStart = body.y;
+        }
+        if (!body.onLadder && climbing && body.onGround && Math.abs(body.y - climbStart) > 36) finished += 1;
+        climbing = body.onLadder;
+        previous = { x: body.x, y: body.y };
+      }
+      assert.ok(maxStuck * 32 < 3000, `${zoneId} ${classId} stuck for ${maxStuck * 32}ms`);
+      assert.ok(finished >= 1, `${zoneId} ${classId} never finished a ladder climb`);
+      assert.ok(finished * 2 >= grabs, `${zoneId} ${classId} grabbed ${grabs} ladders but finished ${finished}`);
+    }
+  }
 });
