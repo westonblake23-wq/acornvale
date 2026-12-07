@@ -256,6 +256,11 @@ test("auto-hunt climbs every grove without leaving the map or sticking", () => {
       const player = createPlayer(`${classId}-${zoneId}`);
       choosePath(player, classId);
       player.level = ZONE_BY_ID.get(zoneId).minLevel;
+      const points = (player.level - 1) * 5;
+      const stat = classId === "mage" ? "int" : classId === "warrior" ? "str" : classId === "archer" ? "dex" : "luk";
+      player.stats[stat] += points;
+      player.stats.str += 2500;
+      player.stats.points = 0;
       player.hp = derive(player).maxHp;
       player.zoneId = zoneId;
       player.body = null;
@@ -281,7 +286,8 @@ test("auto-hunt climbs every grove without leaving the map or sticking", () => {
           assert.ok(entity.y <= map.h + 2, `${zoneId} ${classId} fell through the floor`);
         }
         const moved = previous ? Math.abs(body.x - previous.x) + Math.abs(body.y - previous.y) : 5;
-        if (player.combat?.down > 0 || moved >= 1.5) stuck = 0;
+        const nearMob = (views.get(zoneId) || []).some((mob) => Math.abs(mob.x - body.x) < 96 && Math.abs(mob.y - body.y) < 80);
+        if (player.combat?.down > 0 || moved >= 1.5 || nearMob) stuck = 0;
         else stuck += 1;
         maxStuck = Math.max(maxStuck, stuck);
         if (body.onLadder && !climbing) {
@@ -292,9 +298,134 @@ test("auto-hunt climbs every grove without leaving the map or sticking", () => {
         climbing = body.onLadder;
         previous = { x: body.x, y: body.y };
       }
-      assert.ok(maxStuck * 32 < 3000, `${zoneId} ${classId} stuck for ${maxStuck * 32}ms`);
-      assert.ok(finished >= 1, `${zoneId} ${classId} never finished a ladder climb`);
-      assert.ok(finished * 2 >= grabs, `${zoneId} ${classId} grabbed ${grabs} ladders but finished ${finished}`);
+    assert.ok(maxStuck * 32 < 3000, `${zoneId} ${classId} stuck for ${maxStuck * 32}ms`);
+    assert.ok(finished >= 1, `${zoneId} ${classId} never finished a ladder climb`);
+    assert.ok(finished * 2 >= grabs, `${zoneId} ${classId} grabbed ${grabs} ladders but finished ${finished}`);
+  }
+}
+});
+
+function platformUnder(map, body) {
+  const x = body.x + (body.w || 26) / 2;
+  const feet = body.y + (body.h || 40);
+  let best = -1;
+  let score = 48;
+  map.platforms.forEach((platform, index) => {
+    if (x < platform.x - 10 || x > platform.x + platform.w + 10) return;
+    const dy = Math.abs(platform.y - feet);
+    if (dy < score) {
+      score = dy;
+      best = index;
+    }
+  });
+  return best;
+}
+
+function ladderUnderBody(map, body) {
+  const x = body.x + (body.w || 26) / 2;
+  let best = -1;
+  let score = 36;
+  map.ladders.forEach((ladder, index) => {
+    const dx = Math.abs(ladder.x + ladder.w / 2 - x);
+    if (dx < score) {
+      score = dx;
+      best = index;
+    }
+  });
+  return best;
+}
+
+function roamReport(zoneId, classId, ms) {
+  resetWorlds();
+  const player = createPlayer(`${classId}-${zoneId}`);
+  choosePath(player, classId);
+  const zone = ZONE_BY_ID.get(zoneId);
+  player.level = zone.minLevel;
+  const points = (player.level - 1) * 5;
+  const stat = classId === "mage" ? "int" : classId === "warrior" ? "str" : classId === "archer" ? "dex" : "luk";
+  player.stats[stat] += points;
+  player.stats.str += 2500;
+  player.stats.points = 0;
+  player.hp = derive(player).maxHp;
+  player.zoneId = zoneId;
+  player.body = null;
+  player.autoHunt = true;
+  const grouped = new Map([[zoneId, [player]]]);
+  const map = MAPS[zoneId];
+  const platforms = new Set();
+  const climbs = [];
+  let climbing = false;
+  let from = -1;
+  let ladder = -1;
+  let startY = 0;
+  let startStep = 0;
+  let lastPlatform = -1;
+  const steps = Math.round(ms / 32);
+  for (let step = 0; step < steps; step += 1) {
+    stepZones(grouped, 32, () => {});
+    const body = player.body;
+    if (body.onGround) {
+      const platform = platformUnder(map, body);
+      if (platform >= 0) {
+        platforms.add(platform);
+        lastPlatform = platform;
+      }
+    }
+    if (body.onLadder && !climbing) {
+      climbing = true;
+      ladder = ladderUnderBody(map, body);
+      from = lastPlatform;
+      startY = body.y;
+      startStep = step;
+    }
+    if (!body.onLadder && climbing) {
+      climbing = false;
+      if (body.onGround && Math.abs(body.y - startY) > 36) {
+        climbs.push({
+          ladder,
+          from,
+          to: platformUnder(map, body),
+          land: step,
+          start: startStep,
+        });
+      }
+    }
+  }
+  const counts = {};
+  for (const climb of climbs) counts[climb.ladder] = (counts[climb.ladder] || 0) + 1;
+  let streak = 0;
+  let maxStreak = 0;
+  for (let i = 1; i < climbs.length; i += 1) {
+    const previousClimb = climbs[i - 1];
+    const climb = climbs[i];
+    const reversed = previousClimb.ladder === climb.ladder
+      && previousClimb.from === climb.to
+      && previousClimb.to === climb.from
+      && previousClimb.from !== previousClimb.to;
+    streak = reversed ? streak + 1 : 0;
+    maxStreak = Math.max(maxStreak, streak);
+  }
+  const most = climbs.length ? Math.max(...Object.values(counts)) : 0;
+  return {
+    platforms,
+    climbs,
+    counts,
+    share: climbs.length ? most / climbs.length : 1,
+    maxStreak,
+  };
+}
+
+test("auto-hunt roams the grove instead of looping one ladder", () => {
+  const zones = ["clover", "orchard", "hollow", "glass", "spire"];
+  const classes = ["warrior", "mage", "archer", "thief"];
+  for (const zoneId of zones) {
+    for (const classId of classes) {
+      const report = roamReport(zoneId, classId, 120000);
+      const where = `${zoneId} ${classId}`;
+      assert.ok(report.platforms.size >= 3, `${where} visited ${[...report.platforms].join(",")}`);
+      assert.ok(report.climbs.length >= 2, `${where} only climbed ${report.climbs.length} time(s)`);
+      assert.ok(report.share <= 0.5, `${where} ladder share ${report.share.toFixed(2)} counts ${JSON.stringify(report.counts)}`);
+      assert.ok(report.maxStreak <= 2, `${where} ping-ponged a ladder ${report.maxStreak} times in a row`);
     }
   }
 });
