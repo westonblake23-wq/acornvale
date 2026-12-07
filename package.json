@@ -1,0 +1,21 @@
+{
+  "name": "acornvale",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Acornvale — a mobile-first idle RPG with lightweight multiplayer.",
+  "type": "module",
+  "engines": {
+    "node": ">=20 <25"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test --test-concurrency=1",
+    "icons": "node scripts/make-icons.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}

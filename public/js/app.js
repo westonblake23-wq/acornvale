@@ -1,0 +1,841 @@
+import { createStage } from "./render.js";
+import { stepBody } from "./physics.js";
+
+const TOKEN_KEY = "acornvale-token";
+const S = {
+  catalog: null,
+  me: null,
+  monster: null,
+  others: [],
+  here: 1,
+  online: 1,
+  poses: new Map(),
+  floaters: [],
+  lines: ["The grove is waking up."],
+  levelFx: null,
+  shakeAt: 0,
+  popAt: 0,
+  hadMonster: false,
+  weaponRarity: null,
+  skill: null,
+  unread: 0,
+  reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  mobs: [],
+  map: null,
+  body: null,
+  auto: true,
+  bursts: [],
+  cutin: null,
+  speedUntil: 0,
+  inputAt: 0,
+};
+
+const $ = (id) => document.getElementById(id);
+const loginBtn = $("login-btn");
+const loginStatus = $("login-status");
+
+let ws = null;
+let retry = 400;
+let reconnectTimer = null;
+let pending = null;
+
+function el(tag, attrs = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const kid of kids) {
+    if (kid == null || kid === false) continue;
+    node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+
+function fill(node, kids) {
+  node.replaceChildren();
+  for (const kid of kids) if (kid) node.append(kid);
+}
+
+function fmt(n) {
+  return Math.floor(Number(n) || 0).toLocaleString("en-US");
+}
+
+function classOf(id) {
+  return S.catalog?.classes.find((row) => row.id === id) || null;
+}
+
+function zoneOf(id) {
+  return S.catalog?.zones.find((row) => row.id === id) || null;
+}
+
+function toast(message) {
+  if (!message) return;
+  const node = el("div", { class: "toast", text: message });
+  $("toasts").append(node);
+  setTimeout(() => node.remove(), 3200);
+}
+
+function show(name) {
+  $("screen-login").classList.toggle("hidden", name !== "login");
+  $("screen-job").classList.toggle("hidden", name !== "job");
+  $("screen-game").classList.toggle("hidden", name !== "game");
+}
+
+function setConn(live) {
+  const node = $("conn");
+  node.textContent = live ? "Live" : "Reconnecting…";
+  node.classList.toggle("live", live);
+}
+
+function send(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  else {
+    pending = obj;
+    connect();
+  }
+}
+
+function connect() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.addEventListener("open", () => {
+    retry = 400;
+    setConn(true);
+    if (pending) {
+      ws.send(JSON.stringify(pending));
+      pending = null;
+      return;
+    }
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (token) ws.send(JSON.stringify({ t: "resume", token }));
+  });
+  ws.addEventListener("message", (event) => {
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    onMessage(msg);
+  });
+  ws.addEventListener("close", () => {
+    setConn(false);
+    ws = null;
+    if (!$("screen-login").classList.contains("hidden")) loginBtn.disabled = false;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(connect, retry);
+    retry = Math.min(6000, Math.round(retry * 1.6));
+  });
+}
+
+function notePose(name, pose) {
+  if (!name || !pose) return;
+  const prev = S.poses.get(name);
+  if (!prev || prev.seq !== pose.seq) {
+    S.poses.set(name, { seq: pose.seq, kind: pose.kind, at: performance.now() });
+  }
+}
+
+function livePose(name, hp) {
+  const pose = S.poses.get(name);
+  if (hp <= 0) return "down";
+  if (!pose) return "idle";
+  const age = performance.now() - pose.at;
+  if (pose.kind === "down") return age < 800 ? "down" : "idle";
+  if ((pose.kind === "attack" || pose.kind === "skill") && age < 280) return pose.kind;
+  if (pose.kind === "hit" && age < 180) return "hit";
+  return "idle";
+}
+
+function pushLine(text) {
+  S.lines.unshift(text);
+  if (S.lines.length > 3) S.lines.length = 3;
+  $("combat-log").textContent = S.lines.join("\n");
+}
+
+function pushEvent(event) {
+  if (event.type === "hit" && event.who === "foe") {
+    const text = event.skill
+      ? `${event.skill} ${event.crit ? "crits" : "hits"} ${event.name} for ${event.amount}`
+      : `${event.crit ? "Critical! " : ""}You hit ${event.name} for ${event.amount}`;
+    pushLine(text);
+    S.shakeAt = performance.now();
+    S.speedUntil = performance.now() + (event.skill ? 280 : 160);
+    S.bursts.push({ x: event.x || S.body?.x || 80, y: (event.y || S.body?.y || 80) + 10, until: performance.now() + 280 });
+    if (event.skill) {
+      S.cutin = { name: event.skill, color: classOf(S.me?.classId)?.color || "#ff7aa2", until: performance.now() + 700 };
+    }
+    S.floaters.push({
+      x: (event.x || S.body?.x || 80) + (Math.random() * 10 - 5),
+      y: (event.y || S.body?.y || 80) - 8,
+      text: event.crit ? `${event.amount}!` : String(event.amount),
+      color: event.crit ? "#ffe08a" : "#fff8f2",
+      crit: event.crit,
+      born: performance.now(),
+    });
+  } else if (event.type === "hit" && event.who === "you") {
+    pushLine(`${event.name} hits you for ${event.amount}`);
+    S.floaters.push({
+      x: event.x || S.body?.x || 80,
+      y: (event.y || S.body?.y || 80) - 10,
+      text: String(event.amount),
+      color: "#ff8fb3",
+      crit: false,
+      born: performance.now(),
+    });
+  } else if (event.type === "kill") {
+    pushLine(`${event.name} drops. +${event.xp} XP, +${event.gold} gleams`);
+    S.floaters.push({
+      x: 150,
+      y: 168,
+      text: `+${event.gold}`,
+      color: "#ffd56a",
+      crit: false,
+      born: performance.now(),
+    });
+  } else if (event.type === "loot") {
+    pushLine(`Found ${event.name}`);
+  } else if (event.type === "overflow") {
+    pushLine(`${event.name} sold for ${event.gold} gleams`);
+  } else if (event.type === "level") {
+    pushLine(`Level ${event.level}!`);
+    S.levelFx = { level: event.level, until: performance.now() + 1500 };
+    if (!S.reduce && navigator.vibrate) navigator.vibrate(30);
+  } else if (event.type === "down") {
+    pushLine("You stumble and get back up.");
+  }
+}
+
+function updateHud() {
+  const me = S.me;
+  if (!me) return;
+  const hpPct = me.maxHp ? Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100)) : 0;
+  const xpPct = me.xpNext ? Math.max(0, Math.min(100, (me.xp / me.xpNext) * 100)) : 0;
+  $("hp-bar").style.width = `${hpPct}%`;
+  $("xp-bar").style.width = `${xpPct}%`;
+  $("hp-label").textContent = `${fmt(me.hp)} / ${fmt(me.maxHp)} HP`;
+  $("xp-label").textContent = `${fmt(me.xp)} / ${fmt(me.xpNext)} XP`;
+  $("level").textContent = `Lv ${me.level}`;
+  $("gold").textContent = fmt(me.gold);
+  const zone = zoneOf(me.zoneId);
+  $("zone-name").textContent = `${zone?.name || "Acornvale"}${S.here > 1 ? ` · ${S.here} here` : ""}`;
+  const boss = (S.mobs || []).find((mob) => mob.elite);
+  $("stage-wrap").dataset.monster = (S.mobs && S.mobs[0]?.name) || "";
+  $("stage-wrap").dataset.mobs = String((S.mobs || []).length);
+  $("stage-wrap").dataset.boss = boss?.name || "";
+  $("stage-wrap").dataset.auto = S.auto ? "1" : "";
+  $("stage-wrap").dataset.here = String(S.here || 1);
+  const autoBtn = $("btn-auto");
+  if (autoBtn) autoBtn.classList.toggle("on", !!S.auto);
+  const job = classOf(me.classId);
+  $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
+  $("skill-wrap").classList.toggle("hidden", !S.skill);
+  if (S.skill) $("skill-bar").style.width = `${Math.round(S.skill.charge * 100)}%`;
+  for (const button of document.querySelectorAll("[data-price]")) {
+    button.disabled = me.gold < Number(button.dataset.price);
+  }
+  updateDots();
+}
+
+function updateDots() {
+  $("dot-hero").classList.toggle("hidden", !(S.me?.stats?.points > 0));
+  $("dot-skills").classList.toggle("hidden", !(S.me?.skillPoints > 0));
+  $("dot-town").classList.toggle("hidden", S.unread <= 0);
+  $("dot-town").textContent = S.unread > 0 ? String(Math.min(9, S.unread)) : "";
+}
+
+function updatePresence() {
+  const names = S.others.map((hero) => hero.name).filter(Boolean);
+  $("presence").textContent = names.join(", ");
+}
+
+function mood(zone) {
+  if (!S.me) return "";
+  if (S.me.level < zone.minLevel) return "Locked";
+  const power = S.me.derived?.power || 0;
+  if (power >= zone.threat * 1.25) return "Comfortable";
+  if (power >= zone.threat * 0.8) return "Fair fight";
+  return "Harsh";
+}
+
+function statLine(item) {
+  const bits = [];
+  const add = (key, label) => {
+    if (item[key]) bits.push(`${label} +${item[key]}`);
+  };
+  add("atk", "ATK");
+  add("matk", "MAG");
+  add("def", "DEF");
+  add("hp", "HP");
+  add("str", "STR");
+  add("dex", "DEX");
+  add("int", "INT");
+  add("luk", "LUK");
+  if (item.crit) bits.push(`CRIT +${Math.round(item.crit * 100)}%`);
+  if (item.aspd) bits.push(`SPD +${Math.round(item.aspd * 100)}%`);
+  if (item.goldFind) bits.push(`GLEAM +${Math.round(item.goldFind * 100)}%`);
+  return bits.join(" · ");
+}
+
+function sellPrice(item) {
+  const mult = item.rarity === "rare" ? 1.9 : item.rarity === "fine" ? 1.4 : 1;
+  return Math.max(1, Math.round(item.price * mult * 0.4));
+}
+
+function renderHero() {
+  const me = S.me;
+  if (!me?.classId) return;
+  const d = me.derived;
+  const stats = [
+    ["str", "STR"],
+    ["dex", "DEX"],
+    ["int", "INT"],
+    ["luk", "LUK"],
+  ];
+  const root = $("hero-body");
+  fill(root, [
+    el("div", { class: "summary" },
+      el("div", {}, el("b", { text: classOf(me.classId)?.title || "" }), el("div", { class: "fine", text: me.tip || "" })),
+      el("div", { class: "power" }, el("div", { class: "fine", text: "Power" }), el("b", { text: fmt(d?.power || 0) })),
+    ),
+    el("div", { class: "derived" },
+      el("span", { text: `ATK ${fmt(d?.atk || 0)}` }),
+      el("span", { text: `MAG ${fmt(d?.matk || 0)}` }),
+      el("span", { text: `DEF ${fmt(d?.def || 0)}` }),
+      el("span", { text: `CRIT ${d?.crit ?? 0}%` }),
+      el("span", { text: `SPD ${(d?.interval / 1000).toFixed(2)}s` }),
+      el("span", { text: `GLEAM +${d?.goldFind || 0}%` }),
+    ),
+    el("div", { class: "points" },
+      el("b", { text: `${me.stats.points} stat points` }),
+      me.stats.points > 1
+        ? el("button", { type: "button", class: "tiny", text: "All into main", onclick: () => send({ t: "stat", stat: me.mainStat, n: me.stats.points }) })
+        : null,
+    ),
+    ...stats.map(([key, label]) => el("div", { class: `stat-row${me.mainStat === key ? " main" : ""}` },
+      el("span", { class: "stat-name", text: label }),
+      el("b", { text: String(me.stats[key]) }),
+      el("button", {
+        type: "button",
+        class: "plus",
+        text: "+",
+        disabled: me.stats.points <= 0,
+        onclick: () => send({ t: "stat", stat: key, n: 1 }),
+      }),
+    )),
+    el("div", { class: "row-actions" },
+      el("button", {
+        type: "button",
+        class: "ghost",
+        text: `Retrain · ${fmt(me.retrainCost)}`,
+        onclick: () => {
+          if (confirm(`Retrain for ${fmt(me.retrainCost)} gleams? Stat points come back.`)) send({ t: "retrain" });
+        },
+      }),
+      el("button", { type: "button", class: "ghost", text: "Sign out", onclick: signOut }),
+    ),
+    el("div", { class: "switch" },
+      el("div", { class: "fine", text: `Switch path · ${fmt(me.switchCost)} gleams, points refunded` }),
+      el("div", { class: "switch-row" },
+        ...S.catalog.classes.filter((job) => job.id !== me.classId).map((job) => el("button", {
+          type: "button",
+          class: "ghost",
+          text: job.name,
+          onclick: () => {
+            if (confirm(`Walk the ${job.name} path for ${fmt(me.switchCost)} gleams?`)) send({ t: "classchange", id: job.id });
+          },
+        })),
+      ),
+    ),
+    el("div", { class: "fine", text: `${fmt(me.lifetimeKills)} foes downed` }),
+  ]);
+}
+
+function renderSkills() {
+  const me = S.me;
+  const root = $("skill-list");
+  if (!me) return;
+  fill(root, [
+    el("div", { class: "points" }, el("b", { text: `${me.skillPoints} skill points` })),
+    ...(me.skills || []).map((skill) => el("article", { class: "card" },
+      el("div", { class: "card-top" },
+        el("b", { text: skill.name }),
+        el("span", { text: `${skill.rank}/${skill.max}` }),
+      ),
+      el("div", { class: "fine", text: skill.desc }),
+      el("div", { text: skill.summary }),
+      skill.next ? el("div", { class: "fine", text: `Next: ${skill.next}` }) : null,
+      el("button", {
+        type: "button",
+        class: "primary slim",
+        text: skill.rank === 0 ? "Learn" : "Upgrade",
+        disabled: me.skillPoints < 1 || skill.rank >= skill.max,
+        onclick: () => send({ t: "skill", id: skill.id }),
+      }),
+    )),
+  ]);
+}
+
+function renderBag() {
+  const me = S.me;
+  if (!me) return;
+  const labels = S.catalog?.slotLabels || {};
+  const gear = $("bag-gear");
+  const shop = $("bag-shop");
+  fill(gear, [
+    el("h3", { text: "Equipped" }),
+    ...(S.catalog?.slots || []).map((slot) => {
+      const item = me.equipment?.[slot];
+      return el("article", { class: "card" },
+        el("div", { class: "card-top" },
+          el("b", { text: labels[slot] || slot }),
+          item ? el("span", { class: `rarity-${item.rarity}`, text: item.name }) : el("span", { class: "fine", text: "Empty" }),
+        ),
+        item ? el("div", { class: "fine", text: statLine(item) }) : null,
+        item ? el("button", { type: "button", class: "ghost slim", text: "Unequip", onclick: () => send({ t: "unequip", slot }) }) : null,
+      );
+    }),
+    el("h3", { text: `Pack ${me.inventory.length}/${S.catalog?.maxInv || 24}` }),
+    me.inventory.length
+      ? null
+      : el("p", { class: "fine", text: "Nothing in the pack yet. Win a fight or visit the shop." }),
+    ...[...me.inventory].sort((a, b) => a.slot.localeCompare(b.slot) || a.name.localeCompare(b.name)).map((item) => el("article", { class: "card" },
+      el("div", { class: "card-top" }, el("b", { class: `rarity-${item.rarity}`, text: item.name })),
+      el("div", { class: "fine", text: statLine(item) }),
+      el("div", { class: "row-actions" },
+        el("button", { type: "button", class: "primary slim", text: "Equip", onclick: () => send({ t: "equip", uid: item.uid }) }),
+        el("button", { type: "button", class: "ghost slim", text: `Sell ${sellPrice(item)}`, onclick: () => send({ t: "sell", uid: item.uid }) }),
+      ),
+    )),
+  ]);
+  const zone = zoneOf(me.zoneId);
+  fill(shop, [
+    el("h3", { text: zone ? `${zone.name} shop` : "Shop" }),
+    el("p", { class: "fine", text: "Gear sold here matches this grove. You can walk back later." }),
+    ...(me.shop || []).map((item) => el("article", { class: "card" },
+      el("div", { class: "card-top" }, el("b", { text: item.name }), el("span", { text: labels[item.slot] || item.slot })),
+      el("div", { class: "fine", text: item.blurb }),
+      el("button", {
+        type: "button",
+        class: "primary slim",
+        "data-price": item.price,
+        text: `Buy · ${fmt(item.price)}`,
+        disabled: me.gold < item.price,
+        onclick: () => send({ t: "buy", id: item.id }),
+      }),
+    )),
+  ]);
+}
+
+function renderWorld() {
+  const me = S.me;
+  if (!me || !S.catalog) return;
+  fill($("zone-list"), S.catalog.zones.map((zone) => {
+    const here = zone.id === me.zoneId;
+    const locked = me.level < zone.minLevel;
+    return el("article", { class: `card zone-card${here ? " here" : ""}` },
+      el("div", { class: "card-top" },
+        el("b", { text: zone.name }),
+        el("span", { text: mood(zone) }),
+      ),
+      el("div", { text: zone.blurb }),
+      el("div", { class: "fine", text: `Lv ${zone.minLevel}+ · ${zone.monster}` }),
+      el("button", {
+        type: "button",
+        class: "primary slim",
+        text: here ? "You are here" : locked ? `Locked · Lv ${zone.minLevel}` : "Travel",
+        disabled: here || locked,
+        onclick: () => send({ t: "zone", id: zone.id }),
+      }),
+    );
+  }));
+}
+
+function renderBoard(board) {
+  if (!board) return;
+  const list = $("board-list");
+  const rows = board.top || [];
+  fill(list, rows.length
+    ? rows.map((row) => el("li", { class: row.name === S.me?.name ? "me" : "" },
+      el("span", { class: "rank", text: String(row.rank) }),
+      el("span", { class: `pip${row.online ? " on" : ""}` }),
+      el("span", { class: "board-name", text: row.name }),
+      el("span", { class: "board-job", text: classOf(row.classId)?.name || "" }),
+      el("b", { text: `Lv ${row.level}` }),
+    ))
+    : [el("li", { class: "fine", text: "No ranked heroes yet." })]);
+  $("board-you").textContent = board.you ? `You are #${board.you.rank}` : "";
+}
+
+function addChat(msg, historical) {
+  const log = $("chat-log");
+  const row = el("div", { class: "chat-line" },
+    el("b", { text: msg.from, style: `color:${classOf(msg.classId)?.color || "#ffd98a"}` }),
+    el("span", { text: ` ${msg.text}` }),
+  );
+  log.append(row);
+  while (log.children.length > 40) log.firstChild.remove();
+  const townOpen = $("panel-social").classList.contains("active") && !$("sub-chat").classList.contains("hidden");
+  if (!historical && !townOpen) {
+    S.unread += 1;
+    updateDots();
+  }
+  log.scrollTop = log.scrollHeight;
+}
+
+function renderChatHistory(rows) {
+  $("chat-log").replaceChildren();
+  for (const row of rows || []) addChat(row, true);
+}
+
+function showAway(off) {
+  const bits = [
+    el("p", { class: "away-time", text: formatAway(off.ms) }),
+    el("p", { text: `+${fmt(off.xp)} XP` }),
+    el("p", { text: `+${fmt(off.gold)} gleams` }),
+    el("p", { text: `${fmt(off.kills)} foes` }),
+  ];
+  if (off.levels > 0) bits.push(el("p", { text: `Level ${off.startLevel} → ${off.endLevel}` }));
+  const found = (off.items || []).slice(0, 6);
+  const total = off.itemCount || (off.items || []).length;
+  if (found.length) {
+    const extra = total - found.length;
+    bits.push(el("p", { class: "fine", text: `Found ${found.map((item) => item.name).join(", ")}${extra > 0 ? ` and ${extra} more` : ""}` }));
+  }
+  if (off.capped) bits.push(el("p", { class: "fine", text: "Only the last 12 hours are counted." }));
+  fill($("away-body"), bits);
+  $("modal").classList.remove("hidden");
+}
+
+function formatAway(ms) {
+  const mins = Math.max(1, Math.round(ms / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h <= 0) return `${m} min`;
+  return `${h}h ${m}m`;
+}
+
+function fillJobs() {
+  fill($("job-grid"), (S.catalog?.classes || []).map((job) => el("button", {
+    type: "button",
+    class: "job",
+    onclick: () => {
+      for (const button of $("job-grid").querySelectorAll("button")) button.disabled = true;
+      send({ t: "class", id: job.id });
+    },
+  },
+    el("i", { class: "swatch", style: `background:${job.color}` }),
+    el("b", { text: job.name }),
+    el("span", { text: job.title }),
+    el("small", { text: job.blurb }),
+  )));
+}
+
+function signOut() {
+  localStorage.removeItem(TOKEN_KEY);
+  pending = null;
+  send({ t: "logout" });
+  S.me = null;
+  show("login");
+  loginBtn.disabled = false;
+}
+
+function applyFull(player) {
+  S.me = player;
+  S.weaponRarity = player.equipment?.weapon?.rarity || null;
+  updateHud();
+  renderHero();
+  renderSkills();
+  renderBag();
+  renderWorld();
+}
+
+function applyTick(msg) {
+  if (!S.me) return;
+  const self = msg.self;
+  S.me.hp = self.hp;
+  S.me.maxHp = self.maxHp;
+  S.me.gold = self.gold;
+  S.me.xp = self.xp;
+  S.me.xpNext = self.xpNext;
+  S.me.level = self.level;
+  S.me.zoneId = self.zoneId;
+  S.monster = self.monster;
+  S.weaponRarity = self.weaponRarity;
+  S.skill = self.skill;
+  S.others = msg.others || [];
+  S.mobs = msg.mobs || [];
+  S.map = S.catalog?.maps?.[self.zoneId] || null;
+  S.here = msg.here || 1;
+  S.online = msg.online || 1;
+  S.auto = self.auto !== false;
+  reconcile(self);
+  notePose(self.name, self.pose);
+  for (const hero of S.others) notePose(hero.name, hero.pose);
+  if (self.monster && !S.hadMonster) S.popAt = performance.now();
+  S.hadMonster = !!self.monster;
+  for (const event of msg.events || []) pushEvent(event);
+  updateHud();
+  updatePresence();
+}
+
+function onWelcome(msg) {
+  $("toasts").replaceChildren();
+  localStorage.setItem(TOKEN_KEY, msg.token);
+  S.catalog = msg.catalog;
+  S.me = msg.player;
+  loginBtn.disabled = false;
+  loginStatus.textContent = "";
+  fillJobs();
+  renderChatHistory(msg.chat || []);
+  renderBoard(msg.board);
+  if (!msg.player.classId) {
+    show("job");
+    return;
+  }
+  show("game");
+  S.auto = msg.player.autoHunt !== false;
+  S.map = msg.catalog?.maps?.[msg.player.zoneId] || null;
+  applyFull(msg.player);
+  pushLine("Your hero stretches, ready for the grove.");
+  sendInput(true);
+  if (msg.offline) showAway(msg.offline);
+}
+
+function onMessage(msg) {
+  if (msg.t === "welcome") onWelcome(msg);
+  else if (msg.t === "full") {
+    applyFull(msg.player);
+    if (msg.board) renderBoard(msg.board);
+    if (msg.player.classId) show("game");
+    for (const button of $("job-grid").querySelectorAll("button")) button.disabled = false;
+  } else if (msg.t === "tick") applyTick(msg);
+  else if (msg.t === "chat") addChat(msg.msg, false);
+  else if (msg.t === "board") renderBoard(msg.board);
+  else if (msg.t === "err") {
+    if (msg.code === "auth") {
+      localStorage.removeItem(TOKEN_KEY);
+      show("login");
+    }
+    loginBtn.disabled = false;
+    for (const button of $("job-grid").querySelectorAll("button")) button.disabled = false;
+    loginStatus.textContent = msg.message || "";
+    toast(msg.message);
+  } else if (msg.t === "kicked" || msg.t === "bye") {
+    if (msg.t === "kicked") {
+      localStorage.removeItem(TOKEN_KEY);
+      toast(msg.message || "Signed in somewhere else.");
+    }
+    show("login");
+    loginBtn.disabled = false;
+  }
+}
+
+function activate(tab) {
+  for (const button of document.querySelectorAll("nav button")) {
+    button.classList.toggle("active", button.dataset.tab === tab);
+  }
+  for (const panel of document.querySelectorAll("#panels .panel")) {
+    panel.classList.toggle("active", panel.id === `panel-${tab}`);
+  }
+  if (tab === "social") {
+    S.unread = 0;
+    updateDots();
+    $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  }
+}
+
+let lastFrame = performance.now();
+const held = { left: false, right: false, up: false, attack: false };
+let jumpQueued = false;
+let skillQueued = false;
+
+function currentInput() {
+  return {
+    left: held.left,
+    right: held.right,
+    up: held.up,
+    down: false,
+    jump: jumpQueued,
+    attack: held.attack,
+    skill: skillQueued,
+    auto: S.auto,
+  };
+}
+
+function sendInput(force) {
+  const now = performance.now();
+  if (!force && now - S.inputAt < 70) return;
+  if (!$("screen-game") || $("screen-game").classList.contains("hidden")) return;
+  S.inputAt = now;
+  const packet = currentInput();
+  jumpQueued = false;
+  skillQueued = false;
+  send({ t: "input", ...packet });
+}
+
+function reconcile(self) {
+  const serverBody = {
+    x: self.x, y: self.y, vx: self.vx, vy: self.vy, facing: self.facing,
+    onGround: self.onGround, onLadder: self.onLadder, w: 26, h: 40, dropUntil: 0,
+  };
+  if (!S.body || S.mapId !== self.zoneId) {
+    S.body = { ...serverBody };
+    S.mapId = self.zoneId;
+    return;
+  }
+  const dx = serverBody.x - S.body.x;
+  const dy = serverBody.y - S.body.y;
+  if (S.auto || dx * dx + dy * dy > 70 * 70) {
+    Object.assign(S.body, serverBody);
+  } else {
+    S.body.x += dx * 0.22;
+    S.body.y += dy * 0.22;
+    S.body.facing = serverBody.facing;
+  }
+}
+
+function heroView(hero, poseName, pos) {
+  const job = classOf(hero.classId);
+  return {
+    name: hero.name,
+    level: hero.level,
+    color: job?.color || "#ff8fb3",
+    hair: job?.hair || "#3a2418",
+    classId: hero.classId,
+    pose: poseName,
+    weaponRarity: hero.weaponRarity,
+    hp: hero.hp,
+    maxHp: hero.maxHp,
+    x: pos?.x ?? hero.x ?? 40,
+    y: pos?.y ?? hero.y ?? 400,
+    facing: pos?.facing ?? hero.facing ?? 1,
+    vx: pos?.vx ?? hero.vx ?? 0,
+    vy: pos?.vy ?? hero.vy ?? 0,
+    onGround: pos?.onGround ?? hero.onGround,
+    onLadder: pos?.onLadder ?? hero.onLadder,
+    bubble: hero.bubble,
+  };
+}
+
+function snapshot() {
+  const now = performance.now();
+  const dt = Math.min(34, now - lastFrame);
+  lastFrame = now;
+  if (S.body && S.map && !S.auto && !$("screen-game").classList.contains("hidden")) {
+    stepBody(S.body, S.map, dt, currentInput());
+  }
+  const me = S.me;
+  const zone = zoneOf(me?.zoneId) || S.catalog?.zones?.[0] || null;
+  const job = classOf(me?.classId);
+  S.bursts = S.bursts.filter((hit) => hit.until > now);
+  return {
+    zone,
+    map: S.map,
+    self: me && job ? heroView(me, livePose(me.name, me.hp), S.body) : null,
+    mobs: S.mobs,
+    others: S.others.map((hero) => heroView(hero, livePose(hero.name, hero.hp))),
+    floaters: S.floaters,
+    bursts: S.bursts,
+    cutin: S.cutin,
+    speedUntil: S.speedUntil,
+    levelFx: S.levelFx,
+    reduce: S.reduce,
+  };
+}
+
+$("login-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  loginStatus.textContent = "Opening the gate…";
+  loginBtn.disabled = true;
+  send({ t: "auth", name: $("name").value.trim(), pin: $("pin").value.trim() });
+});
+
+$("away-ok").addEventListener("click", () => $("modal").classList.add("hidden"));
+
+for (const button of document.querySelectorAll("nav button")) {
+  button.addEventListener("click", () => activate(button.dataset.tab));
+}
+
+for (const button of document.querySelectorAll("[data-sub]")) {
+  button.addEventListener("click", () => {
+    const sub = button.dataset.sub;
+    for (const tab of document.querySelectorAll("[data-sub]")) tab.classList.toggle("active", tab === button);
+    $("sub-chat").classList.toggle("hidden", sub !== "chat");
+    $("sub-board").classList.toggle("hidden", sub !== "board");
+    if (sub === "chat") {
+      S.unread = 0;
+      updateDots();
+    }
+  });
+}
+
+for (const button of document.querySelectorAll("[data-bag]")) {
+  button.addEventListener("click", () => {
+    const bag = button.dataset.bag;
+    for (const tab of document.querySelectorAll("[data-bag]")) tab.classList.toggle("active", tab === button);
+    $("bag-gear").classList.toggle("hidden", bag !== "gear");
+    $("bag-shop").classList.toggle("hidden", bag !== "shop");
+  });
+}
+
+$("chat-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const text = $("chat-input").value;
+  if (!text.trim()) return;
+  send({ t: "chat", text });
+  $("chat-input").value = "";
+});
+
+function hold(id, key) {
+  const node = $(id);
+  if (!node) return;
+  const down = (event) => {
+    event.preventDefault();
+    held[key] = true;
+    sendInput(true);
+  };
+  const up = (event) => {
+    event.preventDefault();
+    held[key] = false;
+    sendInput(true);
+  };
+  node.addEventListener("pointerdown", down);
+  node.addEventListener("pointerup", up);
+  node.addEventListener("pointercancel", up);
+  node.addEventListener("pointerleave", up);
+  node.addEventListener("contextmenu", (event) => event.preventDefault());
+}
+hold("btn-left", "left");
+hold("btn-right", "right");
+hold("btn-up", "up");
+hold("btn-attack", "attack");
+$("btn-jump").addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  jumpQueued = true;
+  sendInput(true);
+});
+$("btn-skill").addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  skillQueued = true;
+  sendInput(true);
+});
+$("btn-auto").addEventListener("click", () => {
+  S.auto = !S.auto;
+  $("btn-auto").classList.toggle("on", S.auto);
+  sendInput(true);
+});
+setInterval(() => sendInput(false), 80);
+
+$("combat-log").textContent = S.lines.join("\n");
+createStage($("stage"), snapshot);
+connect();
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}
