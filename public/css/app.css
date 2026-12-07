@@ -234,6 +234,23 @@ header {
   font-size: 16px;
 }
 #btn-jump { background: linear-gradient(#fff6d4, #ffd56a); color: #3a2a10; }
+.here-count {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  max-width: 46%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: rgba(28, 18, 40, .78);
+  color: #fff8f2;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+}
 .auto-toggle {
   position: absolute;
   top: 8px;

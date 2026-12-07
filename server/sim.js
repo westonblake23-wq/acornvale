@@ -60,12 +60,19 @@ export function createPlayer(displayName) {
   };
 }
 
+function spawnShift(nameKey) {
+  let n = 0;
+  const key = nameKey || "";
+  for (let i = 0; i < key.length; i += 1) n = (n + key.charCodeAt(i) * (i + 1)) % 5;
+  return n * 28;
+}
+
 export function ensureBody(player) {
   const map = MAPS[player.zoneId] || MAPS.clover;
   if (!player.body || player.body.zoneId !== player.zoneId) {
     player.body = {
       zoneId: player.zoneId,
-      x: map.spawn.x,
+      x: map.spawn.x + spawnShift(player.nameKey),
       y: map.spawn.y,
       vx: 0,
       vy: 0,
@@ -785,6 +792,7 @@ export function viewCombatant(player) {
   const skillLeft = player.cool?.skill || 0;
   const swingLeft = player.cool?.swing || 0;
   return {
+    id: player.nameKey,
     name: player.name,
     level: player.level,
     classId: player.classId,

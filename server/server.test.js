@@ -120,6 +120,69 @@ test("two heroes share a grove and a chat", async () => {
   }
 });
 
+test("grove presence shows everyone there and hides other groves", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    const moth = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
+    moth.send({ t: "register", name: "Moth", password: "moth-2468" });
+    await lakai.next((m) => m.t === "welcome");
+    await pip.next((m) => m.t === "welcome");
+    await moth.next((m) => m.t === "welcome");
+    lakai.send({ t: "class", id: "warrior" });
+    pip.send({ t: "class", id: "archer" });
+    moth.send({ t: "class", id: "mage" });
+    await lakai.next((m) => m.t === "full" && m.player.classId === "warrior");
+    await pip.next((m) => m.t === "full" && m.player.classId === "archer");
+    await moth.next((m) => m.t === "full" && m.player.classId === "mage");
+
+    const together = await lakai.next((m) => (
+      m.t === "tick"
+      && m.others.some((o) => o.id === "pip")
+      && m.others.some((o) => o.id === "moth")
+    ));
+    assert.equal(together.here, 3);
+    assert.equal(together.others.some((o) => o.id === "lakai"), false);
+    assert.equal(typeof together.self.x, "number");
+    for (const other of together.others) {
+      assert.equal(other.zoneId, "clover");
+      assert.equal(typeof other.x, "number");
+      assert.equal(typeof other.y, "number");
+      assert.equal(typeof other.facing, "number");
+      assert.equal(typeof other.onGround, "boolean");
+      assert.equal(typeof other.onLadder, "boolean");
+      assert.equal(typeof other.vy, "number");
+      assert.ok(other.classId);
+      assert.ok(other.pose && other.pose.kind);
+      assert.equal(other.id, other.name.toLowerCase());
+    }
+    assert.equal(together.others.find((o) => o.id === "pip").classId, "archer");
+
+    app.store.get("pip").level = 8;
+    pip.send({ t: "zone", id: "orchard" });
+    await pip.next((m) => m.t === "full" && m.player.zoneId === "orchard");
+    const clover = await lakai.next((m) => (
+      m.t === "tick" && m.here === 2 && !m.others.some((o) => o.id === "pip") && m.others.some((o) => o.id === "moth")
+    ));
+    assert.ok(clover.others.every((o) => o.zoneId === "clover"));
+    const alone = await pip.next((m) => m.t === "tick" && m.self.zoneId === "orchard" && m.here === 1);
+    assert.equal(alone.others.length, 0);
+
+    moth.ws.close();
+    const left = await lakai.next((m) => m.t === "tick" && m.here === 1 && !m.others.some((o) => o.id === "moth"));
+    assert.equal(left.others.length, 0);
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("coming back applies offline progress", async () => {
   const dir = await tempDir();
   const app = await start({ port: 0, dataDir: dir });

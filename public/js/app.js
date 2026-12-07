@@ -230,7 +230,9 @@ function updateHud() {
   $("level").textContent = `Lv ${me.level}`;
   $("gold").textContent = fmt(me.gold);
   const zone = zoneOf(me.zoneId);
-  $("zone-name").textContent = `${zone?.name || "Acornvale"}${S.here > 1 ? ` · ${S.here} here` : ""}`;
+  $("zone-name").textContent = zone?.name || "Acornvale";
+  const hereCount = $("here-count");
+  if (hereCount) hereCount.textContent = `Players here: ${S.here || 1}`;
   const boss = (S.mobs || []).find((mob) => mob.elite);
   $("stage-wrap").dataset.monster = (S.mobs && S.mobs[0]?.name) || "";
   $("stage-wrap").dataset.mobs = String((S.mobs || []).length);
@@ -747,6 +749,18 @@ function smoothed(key, x, y, dt, from) {
   return { x: ghost.x, y: ghost.y };
 }
 
+function pruneGhosts(prefix, live) {
+  for (const key of ghosts.keys()) {
+    if (key.startsWith(prefix) && !live.has(key.slice(prefix.length))) ghosts.delete(key);
+  }
+}
+
+function groveMates() {
+  const zone = S.me?.zoneId;
+  const mine = S.me?.name?.toLowerCase();
+  return (S.others || []).filter((hero) => hero.zoneId === zone && hero.id !== mine);
+}
+
 function heroView(hero, poseName, pos) {
   const job = classOf(hero.classId);
   return {
@@ -786,16 +800,20 @@ function snapshot() {
   const zone = zoneOf(me?.zoneId) || S.catalog?.zones?.[0] || null;
   const job = classOf(me?.classId);
   S.bursts = S.bursts.filter((hit) => hit.until > now);
+  const mates = groveMates();
+  const mobs = S.mobs || [];
+  pruneGhosts("hero:", new Set(mates.map((hero) => hero.id || hero.name)));
+  pruneGhosts("mob:", new Set(mobs.map((mob) => mob.id)));
   return {
     zone,
     map: S.map,
     self: me && job ? heroView(me, livePose(me.name, me.hp), S.body) : null,
-    mobs: (S.mobs || []).map((mob) => {
+    mobs: mobs.map((mob) => {
       const ghost = smoothed(`mob:${mob.id}`, mob.x, mob.y, dt);
       return { ...mob, x: ghost.x, y: ghost.y };
     }),
-    others: S.others.map((hero) => {
-      const ghost = smoothed(`hero:${hero.name}`, hero.x, hero.y, dt);
+    others: mates.map((hero) => {
+      const ghost = smoothed(`hero:${hero.id || hero.name}`, hero.x, hero.y, dt);
       return heroView(hero, livePose(hero.name, hero.hp), { ...hero, x: ghost.x, y: ghost.y });
     }),
     floaters: S.floaters,

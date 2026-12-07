@@ -415,7 +415,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       send(socket, {
         t: "tick",
         self: viewCombatant(player),
-        others: zonePlayers.filter((other) => other.nameKey !== key).slice(0, 8).map(viewCombatant),
+        others: zonePlayers.filter((other) => other.nameKey !== key).map(viewCombatant),
         mobs: mobsByZone.get(player.zoneId) || [],
         events: events.get(key) || [],
         online: sockets.size,
