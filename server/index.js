@@ -1,0 +1,456 @@
+import { createServer } from "node:http";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
+import { createStore } from "./store.js";
+import { cleanChat, cleanId, cleanName, cleanPin } from "./validate.js";
+import {
+  allocate,
+  applyOffline,
+  buy,
+  catalog,
+  choosePath,
+  createPlayer,
+  equip,
+  leaderboard,
+  retrain,
+  sell,
+  tick,
+  travel,
+  unequip,
+  upgradeSkill,
+  viewCombatant,
+  viewPlayer,
+} from "./sim.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PUBLIC_DIR = path.join(ROOT, "public");
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".json": "application/json; charset=utf-8",
+  ".woff2": "font/woff2",
+};
+
+const LIMITS = { players: 500, sockets: 200, fails: 12, lockMs: 10 * 60 * 1000 };
+
+function hashPin(pin, salt = randomBytes(16)) {
+  const hash = scryptSync(pin, salt, 32);
+  return { pinSalt: salt.toString("hex"), pinHash: hash.toString("hex") };
+}
+
+function verifyPin(player, pin) {
+  if (!player?.pinSalt || !player?.pinHash) return false;
+  const next = scryptSync(pin, Buffer.from(player.pinSalt, "hex"), 32);
+  const prev = Buffer.from(player.pinHash, "hex");
+  if (next.length !== prev.length) return false;
+  return timingSafeEqual(next, prev);
+}
+
+function setPin(player, pin) {
+  Object.assign(player, hashPin(pin));
+}
+
+function clientIp(req) {
+  if (process.env.TRUST_PROXY === "1") {
+    const forwarded = req.headers["x-forwarded-for"];
+    if (typeof forwarded === "string" && forwarded.length) return forwarded.split(",")[0].trim();
+  }
+  return req.socket.remoteAddress || "local";
+}
+
+function resolvePublic(urlPath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(urlPath.split("?")[0]);
+  } catch {
+    return null;
+  }
+  const rel = decoded === "/" ? "/index.html" : decoded;
+  const full = path.resolve(PUBLIC_DIR, `.${rel}`);
+  if (full !== PUBLIC_DIR && !full.startsWith(PUBLIC_DIR + path.sep)) return null;
+  return full;
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(payload);
+}
+
+async function serveStatic(req, res) {
+  if (req.url === "/health") return sendJson(res, 200, { ok: true });
+  const file = resolvePublic(req.url || "/");
+  if (!file) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad path");
+    return;
+  }
+  let info;
+  try {
+    info = await stat(file);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+  if (!info.isFile()) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found");
+    return;
+  }
+  const ext = path.extname(file);
+  const cache = ext === ".html" || ext === ".js" || ext === ".css" ? "no-cache" : "public, max-age=86400";
+  res.writeHead(200, {
+    "Content-Type": TYPES[ext] || "application/octet-stream",
+    "Cache-Control": cache,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy":
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'",
+  });
+  createReadStream(file).pipe(res);
+}
+
+function send(ws, message) {
+  if (ws.readyState === 1) ws.send(JSON.stringify(message));
+}
+
+export async function start({ port = 0, dataDir } = {}) {
+  const store = await createStore(dataDir);
+  const sessions = new Map();
+  const sockets = new Map();
+  const fails = new Map();
+  const events = new Map();
+  let lastTick = Date.now();
+
+  const server = createServer((req, res) => {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { Allow: "GET, HEAD" });
+      res.end("Method not allowed");
+      return;
+    }
+    void serveStatic(req, res);
+  });
+  const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 4000 });
+
+  function boardFor(extraKey) {
+    const online = new Set(sockets.keys());
+    if (extraKey) online.add(extraKey);
+    return leaderboard(store.all(), online, extraKey || null);
+  }
+
+  function welcome(ws, player, token, offline) {
+    send(ws, {
+      t: "welcome",
+      token,
+      player: viewPlayer(player),
+      offline,
+      chat: store.chat(),
+      board: boardFor(player.nameKey),
+      catalog: catalog(),
+    });
+  }
+
+  function bind(ws, player, token) {
+    if (ws.playerKey && ws.playerKey !== player.nameKey && sockets.get(ws.playerKey) === ws) {
+      sockets.delete(ws.playerKey);
+    }
+    ws.playerKey = player.nameKey;
+    ws.token = token;
+    sockets.set(player.nameKey, ws);
+  }
+
+  function kick(nameKey, message) {
+    const old = sockets.get(nameKey);
+    if (!old) return;
+    sockets.delete(nameKey);
+    send(old, { t: "kicked", message });
+    old.close();
+  }
+
+  function dropTokens(nameKey) {
+    for (const [token, key] of sessions) {
+      if (key === nameKey) sessions.delete(token);
+    }
+  }
+
+  function issueToken(nameKey) {
+    dropTokens(nameKey);
+    const token = randomBytes(24).toString("hex");
+    sessions.set(token, nameKey);
+    return token;
+  }
+
+  function locked(ip, nameKey) {
+    const rec = fails.get(`${ip}|${nameKey}`);
+    if (!rec) return false;
+    if (Date.now() - rec.at > LIMITS.lockMs) {
+      fails.delete(`${ip}|${nameKey}`);
+      return false;
+    }
+    return rec.n >= LIMITS.fails;
+  }
+
+  function markFail(ip, nameKey) {
+    const id = `${ip}|${nameKey}`;
+    const rec = fails.get(id) || { n: 0, at: Date.now() };
+    if (Date.now() - rec.at > LIMITS.lockMs) {
+      rec.n = 0;
+      rec.at = Date.now();
+    }
+    rec.n += 1;
+    fails.set(id, rec);
+  }
+
+  function enter(ws, player) {
+    kick(player.nameKey, "Signed in on another screen.");
+    const offline = applyOffline(player, Date.now());
+    const token = issueToken(player.nameKey);
+    bind(ws, player, token);
+    welcome(ws, player, token, offline);
+    void store.flush();
+  }
+
+  function login(ws, msg) {
+    const name = cleanName(msg.name);
+    const pin = cleanPin(msg.pin);
+    if (!name) return send(ws, { t: "err", message: "Use 2–16 letters, numbers, or underscores." });
+    if (!pin) return send(ws, { t: "err", message: "PIN needs to be 4 digits. Leading zeros count, so type it as text." });
+    const key = name.toLowerCase();
+    if (locked(ws.ip, key)) {
+      return send(ws, { t: "err", message: "Too many tries from here. Wait a few minutes." });
+    }
+    let player = store.get(key);
+    if (!player) {
+      if (store.count() >= LIMITS.players) return send(ws, { t: "err", message: "The vale is full right now." });
+      player = createPlayer(name);
+      setPin(player, pin);
+      store.upsert(player);
+    } else if (!verifyPin(player, pin)) {
+      markFail(ws.ip, key);
+      return send(ws, { t: "err", message: "Wrong PIN for that hero." });
+    }
+    fails.delete(`${ws.ip}|${key}`);
+    enter(ws, player);
+  }
+
+  function resume(ws, token) {
+    if (typeof token !== "string" || token.length > 80) {
+      return send(ws, { t: "err", code: "auth", message: "That session faded. Sign in again." });
+    }
+    const key = sessions.get(token);
+    const player = key ? store.get(key) : null;
+    if (!player) return send(ws, { t: "err", code: "auth", message: "That session faded. Sign in again." });
+    kick(key, "Reconnected on another screen.");
+    const offline = applyOffline(player, Date.now());
+    bind(ws, player, token);
+    welcome(ws, player, token, offline);
+    void store.flush();
+  }
+
+  function must(ws) {
+    if (!ws.playerKey) return null;
+    const player = store.get(ws.playerKey);
+    if (!player || sockets.get(player.nameKey) !== ws) return null;
+    return player;
+  }
+
+  function act(ws, fn) {
+    const player = must(ws);
+    if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
+    if (!player.classId) return send(ws, { t: "err", message: "Pick a path first." });
+    const result = fn(player);
+    if (!result.ok) return send(ws, { t: "err", message: result.error });
+    player._dirty = true;
+    send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+    store.markDirty();
+  }
+
+  function onChat(ws, text) {
+    const player = must(ws);
+    if (!player?.classId) return;
+    const clean = cleanChat(text);
+    if (!clean) return;
+    const now = Date.now();
+    if (now - (player._chatAt || 0) < 700) {
+      return send(ws, { t: "err", message: "Easy — give the grove a second." });
+    }
+    player._chatAt = now;
+    player.bubble = { text: clean, until: now + 5000 };
+    const message = { from: player.name, text: clean, at: now, zoneId: player.zoneId, classId: player.classId };
+    store.addChat(message);
+    for (const socket of sockets.values()) send(socket, { t: "chat", msg: message });
+  }
+
+  function handle(ws, msg) {
+    if (!msg || typeof msg !== "object" || typeof msg.t !== "string") return;
+    if (msg.t === "auth") return login(ws, msg);
+    if (msg.t === "resume") return resume(ws, msg.token);
+    if (msg.t === "logout") {
+      if (ws.token) sessions.delete(ws.token);
+      if (ws.playerKey && sockets.get(ws.playerKey) === ws) {
+        const player = store.get(ws.playerKey);
+        if (player) player.lastSimAt = Date.now();
+        sockets.delete(ws.playerKey);
+      }
+      ws.playerKey = null;
+      ws.token = null;
+      send(ws, { t: "bye" });
+      void store.flush();
+      return;
+    }
+    if (msg.t === "class" || msg.t === "classchange") {
+      const player = must(ws);
+      if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
+      const id = cleanId(msg.id);
+      if (!id) return send(ws, { t: "err", message: "Unknown path." });
+      const result = choosePath(player, id);
+      if (!result.ok) return send(ws, { t: "err", message: result.error });
+      send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+      void store.flush();
+      return;
+    }
+    if (msg.t === "stat") return act(ws, (player) => allocate(player, msg.stat, Number(msg.n)));
+    if (msg.t === "skill") return act(ws, (player) => upgradeSkill(player, cleanId(msg.id) || ""));
+    if (msg.t === "buy") return act(ws, (player) => buy(player, cleanId(msg.id) || ""));
+    if (msg.t === "sell") return act(ws, (player) => sell(player, cleanId(msg.uid) || ""));
+    if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));
+    if (msg.t === "unequip") return act(ws, (player) => unequip(player, typeof msg.slot === "string" ? msg.slot : ""));
+    if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));
+    if (msg.t === "retrain") return act(ws, (player) => retrain(player));
+    if (msg.t === "chat") return onChat(ws, msg.text);
+  }
+
+  wss.on("connection", (ws, req) => {
+    if (sockets.size >= LIMITS.sockets) {
+      ws.close(1013, "full");
+      return;
+    }
+    ws.ip = clientIp(req);
+    ws.on("message", (data, isBinary) => {
+      if (isBinary || data.length > 4000) return;
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      try {
+        handle(ws, msg);
+      } catch (error) {
+        console.error(error);
+        send(ws, { t: "err", message: "Something went sideways." });
+      }
+    });
+    ws.on("close", () => {
+      const key = ws.playerKey;
+      if (!key || sockets.get(key) !== ws) return;
+      sockets.delete(key);
+      const player = store.get(key);
+      if (player) player.lastSimAt = Date.now();
+      void store.flush();
+    });
+  });
+
+  const combatTimer = setInterval(() => {
+    const now = Date.now();
+    const dt = Math.max(16, Math.min(2000, now - lastTick));
+    lastTick = now;
+    const byZone = new Map();
+    for (const key of sockets.keys()) {
+      const player = store.get(key);
+      if (!player?.classId) continue;
+      const bucket = byZone.get(player.zoneId) || [];
+      bucket.push(player);
+      byZone.set(player.zoneId, bucket);
+      const bucketEvents = [];
+      tick(player, dt, Math.random, (event) => {
+        bucketEvents.push(event);
+        if (event.type === "level" || event.type === "loot" || event.type === "overflow") player._dirty = true;
+      });
+      if (bucketEvents.length > 12) bucketEvents.splice(0, bucketEvents.length - 12);
+      events.set(key, bucketEvents);
+      player.lastSimAt = now;
+    }
+    for (const [key, socket] of sockets) {
+      const player = store.get(key);
+      if (!player?.classId) continue;
+      const zonePlayers = byZone.get(player.zoneId) || [];
+      send(socket, {
+        t: "tick",
+        self: viewCombatant(player),
+        others: zonePlayers.filter((other) => other.nameKey !== key).slice(0, 8).map(viewCombatant),
+        events: events.get(key) || [],
+        online: sockets.size,
+        here: zonePlayers.length,
+      });
+      if (player._dirty) {
+        player._dirty = false;
+        send(socket, { t: "full", player: viewPlayer(player) });
+      }
+    }
+    events.clear();
+    if (sockets.size) store.markDirty();
+  }, 100);
+
+  const boardTimer = setInterval(() => {
+    if (!sockets.size) return;
+    for (const [key, socket] of sockets) {
+      send(socket, { t: "board", board: boardFor(key) });
+    }
+  }, 2000);
+
+  await new Promise((resolve) => server.listen(port, "0.0.0.0", resolve));
+  const actualPort = server.address().port;
+
+  async function close() {
+    clearInterval(combatTimer);
+    clearInterval(boardTimer);
+    for (const socket of sockets.values()) socket.terminate();
+    sockets.clear();
+    wss.close();
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1000);
+      server.close(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+      server.closeAllConnections?.();
+    });
+    await store.flush();
+  }
+
+  return { server, port: actualPort, close, store };
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const dataDir = process.env.DATA_DIR || path.join(ROOT, "data");
+  const port = Number(process.env.PORT) || 8787;
+  const app = await start({ port, dataDir });
+  console.log("Acornvale is ready");
+  console.log(`  Local:   http://localhost:${app.port}`);
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const net of list || []) {
+      if (net.family === "IPv4" && !net.internal) console.log(`  Network: http://${net.address}:${app.port}`);
+    }
+  }
+  const shutdown = () => {
+    app.close().then(() => process.exit(0)).catch(() => process.exit(1));
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}

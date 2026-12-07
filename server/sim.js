@@ -1,0 +1,766 @@
+import { randomBytes } from "node:crypto";
+import {
+  CLASSES,
+  CLASS_SKILLS,
+  ITEM_BY_ID,
+  MAX_INV,
+  MAX_LEVEL,
+  OFFLINE_CAP_MS,
+  RARITY,
+  SLOTS,
+  ZONE_BY_ID,
+  ZONES,
+  catalog,
+  statLine,
+  xpToNext,
+} from "./content.js";
+
+const ACTIVE = { warrior: "cleave", mage: "arc", archer: "volley", thief: "stab" };
+const STAT_KEYS = ["str", "dex", "int", "luk"];
+
+const ok = (extra = {}) => ({ ok: true, ...extra });
+const fail = (error) => ({ ok: false, error });
+
+export function freshCombat() {
+  return {
+    monster: null,
+    attackAcc: 0,
+    skillAcc: 0,
+    monsterAcc: 0,
+    respawn: 250,
+    down: 0,
+  };
+}
+
+export function createPlayer(displayName) {
+  return {
+    name: displayName,
+    nameKey: displayName.toLowerCase(),
+    createdAt: Date.now(),
+    lastSimAt: Date.now(),
+    classId: null,
+    level: 1,
+    xp: 0,
+    gold: 15,
+    stats: { str: 4, dex: 4, int: 4, luk: 4, points: 0 },
+    skills: {},
+    skillPoints: 1,
+    equipment: { weapon: null, hat: null, top: null, shoes: null, charm: null },
+    inventory: [],
+    zoneId: "clover",
+    hp: 1,
+    combat: freshCombat(),
+    lifetime: { kills: 0 },
+    pose: { kind: "idle", seq: 0, at: Date.now() },
+    bubble: null,
+  };
+}
+
+export function normalize(player) {
+  player.stats ||= { str: 4, dex: 4, int: 4, luk: 4, points: 0 };
+  player.skills ||= {};
+  player.equipment ||= { weapon: null, hat: null, top: null, shoes: null, charm: null };
+  for (const slot of SLOTS) {
+    if (!(slot in player.equipment)) player.equipment[slot] = null;
+  }
+  player.inventory ||= [];
+  player.combat ||= freshCombat();
+  player.lifetime ||= { kills: 0 };
+  player.pose ||= { kind: "idle", seq: 0, at: Date.now() };
+  player.gold = Math.max(0, Math.floor(player.gold || 0));
+  player.level = Math.max(1, Math.floor(player.level || 1));
+  player.xp = Math.max(0, Math.floor(player.xp || 0));
+  player.skillPoints = Math.max(0, Math.floor(player.skillPoints || 0));
+  if (player.hp == null) player.hp = 1;
+  if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
+  return player;
+}
+
+function setPose(player, kind) {
+  player.pose = { kind, seq: (player.pose?.seq || 0) + 1, at: Date.now() };
+}
+
+function equipBonuses(player) {
+  const bonus = {
+    atk: 0, matk: 0, def: 0, hp: 0,
+    str: 0, dex: 0, int: 0, luk: 0,
+    crit: 0, aspd: 0, goldFind: 0,
+  };
+  for (const slot of SLOTS) {
+    const item = player.equipment[slot];
+    if (!item) continue;
+    for (const key of Object.keys(bonus)) bonus[key] += item[key] || 0;
+  }
+  return bonus;
+}
+
+export function derive(player) {
+  const cls = CLASSES[player.classId];
+  if (!cls) {
+    return {
+      maxHp: 1, atk: 1, matk: 1, def: 0, crit: 0, interval: 1000,
+      goldFind: 0, power: 1, str: 0, dex: 0, int: 0, luk: 0,
+    };
+  }
+  const eq = equipBonuses(player);
+  const skills = player.skills || {};
+  const str = player.stats.str + eq.str;
+  const dex = player.stats.dex + eq.dex;
+  const intel = player.stats.int + eq.int;
+  const luk = player.stats.luk + eq.luk;
+  const level = player.level;
+  const fort = skills.fortitude || 0;
+  const flow = skills.flow || 0;
+  const keen = skills.keen || 0;
+  const pocket = skills.pocket || 0;
+
+  let maxHp;
+  let atk;
+  let matk;
+  let def;
+  let crit;
+  let speed;
+  if (cls.id === "warrior") {
+    maxHp = (120 + level * 16 + str * 6 + eq.hp) * (1 + 0.035 * fort);
+    atk = 8 + str * 1.2 + dex * 0.2 + eq.atk;
+    matk = 3 + intel * 0.25 + eq.matk;
+    def = 3 + str * 0.32 + eq.def + fort;
+    crit = 0.04 + luk * 0.002 + eq.crit;
+    speed = 1 + dex * 0.003 + eq.aspd;
+  } else if (cls.id === "mage") {
+    maxHp = 90 + level * 10 + str * 3 + eq.hp;
+    atk = 4 + str * 0.4 + eq.atk;
+    matk = 8 + intel * 1.35 + luk * 0.1 + eq.matk + flow * 3;
+    def = 1 + str * 0.2 + eq.def;
+    crit = 0.05 + luk * 0.0025 + eq.crit;
+    speed = 1 + dex * 0.003 + eq.aspd;
+  } else if (cls.id === "archer") {
+    maxHp = 100 + level * 12 + str * 4 + eq.hp;
+    atk = 7 + dex * 1.15 + str * 0.25 + eq.atk;
+    matk = 3 + intel * 0.3 + eq.matk;
+    def = 2 + dex * 0.12 + str * 0.15 + eq.def;
+    crit = 0.06 + luk * 0.002 + keen * 0.012 + eq.crit;
+    speed = 1 + dex * 0.004 + keen * 0.02 + eq.aspd;
+  } else {
+    maxHp = 95 + level * 11 + str * 4 + eq.hp;
+    atk = 7 + dex * 0.7 + luk * 0.55 + str * 0.25 + eq.atk;
+    matk = 3 + intel * 0.3 + eq.matk;
+    def = 2 + dex * 0.14 + str * 0.16 + eq.def;
+    crit = 0.1 + luk * 0.004 + pocket * 0.01 + eq.crit;
+    speed = 1 + dex * 0.004 + eq.aspd;
+  }
+  const goldFind = Math.max(0, eq.goldFind + (cls.id === "thief" ? pocket * 0.05 : 0));
+  crit = Math.max(0, Math.min(0.7, crit));
+  const interval = Math.max(300, Math.min(1600, cls.baseInterval / Math.max(0.4, speed)));
+  const offense = cls.id === "mage" ? matk : atk;
+  const power = Math.round(offense * (1 + crit) + def * 1.4 + maxHp / 12);
+  return {
+    maxHp: Math.max(1, Math.round(maxHp)),
+    atk,
+    matk,
+    def,
+    crit,
+    interval,
+    goldFind,
+    power,
+    str,
+    dex,
+    int: intel,
+    luk,
+  };
+}
+
+function skillStats(id, rank) {
+  if (id === "cleave") {
+    return { cd: Math.max(1200, 4300 - rank * 130), hits: [{ mult: 1.45 + rank * 0.12 }] };
+  }
+  if (id === "arc") {
+    return { cd: Math.max(1200, 4800 - rank * 110), hits: [{ mult: 1.7 + rank * 0.13 }] };
+  }
+  if (id === "volley") {
+    const mult = 0.5 + rank * 0.045;
+    return { cd: Math.max(1200, 4500 - rank * 90), hits: [{ mult }, { mult }, { mult }] };
+  }
+  if (id === "stab") {
+    return {
+      cd: Math.max(1200, 3700 - rank * 80),
+      hits: [{ mult: 1.4 + rank * 0.11, critBonus: 0.18 }],
+    };
+  }
+  return null;
+}
+
+function skillBlurb(id, rank) {
+  if (rank <= 0) return "Not learned yet.";
+  if (id === "fortitude") return `+${Math.round(rank * 3.5)}% max HP and +${rank} defense.`;
+  if (id === "flow") return `+${rank * 3} magic power.`;
+  if (id === "keen") return `+${(rank * 1.2).toFixed(1)}% crit and +${rank * 2}% attack speed.`;
+  if (id === "pocket") return `+${rank * 5}% gleams and +${rank}% crit.`;
+  const stats = skillStats(id, rank);
+  const cd = (stats.cd / 1000).toFixed(1);
+  if (id === "cleave") return `Auto swing for ${Math.round(stats.hits[0].mult * 100)}% damage every ${cd}s.`;
+  if (id === "arc") return `A burst for ${Math.round(stats.hits[0].mult * 100)}% magic every ${cd}s.`;
+  if (id === "volley") {
+    return `Three arrows for ${Math.round(stats.hits[0].mult * 100)}% each, every ${cd}s.`;
+  }
+  return `A sly strike for ${Math.round(stats.hits[0].mult * 100)}% with bonus crit, every ${cd}s.`;
+}
+
+export function activeSkill(player) {
+  const id = ACTIVE[player.classId];
+  if (!id) return null;
+  const rank = player.skills[id] || 0;
+  if (rank <= 0) return null;
+  const meta = (CLASS_SKILLS[player.classId] || []).find((skill) => skill.id === id);
+  return { id, name: meta?.name || id, ...skillStats(id, rank) };
+}
+
+export function skillCards(player) {
+  return (CLASS_SKILLS[player.classId] || []).map((skill) => {
+    const rank = player.skills[skill.id] || 0;
+    return {
+      id: skill.id,
+      name: skill.name,
+      kind: skill.kind,
+      desc: skill.desc,
+      rank,
+      max: 10,
+      summary: skillBlurb(skill.id, rank),
+      next: rank < 10 ? skillBlurb(skill.id, rank + 1) : null,
+    };
+  });
+}
+
+function makeUid(rng) {
+  if (!rng) return randomBytes(6).toString("hex");
+  let out = "";
+  for (let i = 0; i < 12; i += 1) out += Math.floor(rng() * 16).toString(16);
+  return out;
+}
+
+export function makeItem(template, rarity, rng) {
+  const info = RARITY[rarity] || RARITY.common;
+  const scale = (value) => (value ? Math.max(1, Math.round(value * info.mult)) : 0);
+  const crit = (template.crit || 0) * (rarity === "rare" ? 1.25 : rarity === "fine" ? 1.1 : 1);
+  return {
+    uid: makeUid(rng),
+    templateId: template.id,
+    name: rarity === "common" ? template.name : `${info.label} ${template.name}`,
+    slot: template.slot,
+    classId: template.classId,
+    rarity,
+    atk: scale(template.atk),
+    matk: scale(template.matk),
+    def: scale(template.def),
+    hp: scale(template.hp),
+    str: template.str || 0,
+    dex: template.dex || 0,
+    int: template.int || 0,
+    luk: template.luk || 0,
+    crit: Math.round(crit * 1000) / 1000,
+    aspd: template.aspd || 0,
+    goldFind: template.goldFind || 0,
+    price: template.price,
+  };
+}
+
+export function sellValue(item) {
+  const mult = RARITY[item.rarity]?.mult || 1;
+  return Math.max(1, Math.round((item.price || 1) * mult * 0.4));
+}
+
+function preserveHp(player, fn) {
+  const before = player.classId ? derive(player).maxHp : player.hp || 1;
+  const ratio = before > 0 ? player.hp / before : 1;
+  const result = fn();
+  if (player.classId) {
+    const after = derive(player).maxHp;
+    player.hp = Math.max(1, Math.min(after, Math.round(ratio * after)));
+  }
+  return result;
+}
+
+export function grantXp(player, amount, emit) {
+  if (amount <= 0 || player.level >= MAX_LEVEL) return 0;
+  player.xp += amount;
+  let gained = 0;
+  while (player.level < MAX_LEVEL && player.xp >= xpToNext(player.level)) {
+    player.xp -= xpToNext(player.level);
+    player.level += 1;
+    player.stats.points += 5;
+    player.skillPoints += 1;
+    gained += 1;
+    emit?.({ type: "level", level: player.level });
+  }
+  if (player.level >= MAX_LEVEL) player.xp = 0;
+  if (gained > 0) player.hp = derive(player).maxHp;
+  return gained;
+}
+
+function spawnMonster(player) {
+  const zone = ZONE_BY_ID.get(player.zoneId) || ZONES[0];
+  const source = zone.monster;
+  player.combat.monster = {
+    kind: source.kind,
+    name: source.name,
+    hp: source.hp,
+    maxHp: source.hp,
+    atk: source.atk,
+    def: source.def,
+    xp: source.xp,
+    gold: source.gold,
+    interval: source.interval,
+  };
+  player.combat.monsterAcc = 0;
+  player.combat.attackAcc = 0;
+}
+
+function rollDamage(player, derived, monster, hit, rng) {
+  const offense = player.classId === "mage" ? derived.matk : derived.atk;
+  const raw = offense * hit.mult * (0.94 + rng() * 0.12);
+  const mitigated = raw - monster.def * 0.35;
+  const chance = Math.min(0.7, derived.crit + (hit.critBonus || 0));
+  const crit = rng() < chance;
+  return { amount: Math.max(1, Math.round(mitigated * (crit ? 1.8 : 1))), crit };
+}
+
+function giveDrop(player, derived, rng, emit) {
+  const zone = ZONE_BY_ID.get(player.zoneId);
+  const table = [];
+  for (const item of ITEM_BY_ID.values()) {
+    if (item.zone === zone.id) table.push(item);
+  }
+  if (!table.length) return;
+  const chance = Math.min(0.42, 0.16 + derived.goldFind * 0.35 + derived.luk * 0.001);
+  if (rng() > chance) return;
+  const template = table[Math.floor(rng() * table.length)];
+  const roll = rng();
+  const rareChance = 0.045 + derived.luk * 0.0008;
+  const fineChance = 0.18;
+  let rarity = "common";
+  if (roll < rareChance) rarity = "rare";
+  else if (roll < rareChance + fineChance) rarity = "fine";
+  const item = makeItem(template, rarity, rng);
+  if (player.inventory.length >= MAX_INV) {
+    const gold = sellValue(item);
+    player.gold += gold;
+    emit?.({ type: "overflow", name: item.name, rarity: item.rarity, gold });
+  } else {
+    player.inventory.push(item);
+    emit?.({ type: "loot", name: item.name, rarity: item.rarity });
+  }
+}
+
+function defeatMonster(player, derived, rng, emit) {
+  const monster = player.combat.monster;
+  const gold = Math.max(1, Math.round(monster.gold * (1 + derived.goldFind)));
+  const xp = monster.xp;
+  const name = monster.name;
+  player.combat.monster = null;
+  player.combat.respawn = 900;
+  player.combat.attackAcc = 0;
+  player.combat.monsterAcc = 0;
+  player.lifetime.kills += 1;
+  player.gold += gold;
+  grantXp(player, xp, emit);
+  const after = derive(player);
+  player.hp = Math.min(after.maxHp, player.hp + Math.round(after.maxHp * 0.08));
+  emit?.({ type: "kill", name, xp, gold, level: player.level });
+  giveDrop(player, after, rng, emit);
+}
+
+function strike(player, derived, hit, rng, emit, skillName) {
+  const monster = player.combat.monster;
+  if (!monster || monster.hp <= 0) return;
+  const damage = rollDamage(player, derived, monster, hit, rng);
+  monster.hp -= damage.amount;
+  setPose(player, skillName ? "skill" : "attack");
+  emit?.({
+    type: "hit",
+    who: "foe",
+    amount: damage.amount,
+    crit: damage.crit,
+    name: monster.name,
+    skill: skillName,
+  });
+  if (monster.hp <= 0) defeatMonster(player, derived, rng, emit);
+}
+
+function monsterStrike(player, derived, rng, emit) {
+  const monster = player.combat.monster;
+  if (!monster) return;
+  const amount = Math.max(1, Math.round((monster.atk - derived.def * 0.42) * (0.92 + rng() * 0.16)));
+  player.hp -= amount;
+  setPose(player, "hit");
+  emit?.({ type: "hit", who: "you", amount, crit: false, name: monster.name, skill: null });
+  if (player.hp <= 0) {
+    player.hp = 0;
+    player.combat.down = 2400;
+    player.combat.monster = null;
+    setPose(player, "down");
+    emit?.({ type: "down" });
+  }
+}
+
+export function tick(player, dt, rng = Math.random, emit = null) {
+  if (!player.classId) return;
+  const combat = player.combat;
+  if (combat.down > 0) {
+    combat.down -= dt;
+    if (combat.down <= 0) {
+      combat.down = 0;
+      player.hp = derive(player).maxHp;
+      combat.monster = null;
+      combat.respawn = 700;
+      setPose(player, "idle");
+    }
+    return;
+  }
+
+  const derived = derive(player);
+  if (player.hp > derived.maxHp) player.hp = derived.maxHp;
+  player.hp = Math.min(derived.maxHp, player.hp + derived.maxHp * 0.012 * (dt / 1000));
+
+  if (!combat.monster) {
+    combat.respawn -= dt;
+    if (combat.respawn <= 0) {
+      spawnMonster(player);
+      emit?.({ type: "spawn", name: combat.monster.name });
+    }
+    return;
+  }
+
+  combat.attackAcc += dt;
+  while (combat.monster && combat.attackAcc >= derived.interval) {
+    combat.attackAcc -= derived.interval;
+    strike(player, derived, { mult: 1 }, rng, emit, null);
+  }
+
+  const skill = activeSkill(player);
+  if (skill && combat.monster) {
+    combat.skillAcc += dt;
+    while (combat.monster && combat.skillAcc >= skill.cd) {
+      combat.skillAcc -= skill.cd;
+      for (const hit of skill.hits) {
+        if (!combat.monster) break;
+        strike(player, derived, hit, rng, emit, skill.name);
+      }
+    }
+  } else if (!skill) {
+    combat.skillAcc = 0;
+  }
+
+  if (!combat.monster) return;
+  combat.monsterAcc += dt;
+  const interval = combat.monster.interval;
+  while (combat.monster && player.hp > 0 && combat.monsterAcc >= interval) {
+    combat.monsterAcc -= interval;
+    monsterStrike(player, derived, rng, emit);
+  }
+}
+
+export function advance(player, ms, rng, emit, step = 200) {
+  let left = Math.max(0, ms);
+  let guard = 0;
+  while (left > 0 && guard < 250000) {
+    const dt = Math.min(step, left);
+    tick(player, dt, rng, emit);
+    left -= dt;
+    guard += 1;
+  }
+}
+
+export function applyOffline(player, now, rng = Math.random) {
+  const elapsed = Math.max(0, now - (player.lastSimAt || now));
+  player.lastSimAt = now;
+  if (!player.classId || elapsed < 8000) return null;
+  const span = Math.min(elapsed, OFFLINE_CAP_MS);
+  const summary = {
+    ms: span,
+    capped: elapsed > OFFLINE_CAP_MS,
+    xp: 0,
+    gold: 0,
+    kills: 0,
+    levels: 0,
+    items: [],
+    itemCount: 0,
+    startLevel: player.level,
+    endLevel: player.level,
+  };
+  const killsBefore = player.lifetime.kills || 0;
+  advance(player, span, rng, (event) => {
+    if (event.type === "kill") {
+      summary.xp += event.xp;
+      summary.gold += event.gold;
+    } else if (event.type === "overflow" || event.type === "loot") {
+      if (event.type === "overflow") summary.gold += event.gold;
+      summary.itemCount += 1;
+      if (summary.items.length < 8) {
+        summary.items.push({
+          name: event.type === "overflow" ? `${event.name} (sold)` : event.name,
+          rarity: event.rarity,
+        });
+      }
+    }
+  }, 200);
+  summary.kills = (player.lifetime.kills || 0) - killsBefore;
+  summary.endLevel = player.level;
+  summary.levels = player.level - summary.startLevel;
+  if (summary.kills <= 0 && summary.xp <= 0 && summary.items.length === 0) return null;
+  return summary;
+}
+
+function refundSkills(player) {
+  let spent = 0;
+  for (const rank of Object.values(player.skills)) spent += rank;
+  player.skillPoints += spent;
+  player.skills = {};
+}
+
+function parkWeapon(player) {
+  const weapon = player.equipment.weapon;
+  if (weapon?.classId && weapon.classId !== player.classId) {
+    player.inventory.push(weapon);
+    player.equipment.weapon = null;
+  }
+}
+
+export function choosePath(player, classId) {
+  const cls = CLASSES[classId];
+  if (!cls) return fail("Unknown path.");
+  if (player.classId === classId) return fail("You already walk that path.");
+  if (player.classId) {
+    const cost = 150 * player.level;
+    if (player.gold < cost) return fail(`Need ${cost} gleams to switch paths.`);
+    player.gold -= cost;
+    refundSkills(player);
+  }
+  const earned = (player.level - 1) * 5;
+  player.classId = classId;
+  player.stats = { ...cls.base, points: earned };
+  parkWeapon(player);
+  player.hp = derive(player).maxHp;
+  player.combat = freshCombat();
+  setPose(player, "idle");
+  return ok();
+}
+
+export function allocate(player, stat, amount) {
+  if (!player.classId) return fail("Pick a path first.");
+  if (!STAT_KEYS.includes(stat)) return fail("Unknown stat.");
+  const n = Math.floor(amount);
+  if (!(n > 0)) return fail("Add at least one point.");
+  const spend = Math.min(n, player.stats.points);
+  if (spend <= 0) return fail("No stat points.");
+  return preserveHp(player, () => {
+    player.stats[stat] += spend;
+    player.stats.points -= spend;
+    return ok();
+  });
+}
+
+export function upgradeSkill(player, skillId) {
+  if (!player.classId) return fail("Pick a path first.");
+  const known = (CLASS_SKILLS[player.classId] || []).some((skill) => skill.id === skillId);
+  if (!known) return fail("That skill isn't on your path.");
+  const rank = player.skills[skillId] || 0;
+  if (rank >= 10) return fail("That skill is maxed.");
+  if (player.skillPoints < 1) return fail("No skill points.");
+  return preserveHp(player, () => {
+    player.skills[skillId] = rank + 1;
+    player.skillPoints -= 1;
+    return ok();
+  });
+}
+
+export function retrain(player) {
+  if (!player.classId) return fail("Pick a path first.");
+  const cost = 50 * player.level;
+  if (player.gold < cost) return fail(`Need ${cost} gleams to retrain.`);
+  const cls = CLASSES[player.classId];
+  player.gold -= cost;
+  const earned = (player.level - 1) * 5;
+  player.stats = { ...cls.base, points: earned };
+  player.hp = derive(player).maxHp;
+  return ok();
+}
+
+export function travel(player, zoneId) {
+  const zone = ZONE_BY_ID.get(zoneId);
+  if (!zone) return fail("Unknown grove.");
+  if (player.level < zone.minLevel) return fail(`Reach level ${zone.minLevel} first.`);
+  if (player.zoneId === zoneId) return ok();
+  player.zoneId = zoneId;
+  player.combat.monster = null;
+  player.combat.respawn = 500;
+  player.combat.attackAcc = 0;
+  player.combat.monsterAcc = 0;
+  player.hp = derive(player).maxHp;
+  setPose(player, "idle");
+  return ok();
+}
+
+export function buy(player, templateId, rng = Math.random) {
+  const template = ITEM_BY_ID.get(templateId);
+  if (!template) return fail("That isn't in the shop.");
+  if (template.zone !== player.zoneId) return fail("That isn't sold in this grove.");
+  if (template.classId && template.classId !== player.classId) return fail("That weapon doesn't fit your path.");
+  if (player.inventory.length >= MAX_INV) return fail("Hands full — sell something first.");
+  if (player.gold < template.price) return fail("Not enough gleams.");
+  player.gold -= template.price;
+  const item = makeItem(template, "common", rng);
+  player.inventory.push(item);
+  return ok({ item });
+}
+
+export function equip(player, uid) {
+  const index = player.inventory.findIndex((item) => item.uid === uid);
+  if (index < 0) return fail("You don't have that.");
+  const item = player.inventory[index];
+  if (!SLOTS.includes(item.slot)) return fail("That doesn't fit anywhere.");
+  if (item.classId && item.classId !== player.classId) return fail("That doesn't fit your path.");
+  return preserveHp(player, () => {
+    player.inventory.splice(index, 1);
+    const previous = player.equipment[item.slot];
+    if (previous) player.inventory.push(previous);
+    player.equipment[item.slot] = item;
+    return ok();
+  });
+}
+
+export function unequip(player, slot) {
+  if (!SLOTS.includes(slot)) return fail("Unknown slot.");
+  const item = player.equipment[slot];
+  if (!item) return fail("Nothing there.");
+  if (player.inventory.length >= MAX_INV) return fail("Hands full — sell something first.");
+  return preserveHp(player, () => {
+    player.equipment[slot] = null;
+    player.inventory.push(item);
+    return ok();
+  });
+}
+
+export function sell(player, uid) {
+  for (const slot of SLOTS) {
+    if (player.equipment[slot]?.uid === uid) return fail("Unequip it before selling.");
+  }
+  const index = player.inventory.findIndex((item) => item.uid === uid);
+  if (index < 0) return fail("You don't have that.");
+  const [item] = player.inventory.splice(index, 1);
+  const gold = sellValue(item);
+  player.gold += gold;
+  return ok({ gold });
+}
+
+function shopFor(player) {
+  const rows = [];
+  for (const item of ITEM_BY_ID.values()) {
+    if (item.zone !== player.zoneId) continue;
+    if (item.classId && item.classId !== player.classId) continue;
+    rows.push({
+      id: item.id,
+      name: item.name,
+      slot: item.slot,
+      price: item.price,
+      classId: item.classId,
+      blurb: statLine(item),
+    });
+  }
+  return rows;
+}
+
+export function viewPlayer(player) {
+  const derived = player.classId ? derive(player) : null;
+  return {
+    name: player.name,
+    classId: player.classId,
+    level: player.level,
+    xp: player.xp,
+    xpNext: xpToNext(player.level),
+    gold: player.gold,
+    zoneId: player.zoneId,
+    hp: Math.max(0, Math.round(player.hp)),
+    maxHp: derived ? derived.maxHp : 1,
+    stats: { ...player.stats },
+    derived: derived
+      ? {
+          atk: Math.round(derived.atk),
+          matk: Math.round(derived.matk),
+          def: Math.round(derived.def),
+          crit: Math.round(derived.crit * 1000) / 10,
+          interval: Math.round(derived.interval),
+          goldFind: Math.round(derived.goldFind * 100),
+          power: derived.power,
+        }
+      : null,
+    skillPoints: player.skillPoints,
+    skills: player.classId ? skillCards(player) : [],
+    equipment: player.equipment,
+    inventory: player.inventory,
+    lifetimeKills: player.lifetime.kills || 0,
+    shop: player.classId ? shopFor(player) : [],
+    mainStat: player.classId ? CLASSES[player.classId].main : null,
+    switchCost: player.classId ? 150 * player.level : 0,
+    retrainCost: player.classId ? 50 * player.level : 0,
+    tip: player.classId ? CLASSES[player.classId].tip : "",
+  };
+}
+
+export function viewCombatant(player) {
+  const derived = derive(player);
+  const monster = player.combat?.monster;
+  const skill = activeSkill(player);
+  return {
+    name: player.name,
+    level: player.level,
+    classId: player.classId,
+    zoneId: player.zoneId,
+    hp: Math.max(0, Math.round(player.hp)),
+    maxHp: derived.maxHp,
+    gold: player.gold,
+    xp: player.xp,
+    xpNext: xpToNext(player.level),
+    pose: player.pose,
+    weaponRarity: player.equipment.weapon?.rarity || null,
+    bubble: player.bubble && player.bubble.until > Date.now() ? player.bubble.text : null,
+    skill: skill
+      ? {
+          name: skill.name,
+          charge: Math.max(0, Math.min(1, (player.combat.skillAcc || 0) / skill.cd)),
+        }
+      : null,
+    monster: monster
+      ? {
+          name: monster.name,
+          kind: monster.kind,
+          hp: Math.max(0, Math.round(monster.hp)),
+          maxHp: monster.maxHp,
+        }
+      : null,
+  };
+}
+
+export function leaderboard(players, onlineKeys, youKey) {
+  const rows = [];
+  for (const player of players) {
+    if (!player.classId) continue;
+    rows.push({
+      name: player.name,
+      nameKey: player.nameKey,
+      level: player.level,
+      xp: player.xp,
+      classId: player.classId,
+      online: onlineKeys.has(player.nameKey),
+    });
+  }
+  rows.sort((a, b) => b.level - a.level || b.xp - a.xp || a.name.localeCompare(b.name));
+  const top = rows.slice(0, 20).map((row, index) => ({ ...row, rank: index + 1 }));
+  const youIndex = rows.findIndex((row) => row.nameKey === youKey);
+  const you = youIndex >= 0 ? { rank: youIndex + 1, level: rows[youIndex].level, xp: rows[youIndex].xp } : null;
+  return {
+    top: top.map(({ nameKey, ...rest }) => rest),
+    you,
+  };
+}
+
+export { catalog, xpToNext };

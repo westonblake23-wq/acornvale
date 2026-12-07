@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#1c2633">
+  <meta name="description" content="Acornvale is a tiny idle realm. Your hero keeps fighting while you are away.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Acornvale">
+  <title>Acornvale</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div id="app">
+    <section id="screen-login" class="screen">
+      <div class="diorama" aria-hidden="true">
+        <div class="sun"></div>
+        <div class="cloud c1"></div>
+        <div class="cloud c2"></div>
+        <div class="hill h1"></div>
+        <div class="hill h2"></div>
+        <div class="ground"></div>
+        <div class="sprite">
+          <div class="ear left"></div>
+          <div class="ear right"></div>
+          <div class="head"></div>
+          <div class="tunic"></div>
+          <div class="blade"></div>
+        </div>
+        <div class="puff"></div>
+      </div>
+      <h1>Acornvale</h1>
+      <p class="tag">A tiny idle realm. Your hero keeps fighting while you live your day.</p>
+      <form id="login-form">
+        <label>Hero name
+          <input id="name" name="name" autocomplete="nickname" maxlength="16" required placeholder="Lakai">
+        </label>
+        <label>4-digit PIN
+          <input id="pin" name="pin" inputmode="numeric" autocomplete="off" pattern="\d{4}" maxlength="4" required placeholder="4 digits">
+        </label>
+        <button id="login-btn" class="primary" type="submit">Enter the vale</button>
+      </form>
+      <p id="login-status" class="status" role="status"></p>
+      <p class="fine">A new name starts a hero. The same name and PIN opens that hero on any phone. The PIN is a simple lock, not a bank vault.</p>
+      <p class="fine">On a phone, use Share, then Add to Home Screen.</p>
+    </section>
+
+    <section id="screen-job" class="screen hidden">
+      <h2>Choose a path</h2>
+      <p class="tag">You can switch later. Stat and skill points come back with you.</p>
+      <div id="job-grid" class="job-grid"></div>
+    </section>
+
+    <section id="screen-game" class="screen hidden">
+      <header>
+        <div class="head-row">
+          <div>
+            <div id="zone-name" class="zone-name">Clover Crossing</div>
+            <div id="who" class="who"></div>
+          </div>
+          <div class="head-right">
+            <div id="level" class="level">Lv 1</div>
+            <div id="gold" class="gold">0</div>
+          </div>
+        </div>
+        <div class="bar xp" aria-hidden="true"><span id="xp-bar"></span></div>
+        <div class="bar hp" aria-hidden="true"><span id="hp-bar"></span></div>
+        <div id="skill-wrap" class="bar skill hidden" aria-hidden="true"><span id="skill-bar"></span></div>
+        <div class="bar-labels">
+          <span id="xp-label"></span>
+          <span id="hp-label"></span>
+        </div>
+      </header>
+      <div id="stage-wrap">
+        <canvas id="stage" width="400" height="250"></canvas>
+        <div id="conn" class="conn">Connecting…</div>
+        <div id="presence" class="sr-only" aria-live="polite"></div>
+      </div>
+      <div id="combat-log" class="combat-log" aria-live="polite"></div>
+      <div id="panels">
+        <section id="panel-hero" class="panel active">
+          <div id="hero-body"></div>
+        </section>
+        <section id="panel-skills" class="panel">
+          <div id="skill-list"></div>
+        </section>
+        <section id="panel-bag" class="panel">
+          <div class="subtabs">
+            <button type="button" data-bag="gear" class="active">Gear</button>
+            <button type="button" data-bag="shop">Shop</button>
+          </div>
+          <div id="bag-gear"></div>
+          <div id="bag-shop" class="hidden"></div>
+        </section>
+        <section id="panel-world" class="panel">
+          <div id="zone-list"></div>
+        </section>
+        <section id="panel-social" class="panel">
+          <div class="subtabs">
+            <button type="button" data-sub="chat" class="active">Chat</button>
+            <button type="button" data-sub="board">Ranks</button>
+          </div>
+          <div id="sub-chat">
+            <div id="chat-log" class="chat-log"></div>
+            <form id="chat-form" class="chat-form">
+              <input id="chat-input" maxlength="140" placeholder="Say hello…" autocomplete="off" enterkeyhint="send">
+              <button type="submit">Send</button>
+            </form>
+          </div>
+          <div id="sub-board" class="hidden">
+            <p id="board-you" class="fine"></p>
+            <ol id="board-list"></ol>
+          </div>
+        </section>
+      </div>
+      <nav>
+        <button type="button" data-tab="hero" class="active">Hero<span id="dot-hero" class="dot hidden"></span></button>
+        <button type="button" data-tab="skills">Skills<span id="dot-skills" class="dot hidden"></span></button>
+        <button type="button" data-tab="bag">Bag</button>
+        <button type="button" data-tab="world">World</button>
+        <button type="button" data-tab="social">Town<span id="dot-town" class="dot hidden"></span></button>
+      </nav>
+    </section>
+
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="away-title">
+      <div class="modal-card">
+        <h2 id="away-title">While you were away</h2>
+        <div id="away-body"></div>
+        <button id="away-ok" class="primary" type="button">Welcome back</button>
+      </div>
+    </div>
+    <div id="toasts" aria-live="polite"></div>
+  </div>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
