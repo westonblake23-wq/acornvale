@@ -77,7 +77,20 @@
         </div>
       </header>
       <div id="stage-wrap">
-        <canvas id="stage" width="400" height="250"></canvas>
+        <canvas id="stage" width="400" height="480"></canvas>
+        <button id="btn-auto" class="auto-toggle on" type="button">Auto</button>
+        <div id="controls">
+          <div class="pad">
+            <button id="btn-left" type="button" aria-label="Move left">◀</button>
+            <button id="btn-right" type="button" aria-label="Move right">▶</button>
+          </div>
+          <div class="acts">
+            <button id="btn-up" type="button">Up</button>
+            <button id="btn-jump" type="button">Jump</button>
+            <button id="btn-skill" type="button">Skill</button>
+            <button id="btn-attack" type="button">Hit</button>
+          </div>
+        </div>
         <div id="conn" class="conn">Connecting…</div>
         <div id="presence" class="sr-only" aria-live="polite"></div>
       </div>

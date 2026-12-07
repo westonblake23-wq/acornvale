@@ -19,13 +19,13 @@ import {
   leaderboard,
   retrain,
   sell,
-  tick,
   travel,
   unequip,
   upgradeSkill,
   viewCombatant,
   viewPlayer,
 } from "./sim.js";
+import { stepZones } from "./world.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -332,6 +332,20 @@ export async function start({ port = 0, dataDir } = {}) {
     if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));
     if (msg.t === "retrain") return act(ws, (player) => retrain(player));
     if (msg.t === "chat") return onChat(ws, msg.text);
+    if (msg.t === "input") {
+      const player = must(ws);
+      if (!player?.classId) return;
+      player.input = {
+        left: !!msg.left,
+        right: !!msg.right,
+        up: !!msg.up,
+        down: !!msg.down,
+        jump: !!msg.jump,
+        attack: !!msg.attack,
+        skill: !!msg.skill,
+      };
+      if (typeof msg.auto === "boolean") player.autoHunt = msg.auto;
+    }
   }
 
   wss.on("connection", (ws, req) => {
@@ -367,7 +381,7 @@ export async function start({ port = 0, dataDir } = {}) {
 
   const combatTimer = setInterval(() => {
     const now = Date.now();
-    const dt = Math.max(16, Math.min(2000, now - lastTick));
+    const dt = Math.max(16, Math.min(80, now - lastTick));
     lastTick = now;
     const byZone = new Map();
     for (const key of sockets.keys()) {
@@ -376,15 +390,15 @@ export async function start({ port = 0, dataDir } = {}) {
       const bucket = byZone.get(player.zoneId) || [];
       bucket.push(player);
       byZone.set(player.zoneId, bucket);
-      const bucketEvents = [];
-      tick(player, dt, Math.random, (event) => {
-        bucketEvents.push(event);
-        if (event.type === "level" || event.type === "loot" || event.type === "overflow") player._dirty = true;
-      });
-      if (bucketEvents.length > 12) bucketEvents.splice(0, bucketEvents.length - 12);
-      events.set(key, bucketEvents);
       player.lastSimAt = now;
     }
+    const mobsByZone = stepZones(byZone, dt, (player, event) => {
+      const bucketEvents = events.get(player.nameKey) || [];
+      bucketEvents.push(event);
+      if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
+      events.set(player.nameKey, bucketEvents);
+      if (event.type === "level" || event.type === "loot" || event.type === "overflow") player._dirty = true;
+    });
     for (const [key, socket] of sockets) {
       const player = store.get(key);
       if (!player?.classId) continue;
@@ -393,6 +407,7 @@ export async function start({ port = 0, dataDir } = {}) {
         t: "tick",
         self: viewCombatant(player),
         others: zonePlayers.filter((other) => other.nameKey !== key).slice(0, 8).map(viewCombatant),
+        mobs: mobsByZone.get(player.zoneId) || [],
         events: events.get(key) || [],
         online: sockets.size,
         here: zonePlayers.length,
@@ -404,7 +419,7 @@ export async function start({ port = 0, dataDir } = {}) {
     }
     events.clear();
     if (sockets.size) store.markDirty();
-  }, 100);
+  }, 50);
 
   const boardTimer = setInterval(() => {
     if (!sockets.size) return;

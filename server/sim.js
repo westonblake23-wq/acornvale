@@ -14,6 +14,7 @@ import {
   statLine,
   xpToNext,
 } from "./content.js";
+import { MAPS } from "./maps.js";
 
 const ACTIVE = { warrior: "cleave", mage: "arc", archer: "volley", thief: "stab" };
 const STAT_KEYS = ["str", "dex", "int", "luk"];
@@ -53,7 +54,32 @@ export function createPlayer(displayName) {
     lifetime: { kills: 0 },
     pose: { kind: "idle", seq: 0, at: Date.now() },
     bubble: null,
+    autoHunt: true,
+    input: {},
+    cool: { swing: 0, skill: 0 },
   };
+}
+
+export function ensureBody(player) {
+  const map = MAPS[player.zoneId] || MAPS.clover;
+  if (!player.body || player.body.zoneId !== player.zoneId) {
+    player.body = {
+      zoneId: player.zoneId,
+      x: map.spawn.x,
+      y: map.spawn.y,
+      vx: 0,
+      vy: 0,
+      w: 26,
+      h: 40,
+      facing: 1,
+      onGround: true,
+      onLadder: false,
+      dropUntil: 0,
+    };
+  }
+  player.cool ||= { swing: 0, skill: 0 };
+  player.input ||= {};
+  if (player.autoHunt == null) player.autoHunt = true;
 }
 
 export function normalize(player) {
@@ -73,6 +99,10 @@ export function normalize(player) {
   player.skillPoints = Math.max(0, Math.floor(player.skillPoints || 0));
   if (player.hp == null) player.hp = 1;
   if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
+  player.input ||= {};
+  player.cool ||= { swing: 0, skill: 0 };
+  if (player.autoHunt == null) player.autoHunt = true;
+  if (player.classId) ensureBody(player);
   return player;
 }
 
@@ -324,14 +354,14 @@ function rollDamage(player, derived, monster, hit, rng) {
   return { amount: Math.max(1, Math.round(mitigated * (crit ? 1.8 : 1))), crit };
 }
 
-function giveDrop(player, derived, rng, emit) {
+function giveDrop(player, derived, rng, emit, bonus = 0) {
   const zone = ZONE_BY_ID.get(player.zoneId);
   const table = [];
   for (const item of ITEM_BY_ID.values()) {
     if (item.zone === zone.id) table.push(item);
   }
   if (!table.length) return;
-  const chance = Math.min(0.42, 0.16 + derived.goldFind * 0.35 + derived.luk * 0.001);
+  const chance = Math.min(0.72, 0.16 + bonus + derived.goldFind * 0.35 + derived.luk * 0.001);
   if (rng() > chance) return;
   const template = table[Math.floor(rng() * table.length)];
   const roll = rng();
@@ -351,22 +381,60 @@ function giveDrop(player, derived, rng, emit) {
   }
 }
 
-function defeatMonster(player, derived, rng, emit) {
-  const monster = player.combat.monster;
-  const gold = Math.max(1, Math.round(monster.gold * (1 + derived.goldFind)));
-  const xp = monster.xp;
-  const name = monster.name;
-  player.combat.monster = null;
-  player.combat.respawn = 900;
-  player.combat.attackAcc = 0;
-  player.combat.monsterAcc = 0;
+export function rewardKill(player, source, rng, emit) {
+  const derived = derive(player);
+  const gold = Math.max(1, Math.round(source.gold * (1 + derived.goldFind)));
+  const xp = source.xp;
   player.lifetime.kills += 1;
   player.gold += gold;
   grantXp(player, xp, emit);
   const after = derive(player);
   player.hp = Math.min(after.maxHp, player.hp + Math.round(after.maxHp * 0.08));
-  emit?.({ type: "kill", name, xp, gold, level: player.level });
-  giveDrop(player, after, rng, emit);
+  emit?.({
+    type: "kill",
+    name: source.name,
+    xp,
+    gold,
+    level: player.level,
+    x: source.x,
+    y: source.y,
+    elite: !!source.elite,
+  });
+  giveDrop(player, after, rng, emit, source.elite ? 0.28 : 0);
+}
+
+export function playerDamage(player, mob, spec, rng) {
+  return rollDamage(player, derive(player), mob, spec, rng);
+}
+
+export function monsterDamage(player, mob, rng) {
+  const derived = derive(player);
+  return Math.max(1, Math.round((mob.atk - derived.def * 0.42) * (0.92 + rng() * 0.16)));
+}
+
+export function sufferHit(player, amount, name, emit) {
+  player.hp -= amount;
+  setPose(player, "hit");
+  emit?.({ type: "hit", who: "you", amount, crit: false, name, skill: null, x: player.body?.x, y: player.body?.y });
+  if (player.hp <= 0) {
+    player.hp = 0;
+    player.combat.down = 2400;
+    player.combat.monster = null;
+    setPose(player, "down");
+    emit?.({ type: "down" });
+    return true;
+  }
+  return false;
+}
+
+function defeatMonster(player, derived, rng, emit) {
+  const monster = player.combat.monster;
+  player.combat.monster = null;
+  player.combat.respawn = 900;
+  player.combat.attackAcc = 0;
+  player.combat.monsterAcc = 0;
+  rewardKill(player, monster, rng, emit);
+  void derived;
 }
 
 function strike(player, derived, hit, rng, emit, skillName) {
@@ -389,17 +457,9 @@ function strike(player, derived, hit, rng, emit, skillName) {
 function monsterStrike(player, derived, rng, emit) {
   const monster = player.combat.monster;
   if (!monster) return;
-  const amount = Math.max(1, Math.round((monster.atk - derived.def * 0.42) * (0.92 + rng() * 0.16)));
-  player.hp -= amount;
-  setPose(player, "hit");
-  emit?.({ type: "hit", who: "you", amount, crit: false, name: monster.name, skill: null });
-  if (player.hp <= 0) {
-    player.hp = 0;
-    player.combat.down = 2400;
-    player.combat.monster = null;
-    setPose(player, "down");
-    emit?.({ type: "down" });
-  }
+  const amount = monsterDamage(player, monster, rng);
+  sufferHit(player, amount, monster.name, emit);
+  void derived;
 }
 
 export function tick(player, dt, rng = Math.random, emit = null) {
@@ -541,6 +601,9 @@ export function choosePath(player, classId) {
   parkWeapon(player);
   player.hp = derive(player).maxHp;
   player.combat = freshCombat();
+  player.body = null;
+  if (player.autoHunt == null) player.autoHunt = true;
+  ensureBody(player);
   setPose(player, "idle");
   return ok();
 }
@@ -596,6 +659,8 @@ export function travel(player, zoneId) {
   player.combat.attackAcc = 0;
   player.combat.monsterAcc = 0;
   player.hp = derive(player).maxHp;
+  player.body = null;
+  ensureBody(player);
   setPose(player, "idle");
   return ok();
 }
@@ -703,6 +768,7 @@ export function viewPlayer(player) {
     switchCost: player.classId ? 150 * player.level : 0,
     retrainCost: player.classId ? 50 * player.level : 0,
     tip: player.classId ? CLASSES[player.classId].tip : "",
+    autoHunt: player.autoHunt !== false,
   };
 }
 
@@ -710,6 +776,10 @@ export function viewCombatant(player) {
   const derived = derive(player);
   const monster = player.combat?.monster;
   const skill = activeSkill(player);
+  if (player.classId) ensureBody(player);
+  const body = player.body;
+  const skillLeft = player.cool?.skill || 0;
+  const swingLeft = player.cool?.swing || 0;
   return {
     name: player.name,
     level: player.level,
@@ -723,12 +793,22 @@ export function viewCombatant(player) {
     pose: player.pose,
     weaponRarity: player.equipment.weapon?.rarity || null,
     bubble: player.bubble && player.bubble.until > Date.now() ? player.bubble.text : null,
+    x: body?.x ?? 40,
+    y: body?.y ?? 400,
+    vx: body?.vx ?? 0,
+    vy: body?.vy ?? 0,
+    facing: body?.facing ?? 1,
+    onGround: !!body?.onGround,
+    onLadder: !!body?.onLadder,
+    auto: player.autoHunt !== false,
     skill: skill
       ? {
           name: skill.name,
-          charge: Math.max(0, Math.min(1, (player.combat.skillAcc || 0) / skill.cd)),
+          charge: Math.max(0, Math.min(1, 1 - skillLeft / skill.cd)),
+          ready: skillLeft <= 0,
         }
       : null,
+    swinging: swingLeft > Math.max(0, (skill ? 0 : derived.interval) - 180),
     monster: monster
       ? {
           name: monster.name,

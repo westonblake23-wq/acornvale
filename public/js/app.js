@@ -1,4 +1,5 @@
 import { createStage } from "./render.js";
+import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
 const S = {
@@ -19,6 +20,14 @@ const S = {
   skill: null,
   unread: 0,
   reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  mobs: [],
+  map: null,
+  body: null,
+  auto: true,
+  bursts: [],
+  cutin: null,
+  speedUntil: 0,
+  inputAt: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -156,21 +165,26 @@ function pushEvent(event) {
       : `${event.crit ? "Critical! " : ""}You hit ${event.name} for ${event.amount}`;
     pushLine(text);
     S.shakeAt = performance.now();
+    S.speedUntil = performance.now() + (event.skill ? 280 : 160);
+    S.bursts.push({ x: event.x || S.body?.x || 80, y: (event.y || S.body?.y || 80) + 10, until: performance.now() + 280 });
+    if (event.skill) {
+      S.cutin = { name: event.skill, color: classOf(S.me?.classId)?.color || "#ff7aa2", until: performance.now() + 700 };
+    }
     S.floaters.push({
-      x: 300 + (Math.random() * 18 - 9),
-      y: 150,
-      text: String(event.amount),
-      color: event.crit ? "#ffe08a" : "#fff8ea",
+      x: (event.x || S.body?.x || 80) + (Math.random() * 10 - 5),
+      y: (event.y || S.body?.y || 80) - 8,
+      text: event.crit ? `${event.amount}!` : String(event.amount),
+      color: event.crit ? "#ffe08a" : "#fff8f2",
       crit: event.crit,
       born: performance.now(),
     });
   } else if (event.type === "hit" && event.who === "you") {
     pushLine(`${event.name} hits you for ${event.amount}`);
     S.floaters.push({
-      x: 112,
-      y: 150,
+      x: event.x || S.body?.x || 80,
+      y: (event.y || S.body?.y || 80) - 10,
       text: String(event.amount),
-      color: "#ff8b93",
+      color: "#ff8fb3",
       crit: false,
       born: performance.now(),
     });
@@ -210,8 +224,14 @@ function updateHud() {
   $("gold").textContent = fmt(me.gold);
   const zone = zoneOf(me.zoneId);
   $("zone-name").textContent = `${zone?.name || "Acornvale"}${S.here > 1 ? ` · ${S.here} here` : ""}`;
-  $("stage-wrap").dataset.monster = S.monster?.name || "";
+  const boss = (S.mobs || []).find((mob) => mob.elite);
+  $("stage-wrap").dataset.monster = (S.mobs && S.mobs[0]?.name) || "";
+  $("stage-wrap").dataset.mobs = String((S.mobs || []).length);
+  $("stage-wrap").dataset.boss = boss?.name || "";
+  $("stage-wrap").dataset.auto = S.auto ? "1" : "";
   $("stage-wrap").dataset.here = String(S.here || 1);
+  const autoBtn = $("btn-auto");
+  if (autoBtn) autoBtn.classList.toggle("on", !!S.auto);
   const job = classOf(me.classId);
   $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
   $("skill-wrap").classList.toggle("hidden", !S.skill);
@@ -549,8 +569,12 @@ function applyTick(msg) {
   S.weaponRarity = self.weaponRarity;
   S.skill = self.skill;
   S.others = msg.others || [];
+  S.mobs = msg.mobs || [];
+  S.map = S.catalog?.maps?.[self.zoneId] || null;
   S.here = msg.here || 1;
   S.online = msg.online || 1;
+  S.auto = self.auto !== false;
+  reconcile(self);
   notePose(self.name, self.pose);
   for (const hero of S.others) notePose(hero.name, hero.pose);
   if (self.monster && !S.hadMonster) S.popAt = performance.now();
@@ -575,8 +599,11 @@ function onWelcome(msg) {
     return;
   }
   show("game");
+  S.auto = msg.player.autoHunt !== false;
+  S.map = msg.catalog?.maps?.[msg.player.zoneId] || null;
   applyFull(msg.player);
   pushLine("Your hero stretches, ready for the grove.");
+  sendInput(true);
   if (msg.offline) showAway(msg.offline);
 }
 
@@ -623,43 +650,101 @@ function activate(tab) {
   }
 }
 
+let lastFrame = performance.now();
+const held = { left: false, right: false, up: false, attack: false };
+let jumpQueued = false;
+let skillQueued = false;
+
+function currentInput() {
+  return {
+    left: held.left,
+    right: held.right,
+    up: held.up,
+    down: false,
+    jump: jumpQueued,
+    attack: held.attack,
+    skill: skillQueued,
+    auto: S.auto,
+  };
+}
+
+function sendInput(force) {
+  const now = performance.now();
+  if (!force && now - S.inputAt < 70) return;
+  if (!$("screen-game") || $("screen-game").classList.contains("hidden")) return;
+  S.inputAt = now;
+  const packet = currentInput();
+  jumpQueued = false;
+  skillQueued = false;
+  send({ t: "input", ...packet });
+}
+
+function reconcile(self) {
+  const serverBody = {
+    x: self.x, y: self.y, vx: self.vx, vy: self.vy, facing: self.facing,
+    onGround: self.onGround, onLadder: self.onLadder, w: 26, h: 40, dropUntil: 0,
+  };
+  if (!S.body || S.mapId !== self.zoneId) {
+    S.body = { ...serverBody };
+    S.mapId = self.zoneId;
+    return;
+  }
+  const dx = serverBody.x - S.body.x;
+  const dy = serverBody.y - S.body.y;
+  if (S.auto || dx * dx + dy * dy > 70 * 70) {
+    Object.assign(S.body, serverBody);
+  } else {
+    S.body.x += dx * 0.22;
+    S.body.y += dy * 0.22;
+    S.body.facing = serverBody.facing;
+  }
+}
+
+function heroView(hero, poseName, pos) {
+  const job = classOf(hero.classId);
+  return {
+    name: hero.name,
+    level: hero.level,
+    color: job?.color || "#ff8fb3",
+    hair: job?.hair || "#3a2418",
+    classId: hero.classId,
+    pose: poseName,
+    weaponRarity: hero.weaponRarity,
+    hp: hero.hp,
+    maxHp: hero.maxHp,
+    x: pos?.x ?? hero.x ?? 40,
+    y: pos?.y ?? hero.y ?? 400,
+    facing: pos?.facing ?? hero.facing ?? 1,
+    vx: pos?.vx ?? hero.vx ?? 0,
+    vy: pos?.vy ?? hero.vy ?? 0,
+    onGround: pos?.onGround ?? hero.onGround,
+    onLadder: pos?.onLadder ?? hero.onLadder,
+    bubble: hero.bubble,
+  };
+}
+
 function snapshot() {
+  const now = performance.now();
+  const dt = Math.min(34, now - lastFrame);
+  lastFrame = now;
+  if (S.body && S.map && !S.auto && !$("screen-game").classList.contains("hidden")) {
+    stepBody(S.body, S.map, dt, currentInput());
+  }
   const me = S.me;
   const zone = zoneOf(me?.zoneId) || S.catalog?.zones?.[0] || null;
   const job = classOf(me?.classId);
+  S.bursts = S.bursts.filter((hit) => hit.until > now);
   return {
     zone,
-    self: me && job ? {
-      name: me.name,
-      level: me.level,
-      color: job.color,
-      hair: job.hair,
-      classId: me.classId,
-      pose: livePose(me.name, me.hp),
-      weaponRarity: S.weaponRarity,
-      hp: me.hp,
-      maxHp: me.maxHp,
-    } : null,
-    monster: S.monster,
-    others: S.others.map((hero) => {
-      const otherJob = classOf(hero.classId);
-      return {
-        name: hero.name,
-        level: hero.level,
-        color: otherJob?.color || "#d5deea",
-        hair: otherJob?.hair || "#333",
-        classId: hero.classId,
-        pose: livePose(hero.name, hero.hp),
-        weaponRarity: hero.weaponRarity,
-        bubble: hero.bubble,
-        hp: hero.hp,
-        maxHp: hero.maxHp,
-      };
-    }),
+    map: S.map,
+    self: me && job ? heroView(me, livePose(me.name, me.hp), S.body) : null,
+    mobs: S.mobs,
+    others: S.others.map((hero) => heroView(hero, livePose(hero.name, hero.hp))),
     floaters: S.floaters,
+    bursts: S.bursts,
+    cutin: S.cutin,
+    speedUntil: S.speedUntil,
     levelFx: S.levelFx,
-    shakeAt: S.shakeAt,
-    popAt: S.popAt,
     reduce: S.reduce,
   };
 }
@@ -706,6 +791,46 @@ $("chat-form").addEventListener("submit", (event) => {
   send({ t: "chat", text });
   $("chat-input").value = "";
 });
+
+function hold(id, key) {
+  const node = $(id);
+  if (!node) return;
+  const down = (event) => {
+    event.preventDefault();
+    held[key] = true;
+    sendInput(true);
+  };
+  const up = (event) => {
+    event.preventDefault();
+    held[key] = false;
+    sendInput(true);
+  };
+  node.addEventListener("pointerdown", down);
+  node.addEventListener("pointerup", up);
+  node.addEventListener("pointercancel", up);
+  node.addEventListener("pointerleave", up);
+  node.addEventListener("contextmenu", (event) => event.preventDefault());
+}
+hold("btn-left", "left");
+hold("btn-right", "right");
+hold("btn-up", "up");
+hold("btn-attack", "attack");
+$("btn-jump").addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  jumpQueued = true;
+  sendInput(true);
+});
+$("btn-skill").addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  skillQueued = true;
+  sendInput(true);
+});
+$("btn-auto").addEventListener("click", () => {
+  S.auto = !S.auto;
+  $("btn-auto").classList.toggle("on", S.auto);
+  sendInput(true);
+});
+setInterval(() => sendInput(false), 80);
 
 $("combat-log").textContent = S.lines.join("\n");
 createStage($("stage"), snapshot);

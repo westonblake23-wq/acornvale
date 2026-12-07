@@ -1,5 +1,7 @@
 /** Original Acornvale bestiary, groves, and gear. No borrowed names. */
 
+import { publicMaps } from "./maps.js";
+
 export const MAX_LEVEL = 99;
 export const MAX_INV = 24;
 export const OFFLINE_CAP_MS = 12 * 60 * 60 * 1000;
@@ -335,5 +337,6 @@ export function catalog() {
       charm: "Charm",
     },
     maxInv: MAX_INV,
+    maps: publicMaps(),
   };
 }

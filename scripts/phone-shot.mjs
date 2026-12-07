@@ -63,28 +63,56 @@ await mkdir(shots, { recursive: true });
 let app = await start({ port: 8791, dataDir });
 const url = `http://127.0.0.1:${app.port}/`;
 
+async function hold(page, id, ms) {
+  await page.evaluate((buttonId) => {
+    document.getElementById(buttonId).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1 }));
+  }, id);
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  await page.evaluate((buttonId) => {
+    document.getElementById(buttonId).dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1 }));
+  }, id);
+}
+
 try {
   const lakai = await phone(browser);
   console.log("signing in Lakai");
   await signIn(lakai, url, "Lakai", "1234", "Warrior");
-  await lakai.screenshot({ path: path.join(shots, "phone-single.png") });
-  console.log("single shot");
+  await lakai.waitForFunction(() => Number(document.getElementById("stage-wrap").dataset.mobs) >= 4);
+  await lakai.evaluate(() => {
+    if (document.getElementById("stage-wrap").dataset.auto === "1") document.getElementById("btn-auto").click();
+  });
+  await hold(lakai, "btn-right", 700);
+  await hold(lakai, "btn-jump", 80);
+  await hold(lakai, "btn-attack", 200);
+  await lakai.screenshot({ path: path.join(shots, "phone-manual.png") });
+  console.log("manual shot");
+
+  await lakai.evaluate(() => document.getElementById("btn-auto").click());
+  await lakai.waitForFunction(() => document.getElementById("stage-wrap").dataset.auto === "1");
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await lakai.screenshot({ path: path.join(shots, "phone-auto.png") });
+  console.log("auto shot");
 
   const pip = await phone(browser);
   console.log("signing in Pip");
   await signIn(pip, url, "Pip", "5678", "Archer");
   await lakai.waitForFunction(() => document.getElementById("presence").textContent.includes("Pip"));
   await lakai.evaluate(() => document.querySelector('nav button[data-tab="social"]').click());
-  await pip.evaluate(() => document.querySelector('nav button[data-tab="social"]').click());
   await pip.evaluate(() => {
     const input = document.getElementById("chat-input");
     input.value = "hi from the orchard";
     document.getElementById("chat-form").requestSubmit();
   });
   await lakai.waitForFunction(() => document.getElementById("chat-log").textContent.includes("hi from the orchard"));
-  await lakai.waitForFunction(() => document.getElementById("stage-wrap").dataset.monster === "Puffhopper");
+  await new Promise((resolve) => setTimeout(resolve, 600));
   await lakai.screenshot({ path: path.join(shots, "phone-two-players.png") });
-  await pip.screenshot({ path: path.join(shots, "phone-pip.png") });
+  console.log("two player shot");
+
+  await lakai.waitForFunction(() => document.getElementById("stage-wrap").dataset.boss, { timeout: 20000 });
+  await hold(lakai, "btn-right", 900);
+  await hold(lakai, "btn-attack", 400);
+  await lakai.screenshot({ path: path.join(shots, "phone-boss.png") });
+  console.log("boss shot", await lakai.evaluate(() => document.getElementById("stage-wrap").dataset.boss));
 
   const moth = await phone(browser);
   await signIn(moth, url, "Moth", "1357", "Mage");

@@ -29,7 +29,7 @@ npm test
 ## Play
 
 1. Pick a hero name (2–16 letters, numbers, or underscores) and a 4-digit PIN. A new name creates a hero. The same pair signs you back in.
-2. Choose Warrior, Mage, Archer, or Thief. The hero starts swinging on their own.
+2. Choose Warrior, Mage, Archer, or Thief. Auto-Hunt is on, so the hero walks, climbs, jumps, and fights. Turn Auto off to play with the touch buttons: move, climb, jump, skill, and hit.
 3. Put stat points into the highlighted stat. Learn the active skill so it fires by itself.
 4. Buy gear in the grove you are standing in, then equip it from the pack.
 5. When your level is high enough, travel from the World tab. Locked groves say so.
@@ -98,8 +98,10 @@ Open the `https://….fly.dev` URL on the phone.
 
 Phone-sized viewport (390×844):
 
-![One hero fighting in Clover Crossing](docs/screenshots/phone-single.png)
+![Manual play across platforms](docs/screenshots/phone-manual.png)
 
-![Two heroes sharing a grove, with chat](docs/screenshots/phone-two-players.png)
+![Auto-Hunt on](docs/screenshots/phone-auto.png)
 
-![While you were away](docs/screenshots/phone-away.png)
+![Two heroes moving on the same map](docs/screenshots/phone-two-players.png)
+
+![Bloom Keeper, the grove elite](docs/screenshots/phone-boss.png)
