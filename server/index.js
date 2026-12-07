@@ -26,6 +26,7 @@ import {
   viewCombatant,
   viewPlayer,
 } from "./sim.js";
+import { sanitizeLook } from "../public/js/look.js";
 import { stepZones } from "./world.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -322,6 +323,16 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "unequip") return act(ws, (player) => unequip(player, typeof msg.slot === "string" ? msg.slot : ""));
     if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));
     if (msg.t === "retrain") return act(ws, (player) => retrain(player));
+    if (msg.t === "look") {
+      const player = must(ws);
+      if (!player?.classId) return send(ws, { t: "err", message: "Pick a path first." });
+      player.look = sanitizeLook(msg.look);
+      player._dirty = true;
+      send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+      store.markDirty();
+      void store.flush();
+      return;
+    }
     if (msg.t === "chat") return onChat(ws, msg.text);
     if (msg.t === "input") {
       const player = must(ws);

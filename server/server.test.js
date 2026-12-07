@@ -290,6 +290,70 @@ test("register, login, wrong password, token resume, and a save round-trip", asy
   }
 });
 
+test("a hero look is checked, saved, and shown in the grove", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    await lakai.next((m) => m.t === "welcome");
+    pip.send({ t: "register", name: "Pip", password: "grove-123" });
+    await pip.next((m) => m.t === "welcome");
+    lakai.send({ t: "class", id: "warrior" });
+    const picked = await lakai.next((m) => m.t === "full" && m.player.classId === "warrior");
+    assert.equal(picked.player.lookChosen, false);
+    assert.equal(picked.player.look.body, "male");
+    assert.equal(typeof picked.player.look.outfitColor, "string");
+    pip.send({ t: "class", id: "mage" });
+    await pip.next((m) => m.t === "full" && m.player.classId === "mage");
+    lakai.send({
+      t: "look",
+      look: {
+        body: "female",
+        skin: "#8d5a3b",
+        hair: "not-a-color",
+        hairStyle: "buns",
+        eyes: "#4a7bd0",
+        outfit: "cloak",
+        outfitColor: "#8e44ad",
+        extra: "nope",
+      },
+    });
+    const saved = await lakai.next((m) => m.t === "full" && m.player.lookChosen);
+    assert.equal(saved.player.look.body, "female");
+    assert.equal(saved.player.look.skin, "#8d5a3b");
+    assert.equal(saved.player.look.hairStyle, "buns");
+    assert.equal(saved.player.look.outfit, "cloak");
+    assert.equal(saved.player.look.outfitColor, "#8e44ad");
+    assert.notEqual(saved.player.look.hair, "not-a-color");
+    assert.equal(saved.player.look.extra, undefined);
+    const seen = await pip.next((m) => m.t === "tick" && m.others?.some((hero) => hero.look?.outfit === "cloak" && hero.look?.body === "female"));
+    const other = seen.others.find((hero) => hero.name === "Lakai");
+    assert.equal(other.look.skin, "#8d5a3b");
+    assert.equal(other.look.hairStyle, "buns");
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const restarted = await start({ port: 0, dataDir: dir });
+  try {
+    const back = await connect(restarted.port);
+    back.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await back.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.lookChosen, true);
+    assert.equal(welcome.player.look.body, "female");
+    assert.equal(welcome.player.look.outfit, "cloak");
+    assert.equal(welcome.player.look.skin, "#8d5a3b");
+    back.ws.close();
+  } finally {
+    await restarted.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("websocket upgrade honors TRUST_PROXY for the visitor address", async () => {
   const previous = process.env.TRUST_PROXY;
   const restore = () => {

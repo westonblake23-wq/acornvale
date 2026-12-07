@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { LOOK_OPTIONS, sanitizeLook } from "../public/js/look.js";
 import {
   CLASSES,
   CLASS_SKILLS,
@@ -109,8 +110,59 @@ export function normalize(player) {
   player.input ||= {};
   player.cool ||= { swing: 0, skill: 0 };
   if (player.autoHunt == null) player.autoHunt = true;
+  if (player.look) player.look = sanitizeLook(player.look);
   if (player.classId) ensureBody(player);
   return player;
+}
+
+function lookChoices(key, look) {
+  const spec = LOOK_OPTIONS[key];
+  if (Array.isArray(spec)) return spec;
+  if (spec && typeof spec === "object") {
+    const body = look?.body && Array.isArray(spec[look.body]) ? look.body : "male";
+    if (Array.isArray(spec[body])) return spec[body];
+    const first = Object.values(spec).find((value) => Array.isArray(value));
+    return first || [];
+  }
+  return [];
+}
+
+function nearestHex(options, hex) {
+  const colors = options.filter((value) => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value));
+  if (!colors.length || typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
+  const parse = (value) => [parseInt(value.slice(1, 3), 16), parseInt(value.slice(3, 5), 16), parseInt(value.slice(5, 7), 16)];
+  const target = parse(hex);
+  let best = colors[0];
+  let score = Infinity;
+  for (const color of colors) {
+    const rgb = parse(color);
+    const dist = (rgb[0] - target[0]) ** 2 + (rgb[1] - target[1]) ** 2 + (rgb[2] - target[2]) ** 2;
+    if (dist < score) {
+      score = dist;
+      best = color;
+    }
+  }
+  return best;
+}
+
+/** A saved look, or a class-colored default. Field names come from LOOK_OPTIONS. */
+export function resolveLook(player) {
+  if (player?.look) return sanitizeLook(player.look);
+  const cls = CLASSES[player?.classId] || {};
+  const hints = { skin: cls.skin, hair: cls.hair, outfitColor: cls.color };
+  const draft = {};
+  const keys = Object.keys(LOOK_OPTIONS);
+  const ordered = keys.includes("body") ? ["body", ...keys.filter((key) => key !== "body")] : keys;
+  for (const key of ordered) {
+    const options = lookChoices(key, draft);
+    const hint = hints[key];
+    if (typeof hint === "string" && options.includes(hint)) draft[key] = hint;
+    else if (typeof hint === "string" && hint.startsWith("#")) {
+      const near = nearestHex(options, hint);
+      if (near) draft[key] = near;
+    }
+  }
+  return sanitizeLook(draft);
 }
 
 function setPose(player, kind) {
@@ -780,6 +832,8 @@ export function viewPlayer(player) {
     retrainCost: player.classId ? 50 * player.level : 0,
     tip: player.classId ? CLASSES[player.classId].tip : "",
     autoHunt: player.autoHunt !== false,
+    look: player.classId ? resolveLook(player) : null,
+    lookChosen: !!player.look,
   };
 }
 
@@ -812,6 +866,7 @@ export function viewCombatant(player) {
     facing: body?.facing ?? 1,
     onGround: !!body?.onGround,
     onLadder: !!body?.onLadder,
+    look: resolveLook(player),
     auto: player.autoHunt !== false,
     skill: skill
       ? {

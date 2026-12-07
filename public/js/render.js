@@ -1,4 +1,7 @@
+import { drawChibiLook } from "./look.js";
+
 const FONT = "Fredoka, Inter, sans-serif";
+const LOOK_SCALE = 0.9;
 
 const LOOK = {
   puffhopper: ["#7dcc6a", "#e7f8c8", "ears"],
@@ -68,133 +71,63 @@ function eye(ctx, x, y, iris, big = false) {
   ctx.fill();
 }
 
-function hairFor(classId, color) {
-  return { warrior: "#3a2418", mage: "#7a4ec4", archer: "#c45a38", thief: "#2a2038" }[classId] || color || "#3a2418";
-}
-
-function irisFor(classId) {
-  return { warrior: "#5a3a28", mage: "#6a4cff", archer: "#2f8a4a", thief: "#e0a020" }[classId] || "#3a3050";
+function drawClassMark(ctx, classId, color, bob) {
+  const hy = -48 * LOOK_SCALE + bob;
+  ctx.save();
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (classId === "mage") {
+    ctx.fillStyle = color || "#5b7cfa";
+    ctx.beginPath();
+    ctx.moveTo(-9 * LOOK_SCALE, hy - 2);
+    ctx.lineTo(0, hy - 22 * LOOK_SCALE);
+    ctx.lineTo(9 * LOOK_SCALE, hy - 2);
+    ctx.closePath();
+    ctx.fill();
+    ink(ctx, 2);
+    ctx.fillStyle = "#ffd56a";
+    ctx.beginPath();
+    ctx.arc(0, hy - 4, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (classId === "archer") {
+    ctx.fillStyle = "#ff6d8a";
+    ctx.beginPath();
+    ctx.moveTo(5 * LOOK_SCALE, hy - 6);
+    ctx.lineTo(16 * LOOK_SCALE, hy - 20);
+    ctx.lineTo(7 * LOOK_SCALE, hy);
+    ctx.closePath();
+    ctx.fill();
+    ink(ctx, 1.6);
+  } else if (classId === "thief") {
+    ctx.fillStyle = "#241824";
+    ctx.fillRect(-9 * LOOK_SCALE, hy + 1, 18 * LOOK_SCALE, 4.5 * LOOK_SCALE);
+    ctx.fillStyle = color || "#9b59d0";
+    ctx.fillRect(-9 * LOOK_SCALE, hy + 2.4, 18 * LOOK_SCALE, 1.6 * LOOK_SCALE);
+  } else if (classId === "warrior") {
+    ctx.strokeStyle = color || "#e25b45";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, hy, 11 * LOOK_SCALE, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawChibi(ctx, hero, now) {
-  const { x, y, facing = 1, pose, classId, color, vx = 0, vy = 0, onLadder } = hero;
-  const bob = pose === "down" ? 0 : Math.sin(now / 180 + x) * (Math.abs(vx) > 20 ? 1.6 : 0.8);
+  const { x, y, facing = 1, pose, classId, color, vy = 0, onLadder } = hero;
+  const climbing = !!onLadder && pose !== "down";
+  const airborne = !hero.onGround && !onLadder && pose !== "down";
+  const t = pose === "down" || climbing ? 0 : now / 1000;
+  const bob = Math.sin(t * 3) * 0.8 * LOOK_SCALE;
   ctx.save();
-  ctx.translate(x + 13, y + 40 + bob);
+  ctx.translate(x + 13, y + 40);
   ctx.scale(facing < 0 ? -1 : 1, 1);
   if (pose === "down") ctx.rotate(-1.05);
-  else if (vy < -80) ctx.rotate(-0.15);
-  else if (!hero.onGround && !onLadder) ctx.rotate(0.08);
-
-  ctx.fillStyle = "rgba(36,24,36,.22)";
-  ctx.beginPath();
-  ctx.ellipse(0, 2, 14, 4, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = "#241824";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(-5, -12);
-  ctx.lineTo(-7, 0);
-  ctx.moveTo(5, -12);
-  ctx.lineTo(7, 0);
-  ctx.stroke();
-
-  roundRect(ctx, -10, -28, 20, 18, 7);
-  ctx.fillStyle = color || "#e25b45";
-  ctx.fill();
-  ink(ctx, 2.5);
-  ctx.fillStyle = "rgba(255,255,255,.28)";
-  roundRect(ctx, -7, -26, 8, 6, 3);
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(0, -40, 13, 0, Math.PI * 2);
-  ctx.fillStyle = "#ffe1c8";
-  ctx.fill();
-  ink(ctx, 2.5);
-  ctx.fillStyle = "rgba(214,150,120,.28)";
-  ctx.beginPath();
-  ctx.ellipse(0, -34, 8, 5, 0, 0, Math.PI);
-  ctx.fill();
-
-  const hair = hairFor(classId, hero.hair);
-  ctx.fillStyle = hair;
-  if (classId === "mage") {
-    ctx.beginPath();
-    ctx.arc(-4, -46, 10, Math.PI, 0);
-    ctx.quadraticCurveTo(12, -36, 14, -18);
-    ctx.quadraticCurveTo(6, -28, 0, -34);
-    ctx.fill();
-    ink(ctx, 2);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(-8, -48);
-    ctx.lineTo(0, -64);
-    ctx.lineTo(8, -48);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 2);
-  } else if (classId === "archer") {
-    ctx.beginPath();
-    ctx.arc(0, -46, 12, Math.PI * 0.9, Math.PI * 2.15);
-    ctx.quadraticCurveTo(16, -30, 8, -22);
-    ctx.quadraticCurveTo(0, -34, -12, -40);
-    ctx.fill();
-    ink(ctx, 2);
-    ctx.fillStyle = "#ff6d8a";
-    ctx.beginPath();
-    ctx.moveTo(6, -56);
-    ctx.lineTo(16, -66);
-    ctx.lineTo(8, -50);
-    ctx.fill();
-  } else if (classId === "thief") {
-    ctx.beginPath();
-    ctx.moveTo(-12, -36);
-    ctx.lineTo(-8, -56);
-    ctx.lineTo(-2, -46);
-    ctx.lineTo(2, -60);
-    ctx.lineTo(8, -46);
-    ctx.lineTo(12, -54);
-    ctx.lineTo(12, -34);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 2);
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(-12, -38);
-    ctx.lineTo(-10, -58);
-    ctx.lineTo(-2, -46);
-    ctx.lineTo(2, -62);
-    ctx.lineTo(8, -48);
-    ctx.lineTo(14, -56);
-    ctx.lineTo(12, -36);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 2);
-  }
-
-  const iris = irisFor(classId);
-  const blink = Math.sin(now / 1600 + x) > 0.96 || pose === "down";
-  if (blink) {
-    ctx.strokeStyle = "#241824";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-7, -40);
-    ctx.lineTo(-2, -40);
-    ctx.moveTo(3, -40);
-    ctx.lineTo(8, -40);
-    ctx.stroke();
-  } else {
-    eye(ctx, -4.5, -40, iris, true);
-    eye(ctx, 4.6, -40, iris, true);
-  }
-  ctx.fillStyle = "rgba(255,120,150,.45)";
-  ctx.beginPath();
-  ctx.ellipse(-8, -35, 2.2, 1.2, 0, 0, Math.PI * 2);
-  ctx.ellipse(8, -35, 2.2, 1.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-
+  else if (climbing) ctx.translate(0, -3);
+  else if (vy < -80) ctx.rotate(-0.18);
+  else if (airborne) ctx.rotate(0.1);
+  drawChibiLook(ctx, 0, 0, hero.look, LOOK_SCALE, t);
+  drawClassMark(ctx, classId, color, bob);
   drawWeapon(ctx, hero);
   if (pose === "hit") {
     ctx.fillStyle = "rgba(255,255,255,.45)";

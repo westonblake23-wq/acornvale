@@ -1,7 +1,9 @@
+import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, randomLook, sanitizeLook } from "./look.js";
 import { createStage } from "./render.js";
 import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
+const LOOK_KEY = "acornLook";
 const S = {
   catalog: null,
   me: null,
@@ -28,7 +30,93 @@ const S = {
   cutin: null,
   speedUntil: 0,
   inputAt: 0,
+  lookOpen: false,
 };
+
+const lookUi = { look: null, tab: null, frame: 0 };
+
+function lookChoices(key, look) {
+  const spec = LOOK_OPTIONS[key];
+  if (Array.isArray(spec)) return spec;
+  if (spec && typeof spec === "object") {
+    const body = look?.body && Array.isArray(spec[look.body]) ? look.body : "male";
+    if (Array.isArray(spec[body])) return spec[body];
+    const first = Object.values(spec).find((value) => Array.isArray(value));
+    return first || [];
+  }
+  return [];
+}
+
+function lookLabel(key) {
+  return String(key).replace(/([A-Z])/g, " $1").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function readCachedLook() {
+  try {
+    return JSON.parse(localStorage.getItem(LOOK_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function renderLookUi() {
+  const keys = Object.keys(LOOK_OPTIONS);
+  if (!keys.includes(lookUi.tab)) lookUi.tab = keys[0];
+  lookUi.look = sanitizeLook(lookUi.look);
+  fill($("look-tabs"), keys.map((key) => el("button", {
+    type: "button",
+    class: key === lookUi.tab ? "on" : "",
+    "data-look-key": key,
+    text: lookLabel(key),
+  })));
+  fill($("look-opts"), lookChoices(lookUi.tab, lookUi.look).map((value) => {
+    const swatch = typeof value === "string" && value.startsWith("#");
+    return el("button", {
+      type: "button",
+      class: lookUi.look[lookUi.tab] === value ? "look-opt on" : "look-opt",
+      "data-look-value": value,
+      style: swatch ? `background:${value}` : "",
+      "aria-label": String(value),
+      text: swatch ? "" : String(value),
+    });
+  }));
+  localStorage.setItem(LOOK_KEY, JSON.stringify(lookUi.look));
+}
+
+function startLookLoop() {
+  const canvas = $("look-stage");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = 220;
+  const cssH = 240;
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  cancelAnimationFrame(lookUi.frame);
+  const loop = (ts) => {
+    if (!S.lookOpen) return;
+    lookUi.frame = requestAnimationFrame(loop);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    ctx.fillStyle = "#31445c";
+    ctx.beginPath();
+    ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawChibiLook(ctx, 110, 206, lookUi.look, 2.4, ts / 1000);
+  };
+  lookUi.frame = requestAnimationFrame(loop);
+}
+
+function openLook() {
+  const cached = readCachedLook();
+  const starting = S.me?.lookChosen ? S.me.look : (cached || S.me?.look || DEFAULT_LOOK);
+  lookUi.look = sanitizeLook(starting);
+  lookUi.tab = Object.keys(LOOK_OPTIONS)[0] || null;
+  show("look");
+  renderLookUi();
+}
 
 const $ = (id) => document.getElementById(id);
 const loginBtn = $("login-btn");
@@ -82,7 +170,10 @@ function toast(message) {
 function show(name) {
   $("screen-login").classList.toggle("hidden", name !== "login");
   $("screen-job").classList.toggle("hidden", name !== "job");
+  $("screen-look").classList.toggle("hidden", name !== "look");
   $("screen-game").classList.toggle("hidden", name !== "game");
+  S.lookOpen = name === "look";
+  if (name === "look") startLookLoop();
 }
 
 function setConn(live) {
@@ -338,6 +429,7 @@ function renderHero() {
       }),
     )),
     el("div", { class: "row-actions" },
+      el("button", { type: "button", class: "ghost", text: "Edit look", onclick: () => openLook() }),
       el("button", {
         type: "button",
         class: "ghost",
@@ -624,10 +716,20 @@ function onWelcome(msg) {
 function onMessage(msg) {
   if (msg.t === "welcome") onWelcome(msg);
   else if (msg.t === "full") {
+    const firstPath = !S.me?.classId && msg.player.classId && !msg.player.lookChosen;
+    const editing = S.lookOpen;
     applyFull(msg.player);
     if (msg.board) renderBoard(msg.board);
-    if (msg.player.classId) show("game");
     for (const button of $("job-grid").querySelectorAll("button")) button.disabled = false;
+    if (firstPath) {
+      openLook();
+      return;
+    }
+    if (editing) {
+      show("game");
+      return;
+    }
+    if (msg.player.classId) show("game");
   } else if (msg.t === "tick") applyTick(msg);
   else if (msg.t === "chat") addChat(msg.msg, false);
   else if (msg.t === "board") renderBoard(msg.board);
@@ -780,6 +882,7 @@ function heroView(hero, poseName, pos) {
     vy: pos?.vy ?? hero.vy ?? 0,
     onGround: pos?.onGround ?? hero.onGround,
     onLadder: pos?.onLadder ?? hero.onLadder,
+    look: hero.look || null,
     bubble: hero.bubble,
   };
 }
@@ -839,6 +942,33 @@ function setAuthMode(mode) {
 $("tab-login").addEventListener("click", () => setAuthMode("login"));
 $("tab-register").addEventListener("click", () => setAuthMode("register"));
 $("job-logout").addEventListener("click", signOut);
+
+$("look-tabs").addEventListener("click", (event) => {
+  const key = event.target.dataset.lookKey;
+  if (!key || !Object.prototype.hasOwnProperty.call(LOOK_OPTIONS, key)) return;
+  lookUi.tab = key;
+  renderLookUi();
+});
+$("look-opts").addEventListener("click", (event) => {
+  const value = event.target.closest("button")?.dataset.lookValue;
+  if (!value || !lookUi.tab) return;
+  lookUi.look = sanitizeLook({ ...lookUi.look, [lookUi.tab]: value });
+  renderLookUi();
+});
+$("look-random").addEventListener("click", () => {
+  lookUi.look = randomLook();
+  renderLookUi();
+});
+$("look-done").addEventListener("click", () => {
+  lookUi.look = sanitizeLook(lookUi.look);
+  localStorage.setItem(LOOK_KEY, JSON.stringify(lookUi.look));
+  window.dispatchEvent(new CustomEvent("acorn:lookDone", { detail: lookUi.look }));
+  $("look-done").textContent = "Saved";
+  setTimeout(() => { $("look-done").textContent = "Done"; }, 1200);
+});
+window.addEventListener("acorn:lookDone", (event) => {
+  send({ t: "look", look: event.detail });
+});
 
 $("login-form").addEventListener("submit", (event) => {
   event.preventDefault();
