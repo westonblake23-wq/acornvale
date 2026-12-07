@@ -54,6 +54,22 @@ export function stepBody(body, map, dtMs, input = {}) {
         body.y = platform.y - body.h;
         body.vy = 0;
         body.onGround = true;
+        body.onLadder = false;
+        break;
+      }
+    }
+  }
+
+  if (climbing && input.up && !body.onGround) {
+    const bottom = body.y + body.h;
+    for (const platform of map.platforms) {
+      const overlap = body.x + body.w - 8 > platform.x && body.x + 8 < platform.x + platform.w;
+      if (!overlap) continue;
+      if (prevBottom > platform.y + 6 && bottom <= platform.y + 14) {
+        body.y = platform.y - body.h;
+        body.vy = 0;
+        body.onGround = true;
+        body.onLadder = false;
         break;
       }
     }

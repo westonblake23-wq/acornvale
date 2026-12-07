@@ -1,6 +1,6 @@
 import { GROVE_MOBS, mobByKind } from "./bestiary.js";
 import { MAPS } from "./maps.js";
-import { floorAhead, nearestLadder, stepBody } from "../public/js/physics.js";
+import { floorAhead, stepBody } from "../public/js/physics.js";
 import {
   activeSkill,
   derive,
@@ -14,6 +14,7 @@ import { ZONE_BY_ID } from "./content.js";
 
 const worlds = new Map();
 const leftover = new Map();
+let huntMemory = new WeakMap();
 
 function makeMob(zoneId, kind, x, feet, eliteForce = false) {
   const stats = mobByKind(zoneId, kind);
@@ -68,47 +69,218 @@ function worldFor(zoneId) {
   return world;
 }
 
+function blankInput() {
+  return { left: false, right: false, up: false, down: false, jump: false, attack: false, skill: false };
+}
+
+function huntOf(player) {
+  let mem = huntMemory.get(player);
+  if (!mem) {
+    mem = { cursor: 0, route: null, avoid: [], step: 0, stuck: 0, fight: 0, fightingId: null, x: 0, y: 0, dropped: 0 };
+    huntMemory.set(player, mem);
+  }
+  return mem;
+}
+
+function centerX(body) {
+  return body.x + (body.w || 26) / 2;
+}
+
+function feetY(body) {
+  return body.y + (body.h || 40);
+}
+
+function gapAhead(map, body, dir) {
+  const x = centerX(body) + dir * 24;
+  const feet = feetY(body);
+  return !map.platforms.some((platform) => (
+    x >= platform.x && x <= platform.x + platform.w && platform.y >= feet - 8 && platform.y <= feet + 20
+  ));
+}
+
+function landingAcross(map, body, dir) {
+  const x = centerX(body) + dir * 140;
+  const feet = feetY(body);
+  return map.platforms.some((platform) => (
+    x >= platform.x && x <= platform.x + platform.w && Math.abs(platform.y - feet) < 36
+  ));
+}
+
+function steer(map, body, targetX) {
+  const input = blankInput();
+  const dx = targetX - centerX(body);
+  if (Math.abs(dx) <= 10) return input;
+  const dir = dx > 0 ? 1 : -1;
+  input.right = dir > 0;
+  input.left = dir < 0;
+  if (!body.onGround || !gapAhead(map, body, dir)) return input;
+  if (landingAcross(map, body, dir)) input.jump = true;
+  else {
+    input.left = false;
+    input.right = false;
+  }
+  return input;
+}
+
+function ladderMid(ladder) {
+  return ladder.x + ladder.w / 2;
+}
+
+function inReach(body, mob) {
+  const dx = mob.x + mob.w / 2 - centerX(body);
+  const dy = mob.y + mob.h / 2 - (body.y + body.h / 2);
+  return Math.abs(dx) < 52 && Math.abs(dy) < 34;
+}
+
+function avoided(mem, mob) {
+  return mem.avoid.some((spot) => (
+    mem.step < spot.until
+    && Math.abs(spot.x - mob.homeX) < 40
+    && Math.abs(spot.feet - mob.homeFeet) < 28
+  ));
+}
+
+function nearElite(mob, elite) {
+  if (!elite) return false;
+  return Math.abs((mob.x + mob.w / 2) - (elite.x + elite.w / 2)) < 170
+    && Math.abs((mob.y + mob.h / 2) - (elite.y + elite.h / 2)) < 100;
+}
+
+function routeFor(map) {
+  const floorY = Math.max(...map.platforms.map((platform) => platform.y));
+  const floors = map.platforms.filter((platform) => Math.abs(platform.y - floorY) < 4).sort((a, b) => a.x - b.x);
+  const points = [];
+  const seen = new Set();
+  function push(x, feet) {
+    const prev = points[points.length - 1];
+    if (prev && Math.abs(prev.x - x) < 12 && Math.abs(prev.feet - feet) < 8) return;
+    points.push({ x, feet });
+  }
+  function visit(platform) {
+    const id = `${platform.x}:${platform.y}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    push(Math.min(platform.x + 48, platform.x + platform.w - 30), platform.y);
+    const ups = map.ladders.filter((ladder) => (
+      Math.abs(ladder.y + ladder.h - platform.y) < 12
+      && ladderMid(ladder) >= platform.x - 4
+      && ladderMid(ladder) <= platform.x + platform.w + 4
+    )).sort((a, b) => a.x - b.x);
+    for (const ladder of ups) {
+      const top = map.platforms.find((next) => (
+        next !== platform
+        && Math.abs(next.y - ladder.y) < 12
+        && ladderMid(ladder) >= next.x - 4
+        && ladderMid(ladder) <= next.x + next.w + 4
+      ));
+      push(ladderMid(ladder), ladder.y);
+      if (top) visit(top);
+      push(ladderMid(ladder), platform.y);
+    }
+    push(platform.x + platform.w - 30, platform.y);
+  }
+  for (const floor of floors) visit(floor);
+  return points;
+}
+
 function autoInput(player, mobs, map, zone) {
   const body = player.body;
-  const living = mobs.filter((mob) => mob.alive && !(mob.elite && player.level < zone.minLevel + 5));
-  let target = null;
-  let best = Infinity;
-  for (const mob of living) {
-    const dx = mob.x - body.x;
-    const dy = mob.y - body.y;
-    const score = Math.abs(dx) + Math.abs(dy) * 1.35;
-    if (score < best) {
-      best = score;
-      target = mob;
+  const mem = huntOf(player);
+  mem.step += 1;
+  mem.avoid = mem.avoid.filter((spot) => spot.until > mem.step);
+  const underleveled = player.level < (zone?.minLevel || 1) + 5;
+  const elite = mobs.find((mob) => mob.elite && mob.alive);
+  const input = blankInput();
+  const feet = feetY(body);
+  const cx = centerX(body);
+
+  if (mem.fightingId) {
+    const previous = mobs.find((mob) => mob.id === mem.fightingId);
+    if (previous && !previous.alive) {
+      mem.avoid.push({ x: previous.homeX, feet: previous.homeFeet, until: mem.step + 320 });
     }
   }
-  const input = { left: false, right: false, up: false, down: false, jump: false, attack: false, skill: false };
-  if (!target) {
-    input.right = body.x < map.w - 200;
-    input.left = !input.right;
-    if (body.onGround && !floorAhead(map, body)) input.jump = true;
-    return input;
+
+  const engaged = body.onGround
+    ? mobs.find((mob) => (
+      mob.alive && !mob.elite && !avoided(mem, mob) && !(underleveled && nearElite(mob, elite)) && inReach(body, mob)
+    ))
+    : null;
+  if (engaged) {
+    mem.fight += 1;
+    const giveUp = engaged.role === "fly" && mem.fight > 90;
+    if (!giveUp) {
+      mem.fightingId = engaged.id;
+      body.facing = engaged.x + engaged.w / 2 < cx ? -1 : 1;
+      input.attack = true;
+      input.skill = true;
+      mem.stuck = 0;
+      mem.x = body.x;
+      mem.y = body.y;
+      return input;
+    }
+    mem.avoid.push({ x: engaged.homeX, feet: engaged.homeFeet, until: mem.step + 220 });
+    mem.fightingId = null;
+    mem.fight = 0;
+  } else {
+    mem.fight = 0;
+    mem.fightingId = null;
   }
-  const dx = target.x + target.w / 2 - (body.x + body.w / 2);
-  const dy = target.y - body.y;
-  if (Math.abs(dx) < 46 && Math.abs(dy) < 48) {
-    input.attack = true;
-    input.skill = true;
-    if (dx < -4) input.left = true;
-    if (dx > 4) input.right = true;
-    return input;
+
+  if (!mem.route) mem.route = routeFor(map);
+  const route = mem.route;
+  if (!route.length) return input;
+  let guard = 0;
+  while (guard < route.length) {
+    const point = route[mem.cursor % route.length];
+    const crowded = underleveled && elite && Math.abs(point.x - (elite.x + elite.w / 2)) < 160
+      && Math.abs(point.feet - (elite.y + elite.h)) < 80;
+    const arrived = body.onGround && Math.abs(cx - point.x) < 30 && Math.abs(feet - point.feet) < 28;
+    if (!crowded && !arrived) break;
+    mem.cursor += 1;
+    mem.stuck = 0;
+    guard += 1;
   }
-  const ladder = nearestLadder(map, body);
-  if (dy < -48 && ladder && Math.abs(ladder.x - body.x) < 40) {
-    input.up = true;
-    if (body.x > ladder.x + 6) input.left = true;
-    if (body.x < ladder.x - 2) input.right = true;
-    return input;
+  const point = route[mem.cursor % route.length];
+  const goalX = point.x;
+  const goalFeet = point.feet;
+
+  if (body.onLadder) {
+    if (goalFeet + 12 < feet) input.up = true;
+    else if (goalFeet - 12 > feet) input.down = true;
+  } else if (!body.onGround) {
+    Object.assign(input, steer(map, body, goalX));
+  } else if (Math.abs(goalFeet - feet) > 24) {
+    const goingUp = goalFeet < feet;
+    const ladders = map.ladders.filter((ladder) => (
+      goingUp
+        ? Math.abs(ladder.y + ladder.h - feet) < 28 && ladder.y < feet - 20
+        : Math.abs(ladder.y - feet) < 28 && ladder.y + ladder.h > feet + 20
+    ));
+    const ladder = ladders.slice().sort((a, b) => Math.abs(ladderMid(a) - goalX) - Math.abs(ladderMid(b) - goalX))[0];
+    const dest = ladder ? ladderMid(ladder) : goalX;
+    if (ladder && Math.abs(cx - dest) <= 14) {
+      if (goingUp) input.up = true;
+      else if (mem.dropped < mem.step) {
+        input.down = true;
+        input.jump = true;
+        mem.dropped = mem.step + 8;
+      } else input.down = true;
+    } else Object.assign(input, steer(map, body, dest));
+  } else {
+    Object.assign(input, steer(map, body, goalX));
   }
-  input.left = dx < -8;
-  input.right = dx > 8;
-  if (body.onGround && dy < -28) input.jump = true;
-  if (body.onGround && !floorAhead(map, body)) input.jump = true;
+
+  const moved = Math.abs(body.x - mem.x) + Math.abs(body.y - mem.y);
+  mem.stuck = moved < 2 ? mem.stuck + 1 : 0;
+  if (mem.stuck > 28) {
+    mem.stuck = 0;
+    mem.cursor += 1;
+    const dir = goalX >= cx ? 1 : -1;
+    if (body.onGround && !input.up && !input.down && landingAcross(map, body, dir)) input.jump = true;
+  }
+  mem.x = body.x;
+  mem.y = body.y;
   return input;
 }
 
@@ -349,4 +521,5 @@ export function stepZones(grouped, dtMs, emit) {
 export function resetWorlds() {
   worlds.clear();
   leftover.clear();
+  huntMemory = new WeakMap();
 }

@@ -26,9 +26,9 @@ function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns }) {
   const ladders = [
     rope(250, 372, 114),
     rope(780, 332, 154),
-    rope(1040, 188, 172),
+    rope(1150, 188, 172),
     rope(1620, 286, 200),
-    rope(430, 230, 142),
+    rope(386, 230, 142),
   ].map((ladder) => ({ ...ladder, x: ladder.x + shift }));
   return {
     w: 2400,
