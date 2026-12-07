@@ -267,6 +267,7 @@ header {
 .chat-form input { margin: 0; }
 .chat-form button { min-width: 76px; min-height: 52px; background: var(--gold); color: #2a2112; }
 
+.auth-tabs { margin: 8px 0 4px; }
 .subtabs { display: flex; gap: 8px; margin-bottom: 8px; }
 .subtabs button { flex: 1; min-height: 40px; background: transparent; color: var(--muted); }
 .subtabs button.active { background: var(--card); color: var(--ink); }

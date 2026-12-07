@@ -613,7 +613,44 @@ function cutIn(ctx, cut, view) {
   ctx.restore();
 }
 
-function draw(ctx, snap, now, view) {
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+/** Keep the hero in a still box. Facing, hops, and small corrections do not move the view. */
+export function followCamera(cam, self, map, view, zoneId, dtMs) {
+  const heroX = self.x + 13;
+  const heroY = self.y + 22;
+  const anchorX = view.w * 0.46;
+  const anchorY = view.h * 0.58;
+  const maxX = Math.max(0, map.w - view.w);
+  const maxY = Math.max(0, map.h - view.h);
+  if (!cam.ready || cam.zone !== zoneId) {
+    cam.x = clamp(heroX - anchorX, 0, maxX);
+    cam.y = clamp(heroY - anchorY, 0, maxY);
+    cam.ready = true;
+    cam.zone = zoneId;
+    return { x: Math.round(cam.x), y: Math.round(cam.y) };
+  }
+  const centerX = cam.x + anchorX;
+  const centerY = cam.y + anchorY;
+  let targetX = cam.x;
+  let targetY = cam.y;
+  const deadX = 48;
+  const deadY = 84;
+  if (heroX > centerX + deadX) targetX = cam.x + (heroX - (centerX + deadX));
+  else if (heroX < centerX - deadX) targetX = cam.x + (heroX - (centerX - deadX));
+  if (heroY > centerY + deadY) targetY = cam.y + (heroY - (centerY + deadY));
+  else if (heroY < centerY - deadY) targetY = cam.y + (heroY - (centerY - deadY));
+  targetX = clamp(targetX, 0, maxX);
+  targetY = clamp(targetY, 0, maxY);
+  const t = 1 - Math.exp(-Math.min(50, Math.max(0, dtMs)) / 220);
+  cam.x = clamp(cam.x + (targetX - cam.x) * t, 0, maxX);
+  cam.y = clamp(cam.y + (targetY - cam.y) * t, 0, maxY);
+  return { x: Math.round(cam.x), y: Math.round(cam.y) };
+}
+
+function draw(ctx, snap, now, view, cam, dt) {
   const zone = snap.zone;
   const map = snap.map;
   drawSky(ctx, zone, view);
@@ -622,13 +659,10 @@ function draw(ctx, snap, now, view) {
     return;
   }
   const self = snap.self;
-  const focusX = self.x + 13 + (self.facing < 0 ? -30 : 30);
-  const focusY = self.y + 24;
-  const camX = Math.max(0, Math.min(map.w - view.w, focusX - view.w * (self.facing < 0 ? 0.62 : 0.38)));
-  const camY = Math.max(0, Math.min(map.h - view.h, focusY - view.h * 0.58));
+  const shot = followCamera(cam, self, map, view, zone?.id || "", dt);
 
   ctx.save();
-  ctx.translate(-camX, -camY);
+  ctx.translate(-shot.x, -shot.y);
   drawScenery(ctx, zone, map, now);
   drawPlatforms(ctx, map, zone);
   for (const mob of snap.mobs || []) {
@@ -692,8 +726,11 @@ export function createStage(canvas, getSnapshot) {
   const ctx = canvas.getContext("2d");
   let running = true;
   const view = { w: 390, h: 480 };
+  const cam = { x: 0, y: 0, ready: false, zone: null, last: 0 };
   function frame(now) {
     if (!running) return;
+    const dt = cam.last ? Math.min(50, now - cam.last) : 16;
+    cam.last = now;
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.max(1, Math.round(rect.width * dpr));
@@ -702,10 +739,11 @@ export function createStage(canvas, getSnapshot) {
       canvas.width = w;
       canvas.height = h;
     }
+    const nextH = Math.max(320, Math.round(390 * (rect.height / Math.max(1, rect.width))));
+    if (Math.abs(nextH - view.h) >= 2) view.h = nextH;
     view.w = 390;
-    view.h = Math.max(320, Math.round(390 * (rect.height / Math.max(1, rect.width))));
     ctx.setTransform(canvas.width / view.w, 0, 0, canvas.height / view.h, 0, 0);
-    draw(ctx, getSnapshot() || {}, now, view);
+    draw(ctx, getSnapshot() || {}, now, view, cam, dt);
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

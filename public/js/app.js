@@ -181,8 +181,6 @@ function pushEvent(event) {
       ? `${event.skill} ${event.crit ? "crits" : "hits"} ${event.name} for ${event.amount}`
       : `${event.crit ? "Critical! " : ""}You hit ${event.name} for ${event.amount}`;
     pushLine(text);
-    S.shakeAt = performance.now();
-    S.speedUntil = performance.now() + (event.skill ? 280 : 160);
     if (event.skill) {
       S.cutin = { name: event.skill, color: classOf(S.me?.classId)?.color || "#ff7aa2", until: performance.now() + 700 };
     }
@@ -346,7 +344,7 @@ function renderHero() {
           if (confirm(`Retrain for ${fmt(me.retrainCost)} gleams? Stat points come back.`)) send({ t: "retrain" });
         },
       }),
-      el("button", { type: "button", class: "ghost", text: "Sign out", onclick: signOut }),
+      el("button", { type: "button", class: "ghost", text: "Log out", onclick: signOut }),
     ),
     el("div", { class: "switch" },
       el("div", { class: "fine", text: `Switch path · ${fmt(me.switchCost)} gleams, points refunded` }),
@@ -693,6 +691,27 @@ function sendInput(force) {
   send({ t: "input", ...packet });
 }
 
+const ghosts = new Map();
+
+function glide(key, x, y, dt, from) {
+  let ghost = ghosts.get(key);
+  if (!ghost) {
+    ghost = { x: from?.x ?? x, y: from?.y ?? y };
+    ghosts.set(key, ghost);
+  }
+  const dx = x - ghost.x;
+  const dy = y - ghost.y;
+  if (dx * dx + dy * dy > 180 * 180) {
+    ghost.x = x;
+    ghost.y = y;
+    return ghost;
+  }
+  const t = 1 - Math.exp(-Math.min(50, Math.max(0, dt)) / 90);
+  ghost.x += dx * t;
+  ghost.y += dy * t;
+  return ghost;
+}
+
 function reconcile(self) {
   const serverBody = {
     x: self.x, y: self.y, vx: self.vx, vy: self.vy, facing: self.facing,
@@ -700,18 +719,32 @@ function reconcile(self) {
   };
   if (!S.body || S.mapId !== self.zoneId) {
     S.body = { ...serverBody };
+    S.goal = { ...serverBody };
     S.mapId = self.zoneId;
+    ghosts.clear();
     return;
   }
+  S.goal = serverBody;
+  S.body.vx = serverBody.vx;
+  S.body.vy = serverBody.vy;
+  S.body.facing = serverBody.facing;
+  S.body.onGround = serverBody.onGround;
+  S.body.onLadder = serverBody.onLadder;
   const dx = serverBody.x - S.body.x;
   const dy = serverBody.y - S.body.y;
-  if (S.auto || dx * dx + dy * dy > 70 * 70) {
-    Object.assign(S.body, serverBody);
-  } else {
-    S.body.x += dx * 0.22;
-    S.body.y += dy * 0.22;
-    S.body.facing = serverBody.facing;
+  if (dx * dx + dy * dy > 200 * 200) {
+    S.body.x = serverBody.x;
+    S.body.y = serverBody.y;
+    ghosts.delete("self");
+  } else if (!S.auto) {
+    S.body.x += dx * 0.2;
+    S.body.y += dy * 0.2;
   }
+}
+
+function smoothed(key, x, y, dt, from) {
+  const ghost = glide(key, x, y, dt, from);
+  return { x: ghost.x, y: ghost.y };
 }
 
 function heroView(hero, poseName, pos) {
@@ -744,6 +777,11 @@ function snapshot() {
   if (S.body && S.map && !S.auto && !$("screen-game").classList.contains("hidden")) {
     stepBody(S.body, S.map, dt, currentInput());
   }
+  if (S.auto && S.body && S.goal) {
+    const ghost = smoothed("self", S.goal.x, S.goal.y, dt, S.body);
+    S.body.x = ghost.x;
+    S.body.y = ghost.y;
+  }
   const me = S.me;
   const zone = zoneOf(me?.zoneId) || S.catalog?.zones?.[0] || null;
   const job = classOf(me?.classId);
@@ -752,8 +790,14 @@ function snapshot() {
     zone,
     map: S.map,
     self: me && job ? heroView(me, livePose(me.name, me.hp), S.body) : null,
-    mobs: S.mobs,
-    others: S.others.map((hero) => heroView(hero, livePose(hero.name, hero.hp))),
+    mobs: (S.mobs || []).map((mob) => {
+      const ghost = smoothed(`mob:${mob.id}`, mob.x, mob.y, dt);
+      return { ...mob, x: ghost.x, y: ghost.y };
+    }),
+    others: S.others.map((hero) => {
+      const ghost = smoothed(`hero:${hero.name}`, hero.x, hero.y, dt);
+      return heroView(hero, livePose(hero.name, hero.hp), { ...hero, x: ghost.x, y: ghost.y });
+    }),
     floaters: S.floaters,
     bursts: S.bursts,
     cutin: S.cutin,
@@ -763,11 +807,30 @@ function snapshot() {
   };
 }
 
+let authMode = "login";
+
+function setAuthMode(mode) {
+  authMode = mode;
+  $("tab-login").classList.toggle("active", mode === "login");
+  $("tab-register").classList.toggle("active", mode === "register");
+  $("login-btn").textContent = mode === "register" ? "Create hero" : "Log in";
+  $("password").autocomplete = mode === "register" ? "new-password" : "current-password";
+  loginStatus.textContent = "";
+}
+
+$("tab-login").addEventListener("click", () => setAuthMode("login"));
+$("tab-register").addEventListener("click", () => setAuthMode("register"));
+$("job-logout").addEventListener("click", signOut);
+
 $("login-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  loginStatus.textContent = "Opening the gate…";
+  loginStatus.textContent = authMode === "register" ? "Creating your hero…" : "Opening the gate…";
   loginBtn.disabled = true;
-  send({ t: "auth", name: $("name").value.trim(), pin: $("pin").value.trim() });
+  send({
+    t: authMode === "register" ? "register" : "login",
+    name: $("name").value.trim(),
+    password: $("password").value,
+  });
 });
 
 $("away-ok").addEventListener("click", () => $("modal").classList.add("hidden"));

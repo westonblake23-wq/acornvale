@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import os from "node:os";
@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { createStore } from "./store.js";
-import { cleanChat, cleanId, cleanName, cleanPin } from "./validate.js";
+import { cleanChat, cleanId, cleanName } from "./validate.js";
+import { cleanPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
 import {
   allocate,
   applyOffline,
@@ -41,23 +42,6 @@ const TYPES = {
 };
 
 const LIMITS = { players: 500, sockets: 200, fails: 12, lockMs: 10 * 60 * 1000 };
-
-function hashPin(pin, salt = randomBytes(16)) {
-  const hash = scryptSync(pin, salt, 32);
-  return { pinSalt: salt.toString("hex"), pinHash: hash.toString("hex") };
-}
-
-function verifyPin(player, pin) {
-  if (!player?.pinSalt || !player?.pinHash) return false;
-  const next = scryptSync(pin, Buffer.from(player.pinSalt, "hex"), 32);
-  const prev = Buffer.from(player.pinHash, "hex");
-  if (next.length !== prev.length) return false;
-  return timingSafeEqual(next, prev);
-}
-
-function setPin(player, pin) {
-  Object.assign(player, hashPin(pin));
-}
 
 function clientIp(req) {
   if (process.env.TRUST_PROXY === "1") {
@@ -128,9 +112,8 @@ function send(ws, message) {
   if (ws.readyState === 1) ws.send(JSON.stringify(message));
 }
 
-export async function start({ port = 0, dataDir } = {}) {
-  const store = await createStore(dataDir);
-  const sessions = new Map();
+export async function start({ port = 0, dataDir, databaseUrl = process.env.DATABASE_URL } = {}) {
+  const store = await createStore(dataDir, databaseUrl);
   const sockets = new Map();
   const fails = new Map();
   const events = new Map();
@@ -181,16 +164,10 @@ export async function start({ port = 0, dataDir } = {}) {
     old.close();
   }
 
-  function dropTokens(nameKey) {
-    for (const [token, key] of sessions) {
-      if (key === nameKey) sessions.delete(token);
-    }
-  }
-
   function issueToken(nameKey) {
-    dropTokens(nameKey);
+    store.deleteUserSessions(nameKey);
     const token = randomBytes(24).toString("hex");
-    sessions.set(token, nameKey);
+    store.putSession(hashToken(token), nameKey, Date.now() + SESSION_MS);
     return token;
   }
 
@@ -224,37 +201,50 @@ export async function start({ port = 0, dataDir } = {}) {
     void store.flush();
   }
 
+  function register(ws, msg) {
+    const name = cleanName(msg.name);
+    const password = cleanPassword(msg.password);
+    if (!name) return send(ws, { t: "err", message: "Use 2–16 letters, numbers, or underscores." });
+    if (!password) return send(ws, { t: "err", message: "Password needs at least 6 characters." });
+    const key = name.toLowerCase();
+    if (store.getAccount(key)) return send(ws, { t: "err", message: "That name is already taken." });
+    if (store.count() >= LIMITS.players) return send(ws, { t: "err", message: "The vale is full right now." });
+    const player = createPlayer(name);
+    store.putAccount({ username: name, createdAt: Date.now(), ...hashPassword(password) }, player);
+    enter(ws, player);
+  }
+
   function login(ws, msg) {
     const name = cleanName(msg.name);
-    const pin = cleanPin(msg.pin);
+    const password = cleanPassword(msg.password);
     if (!name) return send(ws, { t: "err", message: "Use 2–16 letters, numbers, or underscores." });
-    if (!pin) return send(ws, { t: "err", message: "PIN needs to be 4 digits. Leading zeros count, so type it as text." });
+    if (!password) return send(ws, { t: "err", message: "Password needs at least 6 characters." });
     const key = name.toLowerCase();
     if (locked(ws.ip, key)) {
       return send(ws, { t: "err", message: "Too many tries from here. Wait a few minutes." });
     }
-    let player = store.get(key);
-    if (!player) {
-      if (store.count() >= LIMITS.players) return send(ws, { t: "err", message: "The vale is full right now." });
-      player = createPlayer(name);
-      setPin(player, pin);
-      store.upsert(player);
-    } else if (!verifyPin(player, pin)) {
+    const account = store.getAccount(key);
+    const player = store.get(key);
+    if (!account || !player) {
       markFail(ws.ip, key);
-      return send(ws, { t: "err", message: "Wrong PIN for that hero." });
+      return send(ws, { t: "err", message: "No account by that name. Register a new hero first." });
+    }
+    if (!verifyPassword(account, password)) {
+      markFail(ws.ip, key);
+      return send(ws, { t: "err", message: "Wrong password." });
     }
     fails.delete(`${ws.ip}|${key}`);
     enter(ws, player);
   }
 
   function resume(ws, token) {
-    if (typeof token !== "string" || token.length > 80) {
+    if (typeof token !== "string" || token.length < 16 || token.length > 128) {
       return send(ws, { t: "err", code: "auth", message: "That session faded. Sign in again." });
     }
-    const key = sessions.get(token);
-    const player = key ? store.get(key) : null;
+    const rec = store.session(hashToken(token));
+    const player = rec ? store.get(rec.usernameKey) : null;
     if (!player) return send(ws, { t: "err", code: "auth", message: "That session faded. Sign in again." });
-    kick(key, "Reconnected on another screen.");
+    kick(rec.usernameKey, "Reconnected on another screen.");
     const offline = applyOffline(player, Date.now());
     bind(ws, player, token);
     welcome(ws, player, token, offline);
@@ -297,10 +287,11 @@ export async function start({ port = 0, dataDir } = {}) {
 
   function handle(ws, msg) {
     if (!msg || typeof msg !== "object" || typeof msg.t !== "string") return;
-    if (msg.t === "auth") return login(ws, msg);
+    if (msg.t === "register") return register(ws, msg);
+    if (msg.t === "login") return login(ws, msg);
     if (msg.t === "resume") return resume(ws, msg.token);
     if (msg.t === "logout") {
-      if (ws.token) sessions.delete(ws.token);
+      if (ws.token) store.deleteSession(hashToken(ws.token));
       if (ws.playerKey && sockets.get(ws.playerKey) === ws) {
         const player = store.get(ws.playerKey);
         if (player) player.lastSimAt = Date.now();
@@ -401,7 +392,10 @@ export async function start({ port = 0, dataDir } = {}) {
       if (event.type === "hit" && event.who === "foe") {
         echoed.push({ zoneId: player.zoneId, from: player.nameKey, event });
       }
-      if (event.type === "level" || event.type === "loot" || event.type === "overflow") player._dirty = true;
+      if (event.type === "level" || event.type === "loot" || event.type === "overflow") {
+        player._dirty = true;
+        void store.flush();
+      }
     });
     for (const item of echoed) {
       for (const key of sockets.keys()) {
@@ -436,6 +430,11 @@ export async function start({ port = 0, dataDir } = {}) {
     if (sockets.size) store.markDirty();
   }, 50);
 
+  const saveTimer = setInterval(() => {
+    void store.flush();
+  }, 30 * 1000);
+  saveTimer.unref?.();
+
   const boardTimer = setInterval(() => {
     if (!sockets.size) return;
     for (const [key, socket] of sockets) {
@@ -449,6 +448,7 @@ export async function start({ port = 0, dataDir } = {}) {
   async function close() {
     clearInterval(combatTimer);
     clearInterval(boardTimer);
+    clearInterval(saveTimer);
     for (const socket of sockets.values()) socket.terminate();
     sockets.clear();
     wss.close();
@@ -461,6 +461,7 @@ export async function start({ port = 0, dataDir } = {}) {
       server.closeAllConnections?.();
     });
     await store.flush();
+    await store.close?.();
   }
 
   return { server, port: actualPort, close, store };

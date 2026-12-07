@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { WebSocket } from "ws";
-import { SAVE_NAME } from "./store.js";
+import { createStore, SAVE_NAME } from "./store.js";
 import { start } from "./index.js";
 
 function connect(port, headers) {
@@ -83,16 +84,16 @@ test("two heroes share a grove and a chat", async () => {
   try {
     const lakai = await connect(app.port);
     const pip = await connect(app.port);
-    lakai.send({ t: "auth", name: "Lakai", pin: "1234" });
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
     const welcome = await lakai.next((m) => m.t === "welcome");
     assert.equal(welcome.player.name, "Lakai");
     assert.equal(welcome.player.classId, null);
-    assert.equal(JSON.stringify(welcome).includes("pinHash"), false);
+    assert.equal(JSON.stringify(welcome).includes("passHash"), false);
     lakai.send({ t: "class", id: "warrior" });
     const full = await lakai.next((m) => m.t === "full" && m.player.classId === "warrior");
     assert.equal(full.player.stats.str, 14);
 
-    pip.send({ t: "auth", name: "Pip", pin: "5678" });
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
     await pip.next((m) => m.t === "welcome");
     pip.send({ t: "class", id: "archer" });
     await pip.next((m) => m.t === "full" && m.player.classId === "archer");
@@ -107,9 +108,9 @@ test("two heroes share a grove and a chat", async () => {
     assert.equal(chat.msg.text, "hi from the orchard");
 
     const intruder = await connect(app.port);
-    intruder.send({ t: "auth", name: "Lakai", pin: "0000" });
+    intruder.send({ t: "login", name: "Lakai", password: "not-the-one" });
     const err = await intruder.next((m) => m.t === "err");
-    assert.match(err.message, /PIN/);
+    assert.match(err.message, /password/i);
     intruder.ws.close();
     lakai.ws.close();
     pip.ws.close();
@@ -123,7 +124,7 @@ test("coming back applies offline progress", async () => {
   const dir = await tempDir();
   const app = await start({ port: 0, dataDir: dir });
   const hero = await connect(app.port);
-  hero.send({ t: "auth", name: "Moth", pin: "2468" });
+  hero.send({ t: "register", name: "Moth", password: "moth-2468" });
   await hero.next((m) => m.t === "welcome");
   hero.send({ t: "class", id: "mage" });
   await hero.next((m) => m.t === "full");
@@ -132,16 +133,16 @@ test("coming back applies offline progress", async () => {
 
   const file = path.join(dir, SAVE_NAME);
   const saved = JSON.parse(await readFile(file, "utf8"));
-  const key = Object.keys(saved.players)[0];
-  const beforeLevel = saved.players[key].level;
-  const beforeXp = saved.players[key].xp;
-  saved.players[key].lastSimAt = Date.now() - 60 * 60 * 1000;
+  const row = saved.accounts[0];
+  const beforeLevel = row.player.level;
+  const beforeXp = row.player.xp;
+  row.player.lastSimAt = Date.now() - 60 * 60 * 1000;
   await writeFile(file, JSON.stringify(saved));
 
   const restarted = await start({ port: 0, dataDir: dir });
   try {
     const back = await connect(restarted.port);
-    back.send({ t: "auth", name: "Moth", pin: "2468" });
+    back.send({ t: "login", name: "Moth", password: "moth-2468" });
     const welcome = await back.next((m) => m.t === "welcome", 15000);
     assert.ok(welcome.offline, "expected an away summary");
     assert.ok(welcome.offline.kills > 0);
@@ -149,6 +150,77 @@ test("coming back applies offline progress", async () => {
     assert.ok(welcome.player.xp !== beforeXp || welcome.player.level > beforeLevel);
     assert.ok(welcome.player.level >= beforeLevel);
     back.ws.close();
+  } finally {
+    await restarted.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("register, login, wrong password, token resume, and a save round-trip", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  let token = "";
+  try {
+    const fresh = await connect(app.port);
+    fresh.send({ t: "register", name: "Lakai", password: "no" });
+    const short = await fresh.next((m) => m.t === "err");
+    assert.match(short.message, /6/);
+
+    fresh.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const welcome = await fresh.next((m) => m.t === "welcome");
+    token = welcome.token;
+    assert.equal(welcome.player.name, "Lakai");
+    assert.equal(JSON.stringify(welcome).includes("passHash"), false);
+    fresh.send({ t: "class", id: "warrior" });
+    const full = await fresh.next((m) => m.t === "full" && m.player.classId === "warrior");
+    assert.equal(full.player.gold, 15);
+    fresh.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const taken = await fresh.next((m) => m.t === "err");
+    assert.match(taken.message, /taken/);
+    fresh.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const saved = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const hash = createHash("sha256").update(token).digest("hex");
+  assert.equal(saved.sessions.some((row) => row.hash === hash), true);
+  assert.equal(saved.sessions.some((row) => row.hash === token), false);
+  assert.notEqual(saved.accounts[0].passHash, "grove-123");
+  saved.accounts[0].player.gold = 77;
+  saved.accounts[0].player.body = { ...(saved.accounts[0].player.body || {}), x: 320, y: 200, zoneId: "clover" };
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify(saved));
+  const reloaded = await createStore(dir, "");
+  assert.equal(reloaded.get("lakai").gold, 77);
+  assert.equal(reloaded.get("lakai").body.x, 320);
+  assert.equal(reloaded.get("lakai").classId, "warrior");
+  await reloaded.close?.();
+
+  const restarted = await start({ port: 0, dataDir: dir });
+  try {
+    const resumed = await connect(restarted.port);
+    resumed.send({ t: "resume", token });
+    const back = await resumed.next((m) => m.t === "welcome");
+    assert.equal(back.player.classId, "warrior");
+    assert.equal(back.player.gold, 77);
+    assert.equal(back.player.name, "Lakai");
+
+    const wrong = await connect(restarted.port);
+    wrong.send({ t: "login", name: "Lakai", password: "nope-nope" });
+    const err = await wrong.next((m) => m.t === "err");
+    assert.match(err.message, /Wrong password/);
+    wrong.ws.close();
+
+    const again = await connect(restarted.port);
+    again.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const logged = await again.next((m) => m.t === "welcome");
+    assert.equal(logged.player.classId, "warrior");
+    assert.equal(logged.player.gold, 77);
+    again.send({ t: "logout" });
+    const bye = await again.next((m) => m.t === "bye");
+    assert.equal(bye.t, "bye");
+    resumed.ws.close();
+    again.ws.close();
   } finally {
     await restarted.close();
     await rm(dir, { recursive: true, force: true });
@@ -166,31 +238,31 @@ test("websocket upgrade honors TRUST_PROXY for the visitor address", async () =>
   const app = await start({ port: 0, dataDir: dir });
   try {
     const maker = await connect(app.port);
-    maker.send({ t: "auth", name: "Proxy", pin: "1111" });
+    maker.send({ t: "register", name: "Proxy", password: "right-pass" });
     await maker.next((m) => m.t === "welcome");
     maker.ws.close();
 
-    async function wrongPin(ip) {
+    async function wrongPassword(ip) {
       const headers = { "x-forwarded-proto": "https" };
       if (ip) headers["x-forwarded-for"] = ip;
       const client = await connect(app.port, headers);
-      client.send({ t: "auth", name: "Proxy", pin: "0000" });
+      client.send({ t: "login", name: "Proxy", password: "wrong-pass" });
       const err = await client.next((m) => m.t === "err");
       client.ws.close();
       return err.message;
     }
 
     for (let i = 0; i < 12; i += 1) {
-      assert.match(await wrongPin("203.0.113.10"), /Wrong PIN/);
+      assert.match(await wrongPassword("203.0.113.10"), /Wrong password/);
     }
-    assert.match(await wrongPin("198.51.100.8"), /Too many tries/);
+    assert.match(await wrongPassword("198.51.100.8"), /Too many tries/);
 
     process.env.TRUST_PROXY = "1";
     for (let i = 0; i < 12; i += 1) {
-      assert.match(await wrongPin("203.0.113.10, 10.0.0.4"), /Wrong PIN/);
+      assert.match(await wrongPassword("203.0.113.10, 10.0.0.4"), /Wrong password/);
     }
-    assert.match(await wrongPin("203.0.113.10"), /Too many tries/);
-    assert.match(await wrongPin("198.51.100.8"), /Wrong PIN/);
+    assert.match(await wrongPassword("203.0.113.10"), /Too many tries/);
+    assert.match(await wrongPassword("198.51.100.8"), /Wrong password/);
   } finally {
     restore();
     await app.close();

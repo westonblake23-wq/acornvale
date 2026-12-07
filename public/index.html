@@ -36,17 +36,21 @@
       </div>
       <h1>Acornvale</h1>
       <p class="tag">A tiny idle realm. Your hero keeps fighting while you live your day.</p>
+      <div class="subtabs auth-tabs" role="tablist">
+        <button id="tab-login" type="button" class="active" role="tab">Log in</button>
+        <button id="tab-register" type="button" role="tab">Register</button>
+      </div>
       <form id="login-form">
-        <label>Hero name
-          <input id="name" name="name" autocomplete="nickname" maxlength="16" required placeholder="Lakai">
+        <label>Username
+          <input id="name" name="username" autocomplete="username" maxlength="16" required placeholder="Lakai">
         </label>
-        <label>4-digit PIN
-          <input id="pin" name="pin" inputmode="numeric" autocomplete="off" pattern="\d{4}" maxlength="4" required placeholder="4 digits">
+        <label>Password
+          <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="72" required placeholder="At least 6 characters">
         </label>
-        <button id="login-btn" class="primary" type="submit">Enter the vale</button>
+        <button id="login-btn" class="primary" type="submit">Log in</button>
       </form>
       <p id="login-status" class="status" role="status"></p>
-      <p class="fine">A new name starts a hero. The same name and PIN opens that hero on any phone. The PIN is a simple lock, not a bank vault.</p>
+      <p class="fine">One account keeps one hero. Log in on any phone and the same character is waiting, gear and grove included.</p>
       <p class="fine">On a phone, use Share, then Add to Home Screen.</p>
     </section>
 
@@ -54,6 +58,7 @@
       <h2>Choose a path</h2>
       <p class="tag">You can switch later. Stat and skill points come back with you.</p>
       <div id="job-grid" class="job-grid"></div>
+      <button id="job-logout" class="ghost" type="button">Log out</button>
     </section>
 
     <section id="screen-game" class="screen hidden">

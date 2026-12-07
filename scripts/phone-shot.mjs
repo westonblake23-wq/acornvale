@@ -28,10 +28,9 @@ async function signIn(page, url, name, pin, job) {
   await page.goto(url, { waitUntil: "networkidle0" });
   await page.evaluate(() => document.fonts.ready);
   await page.evaluate((hero, code) => {
-    const nameInput = document.getElementById("name");
-    const pinInput = document.getElementById("pin");
-    nameInput.value = hero;
-    pinInput.value = code;
+    document.getElementById("tab-register").click();
+    document.getElementById("name").value = hero;
+    document.getElementById("password").value = `vale-${code}-ok`;
     document.getElementById("login-form").requestSubmit();
   }, name, pin);
   await page.waitForFunction(() => {
