@@ -158,7 +158,24 @@ function pushLine(text) {
   $("combat-log").textContent = S.lines.join("\n");
 }
 
+function pushFloater(event) {
+  S.bursts.push({ x: event.x || S.body?.x || 80, y: (event.y || S.body?.y || 80) + 10, until: performance.now() + 280 });
+  const spread = event.spread || 0;
+  S.floaters.push({
+    x: (event.x || S.body?.x || 80) + spread * 22 - 6,
+    y: (event.y || S.body?.y || 80) - 10 - spread * 16,
+    text: event.crit ? `${event.amount}!` : String(event.amount),
+    color: event.crit ? "#ffe08a" : event.echo ? "#ffe7c2" : "#fff8f2",
+    crit: event.crit,
+    born: performance.now(),
+  });
+}
+
 function pushEvent(event) {
+  if (event.echo && event.type === "hit" && event.who === "foe") {
+    pushFloater(event);
+    return;
+  }
   if (event.type === "hit" && event.who === "foe") {
     const text = event.skill
       ? `${event.skill} ${event.crit ? "crits" : "hits"} ${event.name} for ${event.amount}`
@@ -166,18 +183,10 @@ function pushEvent(event) {
     pushLine(text);
     S.shakeAt = performance.now();
     S.speedUntil = performance.now() + (event.skill ? 280 : 160);
-    S.bursts.push({ x: event.x || S.body?.x || 80, y: (event.y || S.body?.y || 80) + 10, until: performance.now() + 280 });
     if (event.skill) {
       S.cutin = { name: event.skill, color: classOf(S.me?.classId)?.color || "#ff7aa2", until: performance.now() + 700 };
     }
-    S.floaters.push({
-      x: (event.x || S.body?.x || 80) + (Math.random() * 10 - 5),
-      y: (event.y || S.body?.y || 80) - 8,
-      text: event.crit ? `${event.amount}!` : String(event.amount),
-      color: event.crit ? "#ffe08a" : "#fff8f2",
-      crit: event.crit,
-      born: performance.now(),
-    });
+    pushFloater(event);
   } else if (event.type === "hit" && event.who === "you") {
     pushLine(`${event.name} hits you for ${event.amount}`);
     S.floaters.push({
@@ -579,6 +588,11 @@ function applyTick(msg) {
   for (const hero of S.others) notePose(hero.name, hero.pose);
   if (self.monster && !S.hadMonster) S.popAt = performance.now();
   S.hadMonster = !!self.monster;
+  let spread = 0;
+  for (const event of msg.events || []) {
+    if (event.type === "hit" && event.who === "foe") event.spread = spread++;
+  }
+  if (spread >= 2) $("stage-wrap").dataset.aoe = String(spread);
   for (const event of msg.events || []) pushEvent(event);
   updateHud();
   updatePresence();

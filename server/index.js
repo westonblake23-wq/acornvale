@@ -392,13 +392,28 @@ export async function start({ port = 0, dataDir } = {}) {
       byZone.set(player.zoneId, bucket);
       player.lastSimAt = now;
     }
+    const echoed = [];
     const mobsByZone = stepZones(byZone, dt, (player, event) => {
       const bucketEvents = events.get(player.nameKey) || [];
       bucketEvents.push(event);
       if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
       events.set(player.nameKey, bucketEvents);
+      if (event.type === "hit" && event.who === "foe") {
+        echoed.push({ zoneId: player.zoneId, from: player.nameKey, event });
+      }
       if (event.type === "level" || event.type === "loot" || event.type === "overflow") player._dirty = true;
     });
+    for (const item of echoed) {
+      for (const key of sockets.keys()) {
+        if (key === item.from) continue;
+        const other = store.get(key);
+        if (!other || other.zoneId !== item.zoneId) continue;
+        const bucketEvents = events.get(key) || [];
+        bucketEvents.push({ ...item.event, echo: true });
+        if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
+        events.set(key, bucketEvents);
+      }
+    }
     for (const [key, socket] of sockets) {
       const player = store.get(key);
       if (!player?.classId) continue;

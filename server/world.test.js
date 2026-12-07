@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { stepBody } from "../public/js/physics.js";
 import { MAPS } from "./maps.js";
-import { choosePath, createPlayer, viewCombatant } from "./sim.js";
-import { resetWorlds, stepZones } from "./world.js";
+import { choosePath, createPlayer, upgradeSkill, viewCombatant } from "./sim.js";
+import { attackTargets, resetWorlds, stepZones, testingSetMobs } from "./world.js";
 
 test("a hero lands on the grove and can jump", () => {
   const map = MAPS.clover;
@@ -89,4 +89,134 @@ test("auto-hunt roams, jumps a gap, and climbs instead of camping the first mons
   assert.ok(highGround, "expected to stand on a higher platform");
   assert.ok(farFromWatcher > 450, `watchers should see the hero elsewhere, separation ${farFromWatcher.toFixed(0)}`);
   assert.ok(player.hp > 0);
+});
+
+function dummyMob(partial) {
+  return {
+    id: partial.name,
+    name: partial.name,
+    kind: "puffhopper",
+    role: "walk",
+    elite: false,
+    hp: 500,
+    maxHp: 500,
+    atk: 1,
+    def: 0,
+    xp: 1,
+    gold: 1,
+    interval: 99999,
+    alive: true,
+    respawn: 0,
+    homeX: partial.x,
+    homeFeet: partial.y + 34,
+    cool: 99999,
+    hop: 99999,
+    x: partial.x,
+    y: partial.y,
+    w: 32,
+    h: 34,
+    vx: 0,
+    vy: 0,
+    facing: -1,
+    onGround: true,
+    onLadder: false,
+    dropUntil: 0,
+    phase: 0,
+  };
+}
+
+test("each class attack hits every mob in its area and misses the one outside", () => {
+  const body = { x: 100, y: 400, w: 26, h: 40, facing: 1 };
+  const ahead = dummyMob({ name: "Ahead", x: 150, y: 400 });
+  const beside = dummyMob({ name: "Beside", x: 148, y: 420 });
+  const behind = dummyMob({ name: "Behind", x: 40, y: 400 });
+  const mid = dummyMob({ name: "Mid", x: 190, y: 400 });
+  const far = dummyMob({ name: "Far", x: 250, y: 400 });
+  const high = dummyMob({ name: "High", x: 170, y: 300 });
+  const mobs = [ahead, beside, behind, mid, far, high];
+
+  const warrior = attackTargets(body, "warrior", mobs, false).map((mob) => mob.name);
+  assert.ok(warrior.includes("Ahead") && warrior.includes("Beside"));
+  assert.equal(warrior.includes("Behind"), false);
+  assert.equal(warrior.includes("Mid"), false);
+  const warriorSkill = attackTargets(body, "warrior", mobs, true).map((mob) => mob.name);
+  assert.ok(warriorSkill.includes("Ahead") && warriorSkill.includes("Mid"));
+
+  const mage = attackTargets(body, "mage", mobs, false).map((mob) => mob.name);
+  assert.ok(mage.includes("Ahead"));
+  assert.equal(mage.includes("Behind"), false);
+  const mageSkill = attackTargets(body, "mage", mobs, true);
+  assert.ok(mageSkill.length >= mage.length);
+
+  const line = attackTargets(body, "archer", mobs, false).map((mob) => mob.name);
+  assert.ok(line.includes("Ahead") && line.includes("Beside"));
+  assert.equal(line.includes("High"), false);
+  assert.equal(line.includes("Behind"), false);
+  const longLine = attackTargets(body, "archer", mobs, true).map((mob) => mob.name);
+  assert.ok(longLine.includes("Far"));
+
+  const thief = attackTargets(body, "thief", mobs, false).map((mob) => mob.name);
+  assert.ok(thief.includes("Ahead"));
+  assert.equal(thief.includes("Far"), false);
+  const thiefSkill = attackTargets(body, "thief", mobs, true).map((mob) => mob.name);
+  assert.ok(thiefSkill.length >= thief.length);
+});
+
+test("auto-hunt fires the skill, then basic attacks, and both splash every mob in range", () => {
+  resetWorlds();
+  const player = createPlayer("Lakai");
+  choosePath(player, "warrior");
+  assert.equal(upgradeSkill(player, "cleave").ok, true);
+  player.autoHunt = true;
+  player.input = {};
+  player.cool = { swing: 0, skill: 0 };
+  const ahead = dummyMob({ name: "Ahead", x: 150, y: 400 });
+  const beside = dummyMob({ name: "Beside", x: 146, y: 418 });
+  const behind = dummyMob({ name: "Behind", x: 20, y: 400 });
+  testingSetMobs("clover", [ahead, beside, behind]);
+  player.body.x = 90;
+  player.body.y = 400;
+  player.body.facing = 1;
+  player.body.onGround = true;
+  const grouped = new Map([["clover", [player]]]);
+  const first = [];
+  stepZones(grouped, 32, (who, event) => {
+    if (who === player && event.type === "hit" && event.who === "foe") first.push(event);
+  });
+  assert.ok(first.length >= 2, `skill swing hit ${first.map((event) => event.name).join(",")}`);
+  assert.ok(first.every((event) => event.skill === "Cleave"));
+  assert.equal(first.some((event) => event.name === "Behind"), false);
+  assert.equal(behind.hp, behind.maxHp);
+  assert.equal(player.pose.kind, "skill");
+  assert.ok(player.input.attack !== true && player.input.skill !== true);
+
+  player.cool.skill = 99999;
+  player.cool.swing = 0;
+  player.body.x = 90;
+  player.body.y = 400;
+  player.body.facing = 1;
+  ahead.hp = 500;
+  beside.hp = 500;
+  const second = [];
+  stepZones(grouped, 32, (who, event) => {
+    if (who === player && event.type === "hit" && event.who === "foe") second.push(event);
+  });
+  assert.ok(second.length >= 2, `basic swing hit ${second.map((event) => event.name).join(",")}`);
+  assert.ok(second.every((event) => !event.skill));
+  assert.equal(player.pose.kind, "attack");
+
+  player.autoHunt = false;
+  player.input = { attack: true };
+  player.cool.swing = 0;
+  player.body.x = 90;
+  player.body.y = 400;
+  player.body.facing = 1;
+  ahead.hp = 500;
+  beside.hp = 500;
+  const manual = [];
+  stepZones(grouped, 32, (who, event) => {
+    if (who === player && event.type === "hit" && event.who === "foe") manual.push(event);
+  });
+  assert.ok(manual.length >= 2);
+  assert.equal(player.pose.kind, "attack");
 });

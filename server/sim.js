@@ -110,6 +110,10 @@ function setPose(player, kind) {
   player.pose = { kind, seq: (player.pose?.seq || 0) + 1, at: Date.now() };
 }
 
+export function markSwing(player, skillName) {
+  setPose(player, skillName ? "skill" : "attack");
+}
+
 function equipBonuses(player) {
   const bonus = {
     atk: 0, matk: 0, def: 0, hp: 0,

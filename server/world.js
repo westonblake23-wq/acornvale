@@ -5,6 +5,7 @@ import {
   activeSkill,
   derive,
   ensureBody,
+  markSwing,
   monsterDamage,
   playerDamage,
   rewardKill,
@@ -15,6 +16,7 @@ import { ZONE_BY_ID } from "./content.js";
 const worlds = new Map();
 const leftover = new Map();
 let huntMemory = new WeakMap();
+let swingFace = new WeakMap();
 
 function makeMob(zoneId, kind, x, feet, eliteForce = false) {
   const stats = mobByKind(zoneId, kind);
@@ -126,12 +128,6 @@ function ladderMid(ladder) {
   return ladder.x + ladder.w / 2;
 }
 
-function inReach(body, mob) {
-  const dx = mob.x + mob.w / 2 - centerX(body);
-  const dy = mob.y + mob.h / 2 - (body.y + body.h / 2);
-  return Math.abs(dx) < 52 && Math.abs(dy) < 34;
-}
-
 function avoided(mem, mob) {
   return mem.avoid.some((spot) => (
     mem.step < spot.until
@@ -196,35 +192,12 @@ function autoInput(player, mobs, map, zone) {
 
   if (mem.fightingId) {
     const previous = mobs.find((mob) => mob.id === mem.fightingId);
-    if (previous && !previous.alive) {
-      mem.avoid.push({ x: previous.homeX, feet: previous.homeFeet, until: mem.step + 320 });
+    if (!previous || !previous.alive) {
+      if (previous && !previous.alive) {
+        mem.avoid.push({ x: previous.homeX, feet: previous.homeFeet, until: mem.step + 320 });
+      }
+      mem.fightingId = null;
     }
-  }
-
-  const engaged = body.onGround
-    ? mobs.find((mob) => (
-      mob.alive && !mob.elite && !avoided(mem, mob) && !(underleveled && nearElite(mob, elite)) && inReach(body, mob)
-    ))
-    : null;
-  if (engaged) {
-    mem.fight += 1;
-    const giveUp = engaged.role === "fly" && mem.fight > 90;
-    if (!giveUp) {
-      mem.fightingId = engaged.id;
-      body.facing = engaged.x + engaged.w / 2 < cx ? -1 : 1;
-      input.attack = true;
-      input.skill = true;
-      mem.stuck = 0;
-      mem.x = body.x;
-      mem.y = body.y;
-      return input;
-    }
-    mem.avoid.push({ x: engaged.homeX, feet: engaged.homeFeet, until: mem.step + 220 });
-    mem.fightingId = null;
-    mem.fight = 0;
-  } else {
-    mem.fight = 0;
-    mem.fightingId = null;
   }
 
   if (!mem.route) mem.route = routeFor(map);
@@ -303,18 +276,68 @@ function overlaps(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function reachBox(body, reach) {
-  const x = body.facing >= 0 ? body.x + body.w - 4 : body.x - reach;
-  return { x, y: body.y + 4, w: reach, h: body.h - 6 };
+function attackShape(classId, skill) {
+  const big = !!skill;
+  if (classId === "mage") return { kind: "circle", offset: big ? 62 : 50, radius: big ? 64 : 42 };
+  if (classId === "archer") return { kind: "line", length: big ? 176 : 124, width: big ? 36 : 22 };
+  if (classId === "thief") return { kind: "arc", reach: big ? 84 : 60, arc: big ? 1.55 : 1.15 };
+  return { kind: "arc", reach: big ? 108 : 78, arc: big ? 2.9 : 2.5 };
 }
 
-function swing(player, mobs, reach, spec, rng, emit, skillName) {
-  const box = reachBox(player.body, reach);
+function containsShape(body, mob, shape) {
+  const hx = body.x + (body.w || 26) / 2;
+  const hy = body.y + (body.h || 40) / 2;
+  const mx = mob.x + (mob.w || 32) / 2;
+  const my = mob.y + (mob.h || 34) / 2;
+  const facing = body.facing >= 0 ? 1 : -1;
+  if (shape.kind === "circle") {
+    const dx = mx - (hx + facing * shape.offset);
+    const dy = my - hy;
+    return dx * dx + dy * dy <= shape.radius * shape.radius;
+  }
+  const dx = (mx - hx) * facing;
+  const dy = my - hy;
+  if (shape.kind === "line") {
+    return dx >= -8 && dx <= shape.length && Math.abs(dy) <= shape.width / 2 + 10;
+  }
+  if (dx < -16) return false;
+  const dist = Math.hypot(Math.max(0, dx), dy);
+  if (dist > shape.reach) return false;
+  return Math.atan2(Math.abs(dy), Math.max(8, dx)) <= shape.arc / 2;
+}
+
+export function attackTargets(body, classId, mobs, skill = false) {
+  const shape = attackShape(classId, skill);
+  return mobs.filter((mob) => mob?.alive && containsShape(body, mob, shape));
+}
+
+function aimAt(body, mobs, shape) {
+  let best = null;
+  let score = Infinity;
+  const saved = body.facing;
   for (const mob of mobs) {
-    if (!mob.alive) continue;
-    if (!overlaps(box, mob)) continue;
+    if (!mob?.alive) continue;
+    body.facing = mob.x + (mob.w || 32) / 2 >= body.x + (body.w || 26) / 2 ? 1 : -1;
+    if (!containsShape(body, mob, shape)) continue;
+    const dx = mob.x - body.x;
+    const dy = mob.y - body.y;
+    const dist = dx * dx + dy * dy;
+    if (dist < score) {
+      score = dist;
+      best = body.facing;
+    }
+  }
+  body.facing = best == null ? saved : best;
+  return best != null;
+}
+
+function swing(player, mobs, shape, spec, rng, emit, skillName) {
+  const mem = huntOf(player);
+  for (const mob of mobs) {
+    if (!mob.alive || !containsShape(player.body, mob, shape)) continue;
     const damage = playerDamage(player, mob, spec, rng);
     mob.hp -= damage.amount;
+    mem.fightingId = mob.id;
     emit(player, {
       type: "hit",
       who: "foe",
@@ -332,6 +355,16 @@ function swing(player, mobs, reach, spec, rng, emit, skillName) {
       rewardKill(player, mob, rng, emitFor(emit, player));
     }
   }
+}
+
+function chooseAttack(player, mobs, manual) {
+  const skill = activeSkill(player);
+  if (manual.skill && skill && player.cool.skill <= 0) return "skill";
+  if (manual.attack && player.cool.swing <= 0) return "basic";
+  if (player.autoHunt === false) return null;
+  if (skill && player.cool.skill <= 0 && aimAt(player.body, mobs, attackShape(player.classId, true))) return "skill";
+  if (player.cool.swing <= 0 && aimAt(player.body, mobs, attackShape(player.classId, false))) return "basic";
+  return null;
 }
 
 function emitFor(emit, player) {
@@ -447,23 +480,31 @@ function stepWorld(world, players, dt, emit) {
       input.up = manual.up || input.up;
     }
     stepBody(player.body, map, dt, input);
+    const locked = swingFace.get(player);
+    if (locked && world.time < locked.until) player.body.facing = locked.facing;
     if (player.body.fell) {
       const derived = derive(player);
       sufferHit(player, Math.max(1, Math.round(derived.maxHp * 0.06)), "a long drop", emitFor(emit, player));
       player.body.fell = false;
     }
     const derived = derive(player);
-    if (input.attack && player.cool.swing <= 0 && player.hp > 0) {
-      player.cool.swing = derived.interval;
-      swing(player, world.mobs, player.classId === "archer" || player.classId === "mage" ? 78 : 52, { mult: 1 }, Math.random, emit, null);
-    }
-    const skill = activeSkill(player);
-    if (input.skill && skill && player.cool.skill <= 0 && player.hp > 0) {
+    const kind = player.hp > 0 ? chooseAttack(player, world.mobs, manual) : null;
+    if (kind === "skill") {
+      const skill = activeSkill(player);
+      const shape = attackShape(player.classId, true);
+      if (player.autoHunt !== false && !manual.skill) aimAt(player.body, world.mobs, shape);
       player.cool.skill = skill.cd;
-      const reach = player.classId === "mage" ? 96 : 70;
-      for (const hit of skill.hits) {
-        swing(player, world.mobs, reach, hit, Math.random, emit, skill.name);
-      }
+      swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
+      markSwing(player, skill.name);
+      for (const hit of skill.hits) swing(player, world.mobs, shape, hit, Math.random, emit, skill.name);
+    } else if (kind === "basic") {
+      const shape = attackShape(player.classId, false);
+      if (player.autoHunt !== false && !manual.attack) aimAt(player.body, world.mobs, shape);
+      player.cool.swing = player.classId === "thief" ? Math.max(220, derived.interval * 0.72) : derived.interval;
+      swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
+      markSwing(player, null);
+      const specs = player.classId === "thief" ? [{ mult: 0.62 }, { mult: 0.62 }] : [{ mult: 1 }];
+      for (const spec of specs) swing(player, world.mobs, shape, spec, Math.random, emit, null);
     }
     manual.jump = false;
     manual.skill = false;
@@ -522,4 +563,9 @@ export function resetWorlds() {
   worlds.clear();
   leftover.clear();
   huntMemory = new WeakMap();
+  swingFace = new WeakMap();
+}
+
+export function testingSetMobs(zoneId, mobs) {
+  worldFor(zoneId).mobs = mobs;
 }

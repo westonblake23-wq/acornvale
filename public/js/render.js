@@ -206,6 +206,8 @@ function drawChibi(ctx, hero, now) {
 }
 
 function drawWeapon(ctx, hero) {
+  const swinging = hero.pose === "attack" || hero.pose === "skill";
+  if (swinging) ctx.rotate(hero.pose === "skill" ? -1.05 : -0.7);
   const metal = hero.weaponRarity === "rare" ? "#e4c6ff" : hero.weaponRarity === "fine" ? "#b7e0ff" : "#f4f7fb";
   if (hero.classId === "mage") {
     ctx.strokeStyle = "#6b442c";
@@ -485,6 +487,52 @@ function petals(ctx, zone, view, now) {
   }
 }
 
+function drawSlash(ctx, hero) {
+  const big = hero.pose === "skill";
+  ctx.save();
+  ctx.translate(hero.x + 13, hero.y + 18);
+  ctx.scale(hero.facing < 0 ? -1 : 1, 1);
+  ctx.globalAlpha = big ? 0.9 : 0.75;
+  ctx.lineCap = "round";
+  if (hero.classId === "mage") {
+    ctx.fillStyle = "rgba(198, 214, 255, .35)";
+    ctx.strokeStyle = "#fff6c8";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(big ? 62 : 50, 0, big ? 40 : 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hero.classId === "archer") {
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = big ? 7 : 3;
+    ctx.beginPath();
+    ctx.moveTo(18, 0);
+    ctx.lineTo(big ? 130 : 96, 0);
+    ctx.stroke();
+    ctx.fillStyle = "#ffe08a";
+    ctx.beginPath();
+    ctx.moveTo(big ? 130 : 96, 0);
+    ctx.lineTo((big ? 130 : 96) - 10, -5);
+    ctx.lineTo((big ? 130 : 96) - 10, 5);
+    ctx.fill();
+  } else if (hero.classId === "thief") {
+    ctx.strokeStyle = "#e0a020";
+    ctx.lineWidth = 3;
+    for (const tilt of big ? [-0.5, 0, 0.45] : [-0.35, 0.3]) {
+      ctx.beginPath();
+      ctx.arc(16, 0, big ? 34 : 22, tilt - 0.45, tilt + 0.45);
+      ctx.stroke();
+    }
+  } else {
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = big ? 6 : 4;
+    ctx.beginPath();
+    ctx.arc(8, 2, big ? 52 : 36, -1.25, 1.15);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawFloaters(ctx, floaters, now) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -589,6 +637,7 @@ function draw(ctx, snap, now, view) {
     bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
   }
   for (const hero of snap.others || []) {
+    if (hero.pose === "attack" || hero.pose === "skill") drawSlash(ctx, hero);
     drawChibi(ctx, hero, now);
     plate(ctx, hero.x + 13, hero.y - 36, hero.name, hero.level, false);
     if (hero.bubble) {
@@ -602,6 +651,7 @@ function draw(ctx, snap, now, view) {
       ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, hero.y - 49);
     }
   }
+  if (self.pose === "attack" || self.pose === "skill") drawSlash(ctx, self);
   drawChibi(ctx, self, now);
   plate(ctx, self.x + 13, self.y - 36, self.name, self.level, false);
   bar(ctx, self.x, self.y - 8, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
