@@ -368,13 +368,47 @@ function buildMetrics(m) {
 }
 var CUR = buildMetrics(BODY_METRICS.builtin);   // metrics of the hero being drawn (set per drawHeroAnim / drawEffects call)
 function lookMetrics() { var g = (typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : null); return g && g.AcornLook && g.AcornLook.BODY_METRICS; }
-function resolveBodyMetrics(hero) {
-  hero = hero || {};
+function legacyMetrics(hero) {
   var m = hero.bodyMetrics;
   if (typeof m === 'string') return buildMetrics(BODY_METRICS[m] || BODY_METRICS.builtin);
   if (m && typeof m === 'object') return buildMetrics(m);
   if (hero.drawBody || hero.bodyRenderer) return buildMetrics(lookMetrics() || BODY_METRICS.samurai);
   return buildMetrics(BODY_METRICS.builtin);
+}
+// Metrics of one hero draw. Without hero.weapon and without a PARTIAL hero.bodyMetrics object (one with no `vs`) this is exactly the
+// old behaviour. A partial object (e.g. { tip: 30 } or { tip: { Warrior: 30 } }) is merged over the hero's default base (the look
+// module's metrics when a body is drawn, else builtin). Tip priority: hero.bodyMetrics.tip > weaponMetrics() / hero.weapon.tip > base.
+function resolveMetricsW(hero, W, cls) {
+  var m = hero.bodyMetrics, isObj = !!m && typeof m === 'object', partial = isObj && !Object.prototype.hasOwnProperty.call(m, 'vs');
+  if (!W && !partial) return legacyMetrics(hero);
+  var base, k, c;
+  if (typeof m === 'string') base = Object.prototype.hasOwnProperty.call(BODY_METRICS, m) ? BODY_METRICS[m] : BODY_METRICS.builtin;
+  else if (isObj && !partial) base = m;
+  else if (hero.drawBody || hero.bodyRenderer) base = lookMetrics() || BODY_METRICS.samurai;
+  else base = BODY_METRICS.builtin;
+  var raw = {}, bt = {}, explicitSlash = false;
+  for (k in base) raw[k] = base[k];
+  if (base.tip) for (c in base.tip) bt[c] = base.tip[c];
+  var ref = isFinite(bt[cls]) ? +bt[cls] : BODY_METRICS.builtin.tip[cls];
+  raw.tip = bt;
+  if (W) {
+    for (k in W.mx) { raw[k] = W.mx[k]; if (k === 'slashR') explicitSlash = true; }
+    var wt = W.tipLen != null ? W.tipLen : (W.god ? Math.max(ref, GOD_TIP) : null);
+    if (wt != null) bt[cls] = wt;
+  }
+  if (isObj) for (k in m) {
+    if (m[k] == null) continue;
+    if (k === 'tip') { var t = m.tip; if (typeof t === 'object' && !Array.isArray(t)) { for (c in t) if (isFinite(t[c])) bt[c] = +t[c]; } else { var tn = tipNum(t, cls); if (tn != null) bt[cls] = tn; } }
+    else if (partial) { raw[k] = m[k]; if (k === 'slashR') explicitSlash = true; }
+  }
+  var out = buildMetrics(raw);
+  // the Warrior crescent radius follows the blade length so slashes start at the (new) tip
+  if (cls === 'Warrior' && !explicitSlash && isFinite(out.tip.Warrior) && Math.abs(out.tip.Warrior - ref) > 0.01) out.slashR = out.slashR * (out.arm + out.tip.Warrior) / (out.arm + ref);
+  return out;
+}
+function resolveBodyMetrics(hero) {
+  hero = hero || {}; var cls = normClass(hero.class || hero.cls);
+  return resolveMetricsW(hero, resolveWeapon(hero, cls), cls);
 }
 
 // body-local point -> hero-local point (feet origin), mirrors the transforms used when drawing
@@ -499,6 +533,169 @@ function impact(ctx, pal, x, y, u, u0, size, fy) {
 }
 
 // ---------------------------------------------------------------- EFFECTS
+// ---------------------------------------------------------------- WEAPONS (hero.weapon)
+// hero.weapon = { id, tier, element, glow, accent, trail, tip|tipLen }  (see README "Weapons"). No hero.weapon = nothing here runs.
+// tier 1..5 (canonical) or 'common'|'starter' (1), 'uncommon'|'mid' (2), 'rare' (3), 'epic' (4), 'god' (5), case-insensitive.
+var TIER_NAMES = ['', 'common', 'uncommon', 'rare', 'epic', 'god'];
+var TIER_ALIAS = { common: 1, starter: 1, uncommon: 2, mid: 2, rare: 3, epic: 4, god: 5 };
+function weaponTier(t) {
+  if (typeof t === 'string') { var s = t.trim().toLowerCase(); if (Object.prototype.hasOwnProperty.call(TIER_ALIAS, s)) return TIER_ALIAS[s]; t = parseFloat(s); }
+  t = Math.round(+t); return isFinite(t) ? Math.max(1, Math.min(5, t)) : 1;
+}
+var ELEMENTS = {   // element palettes (tint targets); 'none' / unknown = the class colors
+  fire:   { core: '#fff0cc', mid: '#ff8a2a', outer: '#d92a12', spark: '#ffb347', trail: 'flame' },
+  ice:    { core: '#f6fdff', mid: '#9bdcff', outer: '#4f8dff', spark: '#e4f7ff', trail: 'frost' },
+  nature: { core: '#f4ffd8', mid: '#7fe66b', outer: '#2e9e55', spark: '#ffe07a', trail: 'leaf' },
+  shadow: { core: '#efdcff', mid: '#a35cff', outer: '#2a0f4a', spark: '#c9a0ff', trail: 'wisp' }
+};
+var GOD_PAL = { core: '#ffd6dc', mid: '#e0213d', outer: '#2a0510', spark: '#ff6b7a', trail: 'reap' };   // tier 5: dark crimson + black
+var GOD_TIP = 34;                          // default tip length of a tier-5 scythe when nothing else is given
+var TINT = [0, 0.30, 0.40, 0.55, 0.70, 0.70];
+var WM_RESERVED = { tip: 1, tipLen: 1, glow: 1, accent: 1, trail: 1, element: 1, tier: 1, id: 1 };
+function hexOrNull(v) { return (typeof v === 'string' && parseHex(v)) ? v : null; }
+function mixHex(a, b, t) {
+  var A = parseHex(a), B = parseHex(b); if (!A || !B) return a; t = clamp01(t);
+  return '#' + [0, 1, 2].map(function (i) { var v = Math.round(lerp(A[i], B[i], t)); return (v < 16 ? '0' : '') + v.toString(16); }).join('');
+}
+// class palette pulled toward a target palette; the core stays closest to the class colour so the class stays readable
+function blendPal(a, b, t) { return { core: mixHex(a.core, b.core, t * 0.55), mid: mixHex(a.mid, b.mid, t), outer: mixHex(a.outer, b.outer, Math.min(1, t * 0.95)), spark: mixHex(a.spark, b.spark, Math.min(1, t * 1.1)) }; }
+function tipNum(v, cls) {
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  if (Array.isArray(v)) return isFinite(v[1]) ? Math.abs(+v[1]) : null;       // [across, along] in the weapon frame -> the length along the weapon
+  if (v && typeof v === 'object') return isFinite(v[cls]) ? +v[cls] : null;
+  return null;
+}
+function globalRef() { return (typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : null); }
+function resolveWeapon(hero, cls) {
+  var w = hero && hero.weapon; if (w == null || w === false || w === '') return null;
+  if (typeof w !== 'object') w = { tier: w };
+  var g = globalRef(), wm = null, k;
+  if (g && g.AcornLook && typeof g.AcornLook.weaponMetrics === 'function') { try { wm = g.AcornLook.weaponMetrics(w, cls); } catch (e) { wm = null; } }
+  if (!wm || typeof wm !== 'object') wm = null;
+  if (wm && wm.known === false) return null;   // the look module does not know this weapon (draws its default weapon): no weapon effects either
+  function pick(key) { return wm && wm[key] != null ? wm[key] : w[key]; }
+  var tier = weaponTier(pick('tier')), elName = String(pick('element') || 'none').toLowerCase();
+  var el = Object.prototype.hasOwnProperty.call(ELEMENTS, elName) ? ELEMENTS[elName] : null, accent = hexOrNull(pick('accent'));
+  // glow: an explicit hero.weapon.glow wins over weaponMetrics().glow. A weaponMetrics glow that is only the tier's default colour
+  // (no element, tier 1-3, e.g. silver) is used for the trail / tip glow but does not recolour the class effects.
+  var xGlow = hexOrNull(w.glow), wGlow = hexOrNull(wm && wm.glow), glow = xGlow || wGlow;
+  var tipLen = tipNum(pick('tipLen'), cls); if (tipLen == null) tipLen = tipNum(pick('tip'), cls);
+  var W = { id: w.id, tier: tier, tierName: TIER_NAMES[tier], element: el ? elName : 'none', glow: glow, accent: accent, tipLen: tipLen, god: tier === 5, mx: {}, target: null, tint: 0, trail: 'spark', _c: null };
+  if (wm) for (k in wm) if (!WM_RESERVED[k] && Object.prototype.hasOwnProperty.call(BODY_METRICS.builtin, k) && k !== 'tip' && wm[k] != null) W.mx[k] = wm[k];
+  var tgt = null, ftgt = null;
+  function fromGlow(g, tr) { return { core: mixHex(g, '#ffffff', 0.85), mid: g, outer: mixHex(g, '#000000', 0.45), spark: accent || mixHex(g, '#ffffff', 0.55), trail: tr || 'spark' }; }
+  if (xGlow) tgt = fromGlow(xGlow, el && el.trail);
+  else if (el) tgt = accent ? { core: el.core, mid: el.mid, outer: el.outer, spark: accent, trail: el.trail } : el;
+  else if (wGlow) { ftgt = fromGlow(wGlow); if (tier >= 4) tgt = ftgt; }
+  ftgt = tgt || ftgt;
+  if (tier === 5) { tgt = tgt ? mixHex2(GOD_PAL, tgt) : GOD_PAL; ftgt = tgt; }
+  W.target = tgt; W.flair = ftgt; W.tint = tgt ? TINT[tier] : 0;
+  if (wm && wm.blade && isFinite(wm.blade[0]) && isFinite(wm.blade[1])) W.blade = [+wm.blade[0], +wm.blade[1]];
+  W.reach = wm && isFinite(wm.reach) ? +wm.reach : (W.god ? 34 : null);
+  var tr = pick('trail'); W.trail = (typeof tr === 'string' && /^(flame|frost|leaf|wisp|reap|spark)$/.test(tr)) ? tr : (ftgt && ftgt.trail) || 'spark';
+  W.pub = { id: w.id, tier: tier, tierName: TIER_NAMES[tier], element: W.element, glow: glow, accent: accent, trail: W.trail, tip: tipLen };
+  return W;
+}
+function mixHex2(god, el) { var o = blendPal(god, el, 0.45); o.trail = el.trail || 'reap'; return o; }
+function tintPal(pal, W) {
+  if (!W || !W.target || !pal) return pal;
+  var c = W._c; if (c && c.src === pal) return c.out;
+  var out = blendPal(pal, W.target, W.tint); W._c = { src: pal, out: out }; return out;
+}
+// hero-local [hand, tip] of the front weapon for a (fallbackParams-ed) pose q. CUR must be the hero's metrics.
+function weaponPoints(q, cls, W) {
+  var h = handPos(q, false), hb = bodyPoint(q, h[0], h[1], true), t;
+  if (cls === 'Archer' && !(W && W.god)) t = bodyPoint(q, h[0] + CUR.muz, h[1], true); else t = tipPos(q, cls);
+  var r = [hb[0], hb[1], t[0], t[1]];
+  if (W && W.blade) {   // scythe: blade centre ([across, along] in the weapon frame) for the afterimages
+    var al = W.blade[1], ac = W.blade[0], sa = Math.sin(q.wA), ca = Math.cos(q.wA), bp = bodyPoint(q, h[0] + al * sa + ac * ca, h[1] + al * ca - ac * sa, true);
+    r.push(bp[0], bp[1]);
+  }
+  return r;
+}
+// recent weapon positions (newest first) for the trail / afterimages. Only built for tier >= 2 during attack / skill.
+function weaponTrail(poseName, age0, popts, M, cls, W, p) {
+  var n = W.god ? 10 : W.tier >= 4 ? 9 : W.tier === 3 ? 6 : 4, step = 12, pts = [weaponPoints(p, cls, W)], k;
+  for (k = 1; k < n; k++) {
+    var a = age0 - k * step; if (a < 0) break;
+    var q0 = getPose(poseName, a, popts), q = fallbackParams(q0, toHeroPose(q0), M); pts.push(weaponPoints(q, cls, W));
+  }
+  return pts;
+}
+function ang(x, y) { return Math.atan2(x, y); }   // hero angle convention: point = (sin a, cos a)
+// tier flair drawn in the unscaled hero frame at the weapon (so it stays on the weapon even when skill effects are x3)
+function weaponFlair(ctx, p, seed) {
+  var W = p.W, pts = p.wfx, u = p.u, lvl = W.tier, n = pts.length; if (!n || lvl < 2) return;
+  var act = seg(u, 0.06, 0.2) * (1 - seg(u, 0.78, 1)); if (act <= 0.02) return;
+  var P = W.flair || PAL[p.cls], T = pts[0], tx = T[2], ty = T[3], i, k, r;
+  // 1. coloured trail along the swing (thicker and brighter with tier)
+  if (n > 1) glow(ctx, function () {
+    ctx.lineCap = 'round';
+    for (k = 0; k < n - 1; k++) {
+      var f = 1 - k / (n - 1), a = pts[k], b = pts[k + 1], pa = k ? pts[k - 1] : a;   // smooth: quadratic through the segment midpoints
+      var m0x = (pa[2] + a[2]) / 2, m0y = (pa[3] + a[3]) / 2, m1x = (a[2] + b[2]) / 2, m1y = (a[3] + b[3]) / 2;
+      ctx.globalAlpha = clamp01(act * f * (0.2 + 0.1 * lvl)); ctx.strokeStyle = P.mid; ctx.lineWidth = (1.2 + lvl * 0.9) * f + 0.6;
+      ctx.beginPath(); ctx.moveTo(m0x, m0y); ctx.quadraticCurveTo(a[2], a[3], m1x, m1y); ctx.stroke();
+      if (lvl >= 3) { ctx.globalAlpha = clamp01(act * f * 0.55); ctx.strokeStyle = P.core; ctx.lineWidth = f * (0.8 + lvl * 0.25); ctx.beginPath(); ctx.moveTo(m0x, m0y); ctx.quadraticCurveTo(a[2], a[3], m1x, m1y); ctx.stroke(); }
+    }
+  });
+  // 2. glow on the weapon tip
+  if (lvl >= 3) glow(ctx, function () { radial(ctx, tx, ty, 3 + lvl * 2.2, P.mid, act * (0.3 + 0.08 * lvl)); });
+  // 3. particles that follow the trail; the look comes from the trail kind (element)
+  var cnt = [0, 0, 3, 5, 7, 10][lvl], kind = W.trail;
+  for (i = 0; i < cnt; i++) {
+    var rr = rng(seed * 53 + i * 7 + 1), kk = Math.floor(rr() * n), life = n > 1 ? kk / (n - 1) : 0, pt = pts[kk], jx = (rr() - 0.5) * 8, jy = (rr() - 0.5) * 8;
+    var px = pt[2] + jx * (0.4 + life), py = pt[3] + jy * (0.4 + life), al = act * (1 - life * 0.8);
+    if (kind === 'flame') glow(ctx, function () { ctx.globalAlpha = clamp01(al); ctx.fillStyle = i % 2 ? P.spark : P.mid; ctx.beginPath(); ctx.arc(px, py - life * 9, 1.9 - life * 1.0, 0, 6.3); ctx.fill(); });
+    else if (kind === 'leaf') { ctx.globalAlpha = clamp01(al); leafShape(ctx, px, py + life * 7, 1.6, life * 5 + i, i % 2 ? P.mid : P.spark); ctx.globalAlpha = 1; }
+    else if (kind === 'wisp') { ctx.globalAlpha = clamp01(al * 0.6); ctx.fillStyle = P.outer; ctx.beginPath(); ctx.arc(px, py - life * 6, 2 + life * 2.4, 0, 6.3); ctx.fill(); ctx.globalAlpha = 1; glow(ctx, function () { ctx.globalAlpha = clamp01(al * 0.8); ctx.fillStyle = P.mid; ctx.beginPath(); ctx.arc(px, py - life * 6, 0.9, 0, 6.3); ctx.fill(); }); }
+    else glow(ctx, function () { star4(ctx, px, py + (kind === 'frost' ? life * 5 : -life * 5), (kind === 'frost' ? 2.5 : 2) * (1 - life * 0.5), i * 1.3 + life * 4, i % 3 ? P.spark : P.core, al); });
+  }
+  // 4. shimmer at the tip (epic and up)
+  if (lvl >= 4) glow(ctx, function () {
+    for (i = 0; i < 3; i++) { var an = i * 2.1 + u * 9, rd = 5 + i * 2.2; star4(ctx, tx + Math.cos(an) * rd, ty + Math.sin(an) * rd * 0.8, 1.6 + (i % 2), an, P.core, act * Math.abs(Math.sin(u * 34 + i * 2))); }
+  });
+  // 5. GOD: wide reaping crescents that follow the scythe arc (head anchored at the tip), afterimage blades, screen-flash ring on the hit frame
+  if (W.god) {
+    var cx = CUR.shF[0] + p.dx, cy = CUR.shF[1] + p.dy + p.upDy * 0.5, R = Math.sqrt((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy)) || 30;
+    var aH = ang(tx - cx, ty - cy), O = pts[n - 1], d = ang(O[2] - cx, O[3] - cy) - aH;
+    while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832;
+    if (Math.abs(d) < 0.9) d = (d < 0 ? -1 : 1) * 0.9;
+    var K = p.pose === 'skill' ? Math.max(1, p.fxK || 1) : 1, rk = Math.max(0.8, Math.min(1.6, (W.reach || 34) / 34)), wd = 10 * rk * (1 + (K - 1) * 0.4);   // crescent size follows the scythe reach
+    crescentAt(ctx, [tx, ty], R, aH, aH + d * 1.35, wd, P, act * 0.9);
+    crescentAt(ctx, [tx, ty], R * (1 + 0.45 * rk), aH, aH + d * 1.05, wd * 0.6, P, act * 0.55);
+    if (effectsHigh) glow(ctx, function () {   // afterimage blades: the shaft at earlier moments
+      ctx.lineCap = 'round';
+      for (k = 1; k < n; k += 2) { var g = pts[k], f2 = 1 - k / n; ctx.globalAlpha = clamp01(act * f2 * 0.6); ctx.strokeStyle = P.mid; ctx.lineWidth = 2.4 * f2 + 0.6; ctx.beginPath(); ctx.moveTo(g[0], g[1]); ctx.lineTo(g[2], g[3]); ctx.stroke(); radial(ctx, g.length > 5 ? g[4] : g[2], g.length > 5 ? g[5] : g[3], 4 + 4 * f2, P.spark, act * f2 * 0.5); }
+    });
+    var hu = seg(u, 0.38, 0.6);
+    if (hu > 0 && hu < 1) { var e = EASE.out(hu), kr = 1 + (K - 1) * 0.25; glow(ctx, function () { radial(ctx, tx, ty, 22 * kr * (1 - hu * 0.4), P.mid, 0.5 * (1 - hu)); ring(ctx, tx, ty, (5 + 24 * e) * kr, 2.6 * (1 - hu) + 0.4, P.core, 1 - hu); ring(ctx, tx, ty, (3 + 14 * e) * kr, 1.5 * (1 - hu) + 0.3, P.spark, (1 - hu) * 0.8); }); }
+  }
+}
+// tier 5 aura (back layer, also in idle): dark crimson / black glow with a faint shimmer. Cheap: 2 gradients + a few specks.
+function godAura(ctx, p) {
+  var u = p.u, st = 0.35, t = p.ts || 0, i, P = p.W.target || GOD_PAL;
+  if (p.pose === 'attack' || p.pose === 'skill') st = 0.35 + 0.65 * seg(u, 0.04, 0.2) * (1 - seg(u, 0.8, 1));
+  var pulse = 0.65 + 0.35 * Math.sin(t * 2.2);
+  ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(1, 1.4); radial(ctx, 0, CUR.auraY * 0.7, CUR.auraR * 1.5, '#14000a', 0.34 * st); ctx.restore();
+  if (!effectsHigh) return;
+  glow(ctx, function () {
+    ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(1, 1.3); radial(ctx, 0, CUR.auraY * 0.75, CUR.auraR * 1.25, P.mid, 0.17 * st * pulse); ctx.restore();
+    var nSp = st > 0.5 ? 7 : 4;
+    for (i = 0; i < nSp; i++) {
+      var ph = (t * 0.45 + i / nSp) % 1, x = Math.sin(i * 2.4 + t * 0.8) * CUR.auraR * 0.8, y = CUR.auraY + 12 - ph * 40;
+      ctx.globalAlpha = clamp01(Math.sin(ph * Math.PI) * 0.7 * st); ctx.fillStyle = i % 2 ? P.spark : P.mid; ctx.beginPath(); ctx.arc(p.dx * 0.6 + x, y, 0.9 + (i % 3) * 0.3, 0, 6.3); ctx.fill();
+    }
+  });
+}
+// hero-local weapon tip at a pose, for anything that needs to attach to it (hero.weapon aware)
+function getWeaponTip(hero, poseName, ageMs) {
+  hero = hero || {}; var cls = normClass(hero.class || hero.cls), W = resolveWeapon(hero, cls), M = resolveMetricsW(hero, W, cls);
+  var seed = hero.seed != null ? hero.seed | 0 : (hero.id != null || hero.name != null) ? hashStr(hero.id != null ? hero.id : hero.name) % 1000 : 0;
+  var q0 = getPose(poseName, ageMs, { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M }); CUR = M;
+  var pw = weaponPoints(fallbackParams(q0, toHeroPose(q0), M), cls, W); return [pw[2], pw[3]];
+}
+
 // ---------------------------------------------------------------- SKILL EFFECT SCALE (skill pose only)
 // Skill effects are drawn inside a transform that scales by K about a per-skill origin O = (x, ground) (see fxOrigin).
 // Everything authored relative to that origin therefore grows K times (radius, length, particle spread, line widths, glow,
@@ -543,11 +740,13 @@ function fxOrigin(p) {
 function drawEffects(ctx, layer, p, seed) {
   CUR = p.M || buildMetrics(BODY_METRICS.builtin);
   var cls = p.cls, pal = PAL[cls], u = p.u, Kk = p.K, pose = p.pose;
-  var FXK = pose === 'skill' ? (p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : 1;
+  var FXK = pose === 'skill' ? (p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : 1, WPN = p.W || null;
   ctx.save();
+  if (layer === 'back' && WPN && WPN.tier === 5 && pose !== 'down') godAura(ctx, p);
   if (pose === 'attack' || pose === 'skill') {
     var fadeOut = 1 - seg(u, 0.72, 1), custom = pose === 'skill' && p.sid !== DEFAULT_SKILL[cls];
     if (custom) pal = skillPal(cls, p.sid);
+    if (WPN) pal = tintPal(pal, WPN);   // weapon element / tier tint (class identity stays readable)
     if (layer === 'back' && p.skill) { // aura
       var ga = seg(u, 0, 0.2) * (1 - seg(u, 0.75, 1)) * (0.75 + 0.25 * Math.sin(u * 40));
       var Ka = 1 + (FXK - 1) * 0.4;   // the hero aura grows less than the skill effect (it must not swallow the screen)
@@ -561,6 +760,7 @@ function drawEffects(ctx, layer, p, seed) {
     else if (cls === 'Archer' && layer === 'front') archerFx(ctx, p, pal, u, Kk, fadeOut, seed);
     else if (cls === 'Thief' && layer === 'front') thiefFx(ctx, p, pal, u, Kk, fadeOut, seed);
     if (FXK !== 1) { ctx.restore(); WK = 1; WO = [0, GROUND]; }
+    if (layer === 'front' && WPN && p.wfx) weaponFlair(ctx, p, seed);
   } else if (pose === 'hit' && layer === 'front') {
     var c = bodyPoint(p, 1, CUR.hit, true);
     glow(ctx, function () {
@@ -1557,8 +1757,46 @@ function drawArm(ctx, sh, a, sleeve, skin) {
   ctx.beginPath(); ctx.arc(hx, hy, 2.4, 0, Math.PI * 2); fillInk(ctx, skin, 1.1);
   return [hx, hy];
 }
+// ---- built-in body: original weapon variants by tier (only when hero.weapon is set). Hand-local frame, +y along the weapon.
+function godScythe(ctx, W, ts) {   // tier 5: tall dark shaft, big crimson crescent blade sweeping forward (original design)
+  var pulse = 0.75 + 0.25 * Math.sin(ts * 4), T = W.target || GOD_PAL;
+  ctx.beginPath(); ctx.rect(-1.3, -9, 2.6, 40); fillInk(ctx, '#2a1620', 1);
+  ctx.beginPath(); ctx.rect(-1.8, -3, 3.6, 1.8); fillInk(ctx, '#d6a94a', 0.8);
+  ctx.beginPath(); ctx.rect(-1.8, 7, 3.6, 1.8); fillInk(ctx, '#d6a94a', 0.8);
+  glow(ctx, function () { radial(ctx, 11, 25, 18, T.mid, 0.5 * pulse); });
+  ctx.beginPath(); ctx.moveTo(-1.4, 29); ctx.bezierCurveTo(7, 33, 20, 30, 26, 13); ctx.bezierCurveTo(21, 21, 10, 23, 1.4, 22); ctx.closePath(); fillInk(ctx, T.mid, 1.2);
+  ctx.beginPath(); ctx.moveTo(1.4, 22.6); ctx.bezierCurveTo(10, 23.6, 21, 21.6, 25.2, 14.6); ctx.strokeStyle = T.outer; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-0.6, 29.4); ctx.bezierCurveTo(7, 32.6, 19, 29.6, 24.8, 14.4); ctx.strokeStyle = T.core; ctx.lineWidth = 0.8; ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 25.5, 2.1, 0, Math.PI * 2); fillInk(ctx, T.spark, 0.8);
+  glow(ctx, function () { radial(ctx, 0, 25.5, 6, T.core, 0.7 * pulse); });
+}
+function weaponVariant(ctx, cls, W, ts) {   // tier 2..4: tinted blade / orb / limbs, bigger guards, gems, extra glow
+  var lv = W.tier, T = W.target, P = PAL[cls], col = T ? T.mid : P.mid, hi = T ? T.core : P.core, sp = T ? T.spark : P.spark, pulse = 0.75 + 0.25 * Math.sin(ts * 5), i;
+  if (cls === 'Warrior') {
+    ctx.save(); ctx.globalAlpha = 0.22 + 0.12 * lv; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-2.3, 4); ctx.quadraticCurveTo(-4, 13, 0, 28); ctx.quadraticCurveTo(4, 13, 2.3, 4); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.rect(-3.8 - lv * 0.6, 2, 7.6 + lv * 1.2, 2); fillInk(ctx, '#ffcf4a', 1);
+    if (lv >= 3) { ctx.beginPath(); ctx.arc(0, 3, 1.5, 0, 6.3); fillInk(ctx, col, 0.7); glow(ctx, function () { radial(ctx, 0, 15, 10, col, 0.3 * pulse); }); }
+    if (lv >= 4) { for (i = -1; i <= 1; i += 2) { ctx.beginPath(); ctx.moveTo(i * 5.6, 3); ctx.lineTo(i * 9.5, -1.5); ctx.lineTo(i * 3.4, 2); ctx.closePath(); fillInk(ctx, '#ffcf4a', 0.8); }
+      ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, 25); ctx.strokeStyle = hi; ctx.lineWidth = 1; ctx.stroke(); }
+  } else if (cls === 'Mage') {
+    ctx.save(); ctx.globalAlpha = 0.8; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, 26, 3.4, 0, 6.3); ctx.fill(); ctx.restore();
+    ctx.beginPath(); ctx.arc(-0.9, 25.3, 1, 0, 6.3); ctx.fillStyle = '#fff'; ctx.fill();
+    if (lv >= 3) { ctx.save(); ctx.globalAlpha = 0.85; ctx.strokeStyle = col; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(0, 26, 5.8, 0, 6.3); ctx.stroke(); ctx.restore(); glow(ctx, function () { radial(ctx, 0, 26, 11, col, 0.35 * pulse); }); }
+    if (lv >= 4) { for (i = 0; i < 2; i++) { var a = ts * 3 + i * Math.PI; star4(ctx, Math.cos(a) * 8, 26 + Math.sin(a) * 2.6, 2, a, sp, 1); }
+      ctx.strokeStyle = '#d6a94a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(-3, 22); ctx.lineTo(-4.6, 28.5); ctx.moveTo(3, 22); ctx.lineTo(4.6, 28.5); ctx.stroke(); }
+  } else if (cls === 'Thief') {
+    ctx.save(); ctx.globalAlpha = 0.2 + 0.12 * lv; ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(-1.9, 3.4); ctx.quadraticCurveTo(-2.6, 9, 1.4, 13); ctx.quadraticCurveTo(2.6, 8, 1.9, 3.4); ctx.closePath(); ctx.fill(); ctx.restore();
+    if (lv >= 3) { ctx.beginPath(); ctx.arc(0, 2.6, 1.2, 0, 6.3); fillInk(ctx, col, 0.6); glow(ctx, function () { radial(ctx, 0, 9, 8, col, 0.32 * pulse); }); }
+    if (lv >= 4) { ctx.save(); ctx.translate(3.4, 2); ctx.rotate(-0.35); ctx.scale(0.7, 0.7); ctx.beginPath(); ctx.moveTo(-1.9, 3.4); ctx.quadraticCurveTo(-2.6, 9, 1.4, 13); ctx.quadraticCurveTo(2.6, 8, 1.9, 3.4); ctx.closePath(); fillInk(ctx, hi, 1); ctx.restore(); }
+  } else if (cls === 'Archer') {
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.quadraticCurveTo(7, 0, 0, 12); ctx.save(); ctx.globalAlpha = 0.45 + 0.1 * lv; ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.stroke(); ctx.restore();
+    if (lv >= 3) { for (i = -1; i <= 1; i += 2) { ctx.beginPath(); ctx.arc(0, i * 12, 1.5, 0, 6.3); fillInk(ctx, col, 0.6); } glow(ctx, function () { radial(ctx, 3, 0, 9, col, 0.25 * pulse); }); }
+    if (lv >= 4) { for (i = -1; i <= 1; i += 2) leafShape(ctx, -1.5, i * 14.5, 2.2, i * 0.6, sp); glow(ctx, function () { ctx.globalAlpha = 0.5 * pulse; ctx.strokeStyle = hi; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, 12); ctx.stroke(); }); }
+  }
+}
 function drawWeapon(ctx, cls, h, wA, p, which, ts) {
   ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(-wA);
+  if (p.W && p.W.tier === 5) { godScythe(ctx, p.W, ts); ctx.restore(); return; }
   if (cls === 'Warrior') { // leaf-bladed sword
     glow(ctx, function () { ctx.globalAlpha = 0.28; ctx.fillStyle = '#5dffb0'; ctx.beginPath(); ctx.moveTo(-4, 3); ctx.quadraticCurveTo(-7.5, 13, 0, 30); ctx.quadraticCurveTo(7.5, 13, 4, 3); ctx.fill(); });
     ctx.beginPath(); ctx.rect(-1.1, -4.5, 2.2, 7); fillInk(ctx, '#7a4a24', 1);
@@ -1598,6 +1836,7 @@ function drawWeapon(ctx, cls, h, wA, p, which, ts) {
       ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(tailX - ax * 3 - ay * 2, tailY - ay * 3 + ax * 2); ctx.moveTo(tailX, tailY); ctx.lineTo(tailX - ax * 3 + ay * 2, tailY - ay * 3 - ax * 2); ctx.strokeStyle = '#7ed957'; ctx.lineWidth = 1.2; ctx.stroke();
     }
   }
+  if (p.W && p.W.tier >= 2) weaponVariant(ctx, cls, p.W, ts);
   ctx.restore();
 }
 
@@ -1755,10 +1994,12 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   effectsHigh = hero.effects !== 'low';
   var cls = normClass(hero.class || hero.cls), s = hero.scale || 1, f = hero.facing < 0 ? -1 : 1;
   var seed = hero.seed != null ? hero.seed | 0 : (hero.id != null || hero.name != null) ? hashStr(hero.id != null ? hero.id : hero.name) % 1000 : 0;
-  var M = resolveBodyMetrics(hero), popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M };
+  var W = resolveWeapon(hero, cls), M = resolveMetricsW(hero, W, cls), popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M };
   CUR = M;
   var p0 = getPose(poseName, poseAgeMs, popts);
   var hp = toHeroPose(p0), p = fallbackParams(p0, hp, M);
+  p.W = W;
+  if (W && W.tier >= 2 && (p.pose === 'attack' || p.pose === 'skill')) p.wfx = weaponTrail(poseName, Math.max(0, +poseAgeMs || 0), popts, M, cls, W, p);
   var fk = +hero.skillFxScale; p.fxK = (hero.skillFxScale != null && isFinite(fk) && fk > 0) ? Math.min(fk, 8) : SKILL_FX_SCALE;
   var ck = +hero.skillCutScale; p.cutK = (hero.skillCutScale != null && isFinite(ck) && ck > 0) ? Math.min(ck, 3) : 1 + (p.fxK - 1) * 0.25; // everything below is driven by the public pose object (+ weapon/cape extras)
   var x = hero.x || 0, fy = hero.feetY || 0;
@@ -1770,15 +2011,16 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   }
   drawEffects(ctx, 'back', p, seed);
   var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
+  function weaponPose(o) { if (W) o.weapon = W.pub; return o; }   // the body drawer sees pose.weapon = { id, tier 1..5, tierName, element, glow, accent, trail, tip }
   function renderBody(c, pp) {
     c.save(); applyBodyTransform(c, pp);
-    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, {
+    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, weaponPose({
       bob: M.upperBob ? Math.min(0, pp.upDy) : 0, lean: 0, squash: 1, flash: 0,           // lean / squash / flash / whole-body bob are applied by this module
       headTilt: hp.headTilt, armFront: hp.armFront, armBack: hp.armBack, legSpread: hp.legSpread, blink: hp.blink,
       // optional extras (a body may ignore them): torso twist about the hip, eye state, mouth, hair / cape swing
       torso: pp.torsoRaw != null ? pp.torsoRaw : pp.torso, eye: pp.eye, mouth: pp.mouth || 0,
       hairSway: pp.hairSway || 0, hairFly: pp.hairFly || 0, capeSway: pp.capeSway || 0, capeFly: pp.capeFly || 0
-    }); else drawBuiltinBody(c, look, cls, pp);
+    }), hero); else drawBuiltinBody(c, look, cls, pp);
     c.restore();
   }
   var res = Math.max(2, s), LW = 270, LH = 125, OX = 130, OY = 100;
@@ -1796,7 +2038,7 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
     var age0 = Math.max(0, +poseAgeMs || 0);
     for (var gk = p.ghosts; gk >= 1; gk--) {
       if (age0 - gk * M.ghostMs < 0) continue;
-      var q0 = getPose(poseName, age0 - gk * M.ghostMs, popts), qp = fallbackParams(q0, toHeroPose(q0), M);
+      var q0 = getPose(poseName, age0 - gk * M.ghostMs, popts), qp = fallbackParams(q0, toHeroPose(q0), M); qp.W = W;
       if (qp.alpha < 0.05 || Math.abs(qp.dx - p.dx) < 2.5) continue;
       tinted(qp, '130,90,255', 0.85, 0.5 * (1 - gk / (p.ghosts + 1)) * qp.alpha);
     }
@@ -1838,4 +2080,5 @@ export {
   resolveBodyMetrics,
   SKILL_FX_SCALE,
   setSkillFxScale,
+  getWeaponTip,
 };

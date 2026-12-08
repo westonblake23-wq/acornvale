@@ -12,6 +12,7 @@ import {
   SLOTS,
   TIER_STAT_SCALE,
   WEAPON_TIERS,
+  GOD_WEAPONS,
   WEAPON_ELEMENT,
   ZONE_WEAPON_TIER,
   rollWeaponTier,
@@ -436,8 +437,9 @@ function weaponIdentity(template, tier) {
   const native = WEAPON_TIERS.includes(template.tier) ? template.tier : (ZONE_WEAPON_TIER[template.zone] || "starter");
   const chosen = WEAPON_TIERS.includes(tier) ? tier : native;
   const statScale = (TIER_STAT_SCALE[chosen] || 1) / (TIER_STAT_SCALE[native] || 1);
-  const element = WEAPON_ELEMENT[template.id] || "none";
-  return { tier: chosen, statScale, element };
+  const god = chosen === "god" ? GOD_WEAPONS[template.classId] : null;
+  const element = god ? "none" : (WEAPON_ELEMENT[template.id] || "none");
+  return { tier: chosen, statScale, element, templateId: god?.id || null, name: god?.name || null };
 }
 
 function stampWeapon(item) {
@@ -445,6 +447,15 @@ function stampWeapon(item) {
   const template = ITEM_BY_ID.get(item.templateId);
   const native = WEAPON_TIERS.includes(item.tier) ? item.tier : (template?.tier || ZONE_WEAPON_TIER[template?.zone] || "starter");
   if (!WEAPON_TIERS.includes(item.tier)) item.tier = native;
+  if (item.tier === "god") {
+    const god = GOD_WEAPONS[item.classId || template?.classId];
+    if (god) {
+      item.templateId = god.id;
+      item.name = god.name;
+    }
+    item.element = "none";
+    return;
+  }
   if (item.element == null || item.element === "") item.element = WEAPON_ELEMENT[item.templateId] || "none";
 }
 
@@ -456,6 +467,10 @@ function stampWeapons(player) {
 function weaponOwned(player, item) {
   stampWeapon(item);
   if (!WEAPON_TIERS.includes(item.tier)) return false;
+  if (item.tier === "god") {
+    const god = GOD_WEAPONS[player.classId];
+    return !!god && item.templateId === god.id && item.classId === player.classId && item.element === "none";
+  }
   const template = ITEM_BY_ID.get(item.templateId);
   if (!template || template.slot !== "weapon") return false;
   if (template.classId && template.classId !== player.classId) return false;
@@ -465,7 +480,12 @@ function weaponOwned(player, item) {
 export function heldWeapon(player) {
   const item = player.equipment?.weapon;
   if (!item?.templateId || !WEAPON_TIERS.includes(item.tier)) return null;
-  return { id: item.templateId, tier: item.tier, element: item.element || "none" };
+  const god = item.tier === "god";
+  return {
+    id: god ? (GOD_WEAPONS[item.classId]?.id || item.templateId) : item.templateId,
+    tier: item.tier,
+    element: god ? "none" : (item.element || "none"),
+  };
 }
 
 export function makeItem(template, rarity, rng, tier) {
@@ -477,8 +497,8 @@ export function makeItem(template, rarity, rng, tier) {
   const god = weapon?.tier === "god";
   return {
     uid: makeUid(rng),
-    templateId: template.id,
-    name: god ? "God Scythe" : (rarity === "common" ? template.name : `${info.label} ${template.name}`),
+    templateId: god && weapon.templateId ? weapon.templateId : template.id,
+    name: god && weapon.name ? weapon.name : (rarity === "common" ? template.name : `${info.label} ${template.name}`),
     slot: template.slot,
     classId: template.classId,
     rarity,

@@ -40,11 +40,11 @@ export const ZONE_WEAPON_TIER = {
   spire: "epic",
 };
 
-export const CLASS_WEAPON_IDS = {
-  warrior: { starter: "blade", mid: "saber", rare: "fang", epic: "brand", god: "scythe" },
-  mage: { starter: "wand", mid: "staff", rare: "rod", epic: "spire", god: "scythe" },
-  archer: { starter: "bow", mid: "shortbow", rare: "longbow", epic: "recurve", god: "scythe" },
-  thief: { starter: "pin", mid: "knife", rare: "dagger", epic: "stiletto", god: "scythe" },
+export const GOD_WEAPONS = {
+  warrior: { id: "god-scythe", name: "God Scythe" },
+  thief: { id: "god-scythe", name: "God Scythe" },
+  mage: { id: "god-staff", name: "God Staff" },
+  archer: { id: "heavenly-bow", name: "Heavenly Bow" },
 };
 
 // Flavour when an item does not set its own element. Anything else is none.

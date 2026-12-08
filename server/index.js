@@ -197,7 +197,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
   function announceGod(player, name = "God Scythe") {
     const message = {
       from: "Acornvale",
-      text: `${player.name} found ${name === "God Scythe" ? "a god scythe" : name}.`,
+      text: `${player.name} found a ${name}.`,
       at: Date.now(),
       zoneId: player.zoneId,
       classId: player.classId,

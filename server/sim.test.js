@@ -189,9 +189,20 @@ test("weapon tiers roll from one config and only an owned weapon equips", () => 
   rewardKill(player, { name: "Puff", xp: 1, gold: 1 }, () => scripted[cursor++] ?? 0.99, (event) => events.push(event));
   const dropped = player.inventory.find((item) => item.tier === "god");
   assert.ok(dropped);
-  assert.equal(dropped.templateId, "training-blade");
+  assert.equal(dropped.templateId, "god-scythe");
   assert.equal(dropped.name, "God Scythe");
   assert.equal(dropped.element, "none");
+  const mageGod = makeItem(ITEM_BY_ID.get("petal-wand"), "common", Math.random, "god");
+  assert.equal(mageGod.templateId, "god-staff");
+  assert.equal(mageGod.name, "God Staff");
+  assert.equal(mageGod.element, "none");
+  const archerGod = makeItem(ITEM_BY_ID.get("twig-bow"), "common", Math.random, "god");
+  assert.equal(archerGod.templateId, "heavenly-bow");
+  assert.equal(archerGod.name, "Heavenly Bow");
+  assert.equal(archerGod.element, "none");
+  const thiefGod = makeItem(ITEM_BY_ID.get("pocket-pin"), "common", Math.random, "god");
+  assert.equal(thiefGod.templateId, "god-scythe");
+  assert.equal(thiefGod.name, "God Scythe");
   assert.ok(dropped.atk > 8);
   assert.equal(events.some((event) => event.type === "god"), true);
 
