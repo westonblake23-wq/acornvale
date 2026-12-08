@@ -545,7 +545,10 @@ function renderSkills() {
       ...flourishes.map((flourish) => el("button", {
         type: "button",
         class: flourish.id === picked ? "effect-pick on" : "effect-pick",
-        onclick: () => send({ t: "effect", id: flourish.id }),
+        onclick: (event) => {
+          send({ t: "effect", id: flourish.id });
+          window.AcornUI?.skillSlotFlash(event.currentTarget);
+        },
       },
       el("b", { text: flourish.name }),
       el("span", { class: "fine", text: flourish.desc }),
@@ -661,6 +664,7 @@ function renderBag() {
       }),
     )),
   ]);
+  window.AcornUI?.onBagRender();
 }
 
 function renderWorld() {
@@ -725,6 +729,10 @@ function addChat(msg, historical) {
   while (log.children.length > 40) log.firstChild.remove();
   paintPeek(msg);
   const townOpen = $("panel-social").classList.contains("active") && !$("sheet").classList.contains("hidden") && !$("sub-chat").classList.contains("hidden");
+  if (!historical) {
+    window.AcornUI?.animateChatLine(row, { mine: msg.from === S.me?.name });
+    if (!townOpen) window.AcornUI?.pulseChatPeek();
+  }
   if (!historical && !townOpen) {
     S.unread += 1;
     updateDots();
@@ -904,6 +912,10 @@ const SHEET_TITLES = {
 };
 
 function closeSheet() {
+  if (window.AcornUI) {
+    window.AcornUI.onSheetClose();
+    return;
+  }
   $("sheet").classList.add("hidden");
   $("sheet-card").style.transform = "";
   for (const button of document.querySelectorAll("nav button")) button.classList.remove("active");
@@ -929,6 +941,7 @@ function activate(tab) {
     updateDots();
     $("chat-log").scrollTop = $("chat-log").scrollHeight;
   }
+  window.AcornUI?.onSheetOpen(tab);
 }
 
 let lastFrame = performance.now();

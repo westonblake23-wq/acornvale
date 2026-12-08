@@ -1,0 +1,350 @@
+/* ==========================================================================
+   Acornvale UI polish  -  drop-in sheet / panel / nav / skill / bag / chat motion
+   Load AFTER /css/app.css:
+     <link rel="stylesheet" href="/css/app.css">
+     <link rel="stylesheet" href="/css/ui-polish.css">
+
+   Only transform + opacity are animated (compositor-friendly on phones).
+   Every animation is switched off under prefers-reduced-motion: reduce.
+   Classes prefixed aui- are added/removed by ui-polish.js (window.AcornUI).
+   ========================================================================== */
+
+:root {
+  --aui-open-ms: 380ms;                         /* sheet slide-up */
+  --aui-close-ms: 240ms;                        /* sheet slide-down */
+  --aui-backdrop-ms: 240ms;
+  --aui-panel-ms: 260ms;                        /* tab switch */
+  --aui-ease-spring: cubic-bezier(.34, 1.2, .64, 1);    /* slight overshoot (~10px) */
+  --aui-ease-out: cubic-bezier(.2, .8, .25, 1);
+  --aui-ease-in: cubic-bezier(.55, 0, .85, .35);
+  --aui-gold: #ffd56a;
+  --aui-gold-deep: #e2a325;
+  --aui-leaf: #e0793a;
+  --aui-leaf-2: #d4482f;
+  --aui-acorn: #b5763c;
+  --aui-acorn-cap: #6b4226;
+  --aui-ink: #121820;
+}
+
+/* --------------------------------------------------------------------------
+   1. Bottom sheet: slide up with a small overshoot, backdrop fade.
+   app.css has `.hidden { display: none !important; }`, and display:none can't
+   be transitioned, so ONLY for #sheet we swap it for visibility/opacity.
+   The element stays in the tree while closed, but is invisible, inert to
+   pointers and out of the accessibility tree (same as display:none for users).
+   -------------------------------------------------------------------------- */
+#sheet.sheet.hidden {
+  display: flex !important;
+  visibility: hidden;
+  pointer-events: none;
+  /* wait for the slide-down to finish before going invisible */
+  transition: visibility 0s linear var(--aui-close-ms);
+}
+#sheet.sheet:not(.hidden) {
+  visibility: visible;
+  transition: visibility 0s linear 0s;
+}
+/* While the slide-down runs, the (fading) backdrop still swallows taps so nothing
+   reaches the game controls underneath. AcornUI removes .aui-closing when done. */
+#sheet.sheet.hidden.aui-closing {
+  pointer-events: auto;
+}
+
+#sheet .sheet-backdrop {
+  opacity: 1;
+  transition: opacity var(--aui-backdrop-ms) ease-out;
+}
+#sheet.hidden .sheet-backdrop {
+  opacity: 0;
+  transition-duration: var(--aui-close-ms);
+}
+
+#sheet .sheet-card {
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--aui-open-ms) var(--aui-ease-spring);
+}
+#sheet.hidden .sheet-card {
+  transform: translate3d(0, 104%, 0);
+  transition: transform var(--aui-close-ms) var(--aui-ease-in);
+}
+
+/* Swipe-down drag: app.js already sets card.style.transition = "none" on
+   pointerdown and clears it on release, so the drag never lags.
+   If you add a .dragging class instead, this rule covers it too. */
+#sheet .sheet-card.dragging,
+#sheet.dragging .sheet-card {
+  transition: none !important;
+}
+
+/* Closing after a swipe: keep the dragged offset (--aui-drag-y, set by
+   AcornUI.onSheetClose) so the card keeps going down from where the finger let go
+   instead of snapping back up first. */
+#sheet.aui-from-drag.hidden .sheet-card {
+  transform: translate3d(0, calc(104% + var(--aui-drag-y, 0px)), 0);
+}
+
+/* --------------------------------------------------------------------------
+   2. Panel cross-fade / slide on tab switch.
+   .panel is display:none until .active, so this is a keyframe animation that
+   restarts every time .active lands on a panel (opening the sheet included).
+   Direction: AcornUI.onSheetOpen(tab) sets data-aui-dir="left|right|up".
+   -------------------------------------------------------------------------- */
+@keyframes aui-panel-right {
+  from { opacity: 0; transform: translate3d(28px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes aui-panel-left {
+  from { opacity: 0; transform: translate3d(-28px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes aui-panel-up {
+  from { opacity: 0; transform: translate3d(0, 14px, 0) scale(.985); }
+  60%  { opacity: 1; }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+#panels > .panel.active {
+  animation: aui-panel-up var(--aui-panel-ms) var(--aui-ease-out) both;
+}
+#panels[data-aui-dir="right"] > .panel.active {
+  animation-name: aui-panel-right;
+}
+#panels[data-aui-dir="left"] > .panel.active {
+  animation-name: aui-panel-left;
+}
+
+/* Title pops when it changes (AcornUI adds .aui-title-pop) */
+@keyframes aui-title-pop {
+  0%   { opacity: .2; transform: translate3d(0, 6px, 0) scale(.9); }
+  60%  { opacity: 1; transform: translate3d(0, -1px, 0) scale(1.06); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+#sheet-title.aui-title-pop {
+  display: inline-block;
+  animation: aui-title-pop 320ms var(--aui-ease-out) both;
+}
+
+/* --------------------------------------------------------------------------
+   3. Nav buttons: press bounce + active gold glow.
+   The glow is a pseudo-element faded with opacity (no box-shadow animation).
+   -------------------------------------------------------------------------- */
+nav button {
+  transition: transform 140ms var(--aui-ease-spring), color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+nav button:active {
+  transform: translate3d(0, 2px, 0) scale(.9);
+  transition-duration: 70ms;
+}
+nav button::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 64px;
+  height: 44px;
+  margin: -22px 0 0 -32px;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at center, rgba(255, 213, 106, .62) 0%, rgba(255, 178, 60, .36) 48%, rgba(255, 178, 60, 0) 78%);
+  border: 2px solid rgba(255, 213, 106, .55);
+  box-sizing: border-box;
+  opacity: 0;
+  transform: scale(.6);
+  transition: opacity 220ms ease-out, transform 320ms var(--aui-ease-spring);
+  pointer-events: none;
+  z-index: 0;
+}
+nav button.active::before {
+  opacity: 1;
+  transform: scale(1);
+}
+/* keep label + dot above the glow */
+nav button > .dot { z-index: 1; }
+
+@keyframes aui-nav-bounce {
+  0%   { transform: translate3d(0, 2px, 0) scale(.9); }
+  45%  { transform: translate3d(0, -3px, 0) scale(1.12); }
+  75%  { transform: translate3d(0, 1px, 0) scale(.97); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+nav button.aui-bounce {
+  animation: aui-nav-bounce 360ms var(--aui-ease-out) both;
+}
+
+/* Sub-tabs (Gear/Shop, Chat/Ranks) get the same press bounce */
+.subtabs button {
+  transition: transform 140ms var(--aui-ease-spring), background-color 160ms ease, color 160ms ease;
+}
+.subtabs button:active { transform: scale(.94); }
+
+/* --------------------------------------------------------------------------
+   4. Skill slots (.effect-pick flourishes in the Skills panel): hover / press glow
+   -------------------------------------------------------------------------- */
+.effect-pick {
+  position: relative;
+  transition: transform 160ms var(--aui-ease-spring);
+}
+.effect-pick::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 16px;
+  border: 3px solid var(--aui-gold);
+  box-shadow: 0 0 14px 2px rgba(255, 213, 106, .55), inset 0 0 10px rgba(255, 213, 106, .25);
+  opacity: 0;
+  transform: scale(.96);
+  transition: opacity 180ms ease-out, transform 260ms var(--aui-ease-spring);
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .effect-pick:hover::before { opacity: .8; transform: scale(1); }
+  .effect-pick:hover { transform: translate3d(0, -1px, 0); }
+}
+.effect-pick:active {
+  transform: scale(.96);
+  transition-duration: 70ms;
+}
+.effect-pick:active::before { opacity: 1; transform: scale(1); }
+.effect-pick.on::before { opacity: .55; transform: scale(1); }
+
+/* skillSlotFlash(el): a quick gold flash + ring burst when a flourish is picked */
+@keyframes aui-slot-flash {
+  0%   { transform: scale(1); }
+  30%  { transform: scale(1.05); }
+  65%  { transform: scale(.985); }
+  100% { transform: scale(1); }
+}
+@keyframes aui-slot-ring {
+  0%   { opacity: .95; transform: scale(.9); }
+  100% { opacity: 0; transform: scale(1.14); }
+}
+.aui-slot-flash { animation: aui-slot-flash 420ms var(--aui-ease-out) both; }
+.aui-slot-flash::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 16px;
+  border: 3px solid #fff4cf;
+  box-shadow: 0 0 22px 6px rgba(255, 213, 106, .8);
+  pointer-events: none;
+  animation: aui-slot-ring 480ms ease-out both;
+}
+
+/* --------------------------------------------------------------------------
+   5. Inventory items (.item-tile): pop-in.
+   renderBag() rebuilds the tiles, so the pop is driven by a class AcornUI adds
+   (onSheetOpen("bag") / popInItems()) and removes when done, so server "full"
+   updates while the bag is open don't re-pop everything.
+   -------------------------------------------------------------------------- */
+@keyframes aui-item-pop {
+  0%   { opacity: 0; transform: scale(.4) translate3d(0, 10px, 0); }
+  55%  { opacity: 1; transform: scale(1.12) translate3d(0, -2px, 0); }
+  78%  { transform: scale(.96) translate3d(0, 0, 0); }
+  100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+#bag-gear.aui-pop .item-tile,
+.aui-pop > .item-tile {
+  animation: aui-item-pop 380ms var(--aui-ease-out) both;
+  animation-delay: calc(var(--aui-i, 0) * 35ms);
+}
+
+/* --------------------------------------------------------------------------
+   6. Sparkle burst (sparkleItem) - particles live in a fixed overlay on <body>
+   -------------------------------------------------------------------------- */
+.aui-sparkle-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 30;
+}
+/* item itself gives a little squash-bounce when sparkled */
+@keyframes aui-item-bounce {
+  0%   { transform: scale(1); }
+  30%  { transform: scale(1.1, .92); }
+  60%  { transform: scale(.96, 1.05); }
+  100% { transform: scale(1); }
+}
+.aui-sparkled { animation: aui-item-bounce 380ms var(--aui-ease-out) both; }
+
+/* --------------------------------------------------------------------------
+   7. Chat peek bubble: pulse + glow on a new message
+   -------------------------------------------------------------------------- */
+.chat-peek::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 19px;
+  border: 3px solid var(--aui-gold);
+  box-shadow: 0 0 16px 4px rgba(255, 213, 106, .6);
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes aui-peek-pulse {
+  0%   { transform: scale(1) rotate(0deg); }
+  18%  { transform: scale(1.12) rotate(-2deg); }
+  38%  { transform: scale(.96) rotate(1.5deg); }
+  58%  { transform: scale(1.06) rotate(-1deg); }
+  78%  { transform: scale(.99) rotate(0deg); }
+  100% { transform: scale(1); }
+}
+@keyframes aui-peek-glow {
+  0%   { opacity: 0; transform: scale(.96); }
+  20%  { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.12); }
+}
+.chat-peek.aui-peek-pulse { animation: aui-peek-pulse 720ms var(--aui-ease-out) both; }
+.chat-peek.aui-peek-pulse::after { animation: aui-peek-glow 760ms ease-out both; }
+
+/* --------------------------------------------------------------------------
+   8. New chat lines slide in
+   -------------------------------------------------------------------------- */
+@keyframes aui-chat-in {
+  0%   { opacity: 0; transform: translate3d(-22px, 6px, 0) scale(.94); }
+  65%  { opacity: 1; transform: translate3d(3px, 0, 0) scale(1.015); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+.chat-line.aui-chat-in {
+  animation: aui-chat-in 340ms var(--aui-ease-out) both;
+  transform-origin: left center;
+}
+.chat-line.aui-chat-in.aui-mine {
+  animation-name: aui-chat-in-mine;
+  transform-origin: right center;
+}
+@keyframes aui-chat-in-mine {
+  0%   { opacity: 0; transform: translate3d(22px, 6px, 0) scale(.94); }
+  65%  { opacity: 1; transform: translate3d(-3px, 0, 0) scale(1.015); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+/* --------------------------------------------------------------------------
+   9. Reduced motion: keep the UI usable, drop all movement.
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  #sheet.sheet.hidden { transition: none; }
+  #sheet .sheet-backdrop,
+  #sheet.hidden .sheet-backdrop { transition: opacity 120ms linear; }
+  #sheet .sheet-card,
+  #sheet.hidden .sheet-card { transition: none; transform: none; }
+  #panels > .panel.active,
+  #sheet-title.aui-title-pop,
+  nav button.aui-bounce,
+  .aui-slot-flash,
+  .aui-slot-flash::after,
+  #bag-gear.aui-pop .item-tile,
+  .aui-pop > .item-tile,
+  .aui-sparkled,
+  .chat-peek.aui-peek-pulse,
+  .chat-line.aui-chat-in,
+  .chat-line.aui-chat-in.aui-mine {
+    animation: none !important;
+  }
+  .chat-peek.aui-peek-pulse::after { animation: aui-fade-only 600ms ease-out both; }
+  @keyframes aui-fade-only { from { opacity: 1; } to { opacity: 0; } }
+  nav button, .subtabs button, .effect-pick { transition: none; }
+  nav button:active, .subtabs button:active, .effect-pick:active { transform: none; }
+  nav button::before, .effect-pick::before { transition: opacity 120ms linear; transform: none; }
+  .aui-sparkle-layer { display: none; }
+}
