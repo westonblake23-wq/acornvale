@@ -649,6 +649,8 @@ export function grantXp(player, amount, emit) {
       classId: player.classId,
       className: CLASSES[player.classId]?.name || "",
       overall: overallLevel(player),
+      name: player.name,
+      id: player.nameKey,
     });
   }
   if (player.level >= MAX_LEVEL) player.xp = 0;
@@ -926,6 +928,7 @@ export function choosePath(player, classId) {
   if (!cls) return fail("Unknown path.");
   ensurePaths(player);
   if (player.classId === classId) return fail("You already walk that path.");
+  const previous = player.classId || null;
   if (player.classId) saveActive(player);
   const path = player.paths[classId] || freshPath(classId);
   player.classId = classId;
@@ -944,7 +947,7 @@ export function choosePath(player, classId) {
   ensureBody(player);
   setPose(player, "idle");
   saveActive(player);
-  return ok();
+  return ok({ from: previous, to: classId });
 }
 
 export function allocate(player, stat, amount) {
@@ -1081,6 +1084,7 @@ export function viewPlayer(player) {
   const derived = player.classId ? derive(player) : null;
   return {
     name: player.name,
+    id: player.nameKey,
     classId: player.classId,
     level: overallLevel(player),
     classLevel: player.level,

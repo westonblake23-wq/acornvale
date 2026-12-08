@@ -326,6 +326,14 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (!id) return send(ws, { t: "err", message: "Unknown path." });
       const result = choosePath(player, id);
       if (!result.ok) return send(ws, { t: "err", message: result.error });
+      if (result.from && result.from !== result.to) {
+        const note = { t: "fx", kind: "swap", id: player.nameKey, from: result.from, to: result.to };
+        for (const [key, socket] of sockets) {
+          const other = store.get(key);
+          if (!other || other.zoneId !== player.zoneId) continue;
+          send(socket, note);
+        }
+      }
       send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
       void store.flush();
       return;
@@ -417,7 +425,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       bucketEvents.push(event);
       if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
       events.set(player.nameKey, bucketEvents);
-      if (event.type === "hit" && event.who === "foe") {
+      if ((event.type === "hit" && event.who === "foe") || event.type === "level") {
         echoed.push({ zoneId: player.zoneId, from: player.nameKey, event });
       }
       if (event.type === "level" || event.type === "loot" || event.type === "overflow" || event.type === "god") {

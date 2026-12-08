@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawChibiLook, heroBody } from "./look.js";
 import * as HeroAnim from "./hero-anim.js";
-import { CLASSES, DURATIONS, SKILLS, drawHeroAnim } from "./hero-anim.js";
+import { CLASS_SWAP_AT_MS, CLASSES, DURATIONS, SKILLS, drawHeroAnim, drawHeroFx, playClassSwap, playLevelUp } from "./hero-anim.js";
 
 function stubContext() {
   const grad = { addColorStop() {} };
@@ -74,4 +74,24 @@ test("god weapons draw and a hero with no weapon still draws", () => {
   const bare = { x: 40, feetY: 80, facing: 1, class: "Warrior", scale: 1, time: 1000, id: "bare", effects: "low" };
   bare.drawBody = heroBody(HeroAnim, "Warrior", "idle", 0, bare);
   drawHeroAnim(ctx, bare, "idle", 0, look);
+});
+
+test("level-up and class-swap effects queue, draw, and expire", () => {
+  const ctx = stubContext();
+  const look = { skin: "#f5c9a0", hair: "#5a3a22", hairStyle: "short", eyes: "#2b1d16", outfit: "tunic", outfitColor: "#2980b9", body: "male" };
+  const hero = { class: "Warrior", x: 40, feetY: 80, facing: 1, scale: 1, time: 1000, id: "ash", effects: "high" };
+  assert.equal(playLevelUp(hero, { level: "Warrior 12", now: 1000 }), 1200);
+  assert.equal(CLASS_SWAP_AT_MS, 700);
+  assert.equal(playClassSwap(hero, "Warrior", "Mage", { now: 1000 }), 1400);
+  assert.equal(hero._fx.length, 2);
+  hero.drawBody = heroBody(HeroAnim, "Warrior", "idle", 0, hero);
+  drawHeroAnim(ctx, hero, "idle", 0, look);
+  assert.equal(drawHeroFx(ctx, hero, 1000, "front") > 0, true);
+  hero.time = 1000 + 500;
+  drawHeroAnim(ctx, hero, "idle", 0, look);
+  hero.time = 4000;
+  drawHeroAnim(ctx, hero, "idle", 0, look);
+  assert.equal(hero._fx.length, 0);
+  assert.equal(playLevelUp(null, { now: 1 }), 1200);
+  assert.equal(playClassSwap(null, "nope", "also-nope"), 1400);
 });

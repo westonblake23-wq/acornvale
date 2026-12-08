@@ -2343,6 +2343,7 @@
       ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * (1 - lift * 0.4) * (p.alpha == null ? 1 : p.alpha)) + ')'; ctx.beginPath(); ctx.ellipse(p.dx * 0.5 - (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 0.5, sw + (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 3, 0, 0, Math.PI * 2); ctx.fill();
     }
     drawEffects(ctx, 'back', p, seed);
+    if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'back', f);   // one-shot level-up / class-swap (behind the body)
     var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
     function weaponPose(o) { if (W) o.weapon = W.pub; return o; }   // the body drawer sees pose.weapon = { id, tier 1..5, tierName, element, glow, accent, trail, tip }
     function renderBody(c, pp) {
@@ -2387,9 +2388,298 @@
       else renderBody(ctx, p);
     }
     drawEffects(ctx, 'front', p, seed);
+    if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'front', f);   // one-shot level-up / class-swap (in front of the body)
     ctx.restore();
     if (p.pose === 'skill' && hero.cutIn !== false) drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName, cutY: M.cutY, cutScale: p.cutK }, cls, p.u, s, skillPal(cls, p.sid));
   }
+
+  // ---------------------------------------------------------------- ONE-SHOT HERO FX: level-up burst + class-swap transform
+  // HeroAnim.playLevelUp(hero, opts) / HeroAnim.playClassSwap(hero, fromClass, toClass, opts) queue a timed effect on hero._fx.
+  // drawHeroAnim draws the queued effects by itself (column / vortex behind the body, particles and text in front) and drops expired ones.
+  // Callers that draw heroes their own way call HeroAnim.drawHeroFx(ctx, hero, nowMs, layer) with layer 'back' (before the body) and 'front' (after it).
+  var LEVEL_UP_MS = 1200, CLASS_SWAP_MS = 1400, CLASS_SWAP_AT = 0.5, FX_QUEUE_MAX = 6;
+  var GOLD = { core: '#fffbe6', mid: '#ffd24a', outer: '#ff9a1f', spark: '#fff3b0' };
+  var FX_FONT = '800 ', FX_FONT_TAIL = 'px Fredoka, "Fredoka One", "Trebuchet MS", sans-serif';
+  function perfNow() { return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now(); }
+  function finNum(v) { if (v == null || typeof v === 'boolean' || typeof v === 'object') return null; var n = +v; return isFinite(n) ? n : null; }
+  // clock: opts.now > hero.time > performance.now(); the chosen source is remembered on the effect so drawing reads the same clock
+  function fxClock(hero, opts) {
+    var n = opts && typeof opts === 'object' ? finNum(opts.now) : null; if (n != null) return { t: n, src: 'now' };
+    n = hero && typeof hero === 'object' ? finNum(hero.time) : null; if (n != null) return { t: n, src: 'time' };
+    return { t: perfNow(), src: 'perf' };
+  }
+  function fxReadClock(hero, e, nowMs) {
+    var n = finNum(nowMs); if (n != null) return n;
+    if (e.src === 'now') { n = hero ? finNum(hero.time) : null; return n != null ? n : perfNow(); }   // explicit start: hero.time if the game keeps it on the same clock
+    if (e.src === 'time') { n = hero ? finNum(hero.time) : null; return n != null ? n : perfNow(); }
+    return perfNow();
+  }
+  function lowOf(hero, opts) {
+    if (opts && typeof opts === 'object' && (opts.lowFx === true || opts.effectsLow === true || (typeof opts.effects === 'string' && opts.effects.toLowerCase() === 'low'))) return true;
+    return !!hero && typeof hero === 'object' && (hero.lowFx === true || hero.effectsLow === true || (typeof hero.effects === 'string' && hero.effects.toLowerCase() === 'low'));
+  }
+  function fxScaleOf(hero, opts) {
+    var k = opts && typeof opts === 'object' ? finNum(opts.fxScale) : null;
+    if (k == null && hero && typeof hero === 'object') k = finNum(hero.skillFxScale);
+    if (k == null || k <= 0) k = SKILL_FX_SCALE;
+    return Math.min(k, 8);
+  }
+  function queueFx(hero, e) {
+    if (!hero || typeof hero !== 'object') return false;
+    var q = hero._fx; if (!Array.isArray(q)) { q = []; try { hero._fx = q; } catch (err) { return false; } }
+    q.push(e);
+    while (q.length > FX_QUEUE_MAX) q.shift();
+    return true;
+  }
+  function optStr(v, max) { if (v == null || typeof v === 'object' || typeof v === 'function') return null; var s = String(v); return s.length > (max || 24) ? s.slice(0, max || 24) : s; }
+  function playLevelUp(hero, opts) {
+    opts = opts && typeof opts === 'object' ? opts : {};
+    var c = fxClock(hero, opts), cls = normClass((hero && typeof hero === 'object' && (hero.class || hero.cls)) || opts.class);
+    var e = { kind: 'levelup', start: c.t, src: c.src, dur: LEVEL_UP_MS, cls: cls, text: optStr(opts.text, 28), level: optStr(opts.level, 20), seed: (Math.random() * 1000) | 0 };
+    queueFx(hero, e);
+    return LEVEL_UP_MS;
+  }
+  function playClassSwap(hero, fromClass, toClass, opts) {
+    opts = opts && typeof opts === 'object' ? opts : {};
+    var c = fxClock(hero, opts);
+    var to = normClass(toClass || (hero && typeof hero === 'object' && (hero.class || hero.cls)));
+    var from = fromClass != null && typeof fromClass !== 'object' ? normClass(fromClass) : to;
+    var e = { kind: 'swap', start: c.t, src: c.src, dur: CLASS_SWAP_MS, from: from, to: to, text: optStr(opts.text, 28), seed: (Math.random() * 1000) | 0 };
+    queueFx(hero, e);
+    return CLASS_SWAP_MS;
+  }
+  // drop expired, return the live list with progress u
+  function liveFx(hero, nowMs) {
+    var q = hero && typeof hero === 'object' ? hero._fx : null; if (!Array.isArray(q) || !q.length) return null;
+    var live = [], keep = [], i, e, now, u;
+    for (i = 0; i < q.length; i++) {
+      e = q[i]; if (!e || typeof e !== 'object' || !(e.dur > 0)) continue;
+      now = fxReadClock(hero, e, nowMs); u = (now - e.start) / e.dur;
+      if (!isFinite(u)) continue;
+      if (u >= 1) continue;                  // expired: dropped
+      keep.push(e);
+      if (u >= 0) live.push({ e: e, u: u });  // scheduled in the future (u < 0): kept, not drawn
+    }
+    if (keep.length !== q.length) { q.length = 0; for (i = 0; i < keep.length; i++) q.push(keep[i]); }   // in place: the game may hold the same array
+    return live.length ? live : null;
+  }
+  function easeOutBack(t) { var c = 1.9, x = t - 1; return 1 + (c + 1) * x * x * x + c * x * x; }
+
+  // anime text pop: thick ink outline, coloured outline, vertical gradient fill, overshoot scale
+  function fxText(ctx, text, x, y, size, top, bot, edge, a, pop) {
+    if (!text || a <= 0.01 || pop <= 0.01) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(pop, pop);
+    ctx.font = FX_FONT + size.toFixed(1) + FX_FONT_TAIL; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.globalAlpha = clamp01(a);
+    ctx.strokeStyle = INK; ctx.lineWidth = size * 0.34; ctx.strokeText(text, 0, 0);
+    ctx.strokeStyle = edge; ctx.lineWidth = size * 0.16; ctx.strokeText(text, 0, 0);
+    var g = ctx.createLinearGradient(0, -size * 0.55, 0, size * 0.55); g.addColorStop(0, '#ffffff'); g.addColorStop(0.45, top); g.addColorStop(1, bot);
+    ctx.fillStyle = g; ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+  function ellipseRing(ctx, x, y, r, w, col, a, flat) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, flat || 0.32); ctx.globalAlpha = clamp01(a); ctx.strokeStyle = col; ctx.lineWidth = w / (flat || 0.32);
+    ctx.beginPath(); ctx.arc(0, 0, Math.max(0.01, r), 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  // vertical light column: soft horizontal falloff, fades toward the top
+  function lightColumn(ctx, x, yBase, w, h, col, a) {
+    if (a <= 0.01 || w <= 0 || h <= 0) return;
+    ctx.save(); ctx.translate(x, yBase); ctx.scale(w / 2 / h, 1);   // unit circle -> tall column
+    var g = ctx.createRadialGradient(0, 0, 0, 0, 0, h);
+    g.addColorStop(0, alpha('#ffffff', a)); g.addColorStop(0.2, alpha(col, a * 0.95)); g.addColorStop(0.55, alpha(col, a * 0.55)); g.addColorStop(1, alpha(col, 0));
+    ctx.fillStyle = g; ctx.fillRect(-h, -h, 2 * h, h);
+    ctx.restore();
+  }
+
+  // ---- LEVEL UP (1200 ms). Back: golden column + ground glow. Front: rising rings, spiralling sparkles / stars, body flash, "LEVEL UP!" pop.
+  function drawLevelUp(ctx, layer, e, u, K, low) {
+    var P = PAL[e.cls] || PAL.Warrior, gold = mixHex(GOLD.mid, P.mid, 0.22), goldCore = mixHex(GOLD.core, P.core, 0.15), goldOut = mixHex(GOLD.outer, P.outer, 0.18);
+    var i, r;
+    var rise = EASE.out(seg(u, 0, 0.22)), fade = 1 - seg(u, 0.72, 1);
+    if (layer === 'back') {
+      var colA = rise * fade * 0.95, cw = (20 + 12 * K) * (0.6 + 0.4 * rise), ch = (80 + 36 * K) * rise;
+      glow(ctx, function () {
+        lightColumn(ctx, 0, 0, cw, ch, gold, colA);
+        lightColumn(ctx, 0, 0, cw * 0.38, ch * 1.05, '#ffffff', colA * 0.8);
+        ctx.save(); ctx.scale(1, 0.3); radial(ctx, 0, 0, cw * 1.6, gold, colA * 0.8); ctx.restore();
+      });
+      return;
+    }
+    // front
+    // rising rings at the feet (3, 2 on Low)
+    var nR = low ? 2 : 3;
+    glow(ctx, function () {
+      for (i = 0; i < nR; i++) {
+        var ru = seg(u, 0.02 + i * 0.1, 0.62 + i * 0.1); if (ru <= 0 || ru >= 1) continue;
+        var er = EASE.out(ru), rr = (6 + (22 + 9 * K) * er), yy = -er * (10 + 8 * K) * (0.5 + i * 0.25);
+        ellipseRing(ctx, 0, yy, rr, (2.6 - 1.6 * ru) * (0.8 + 0.2 * K), i % 2 ? goldCore : gold, (1 - ru) * 0.95, 0.32);
+      }
+    });
+    // sparkles and stars spiralling up around the body
+    var nS = low ? 7 : 16, spin = 5.2;
+    glow(ctx, function () {
+      for (i = 0; i < nS; i++) {
+        r = rng(e.seed * 131 + i * 17 + 7);
+        var ph0 = r(), sp = 0.75 + r() * 0.5, su = seg(u, ph0 * 0.18, ph0 * 0.18 + 0.7 / sp); if (su <= 0) continue;
+        var ang = ph0 * 6.283 + su * spin * (i % 2 ? 1 : -1) * 0.6 + i, rad = (11 + 5 * K) * (1 - su * 0.35) * (0.75 + r() * 0.4);
+        var sx = Math.cos(ang) * rad, sy = 2 - su * (62 + 22 * K), depth = 0.55 + 0.45 * Math.sin(ang);
+        var sa = Math.sin(su * Math.PI) * fade * depth;
+        if (i % 3 === 0) star4(ctx, sx, sy, (4.2 + 0.8 * K) * (0.7 + r() * 0.5) * depth, ang, i % 2 ? goldCore : '#ffffff', sa);
+        else star4(ctx, sx, sy, (2.6 + 0.5 * K) * depth, ang * 2, gold, sa);
+        if (!low && su > 0.05 && su < 0.95) {   // short trail under each sparkle (skipped on Low)
+          ctx.globalAlpha = clamp01(sa * 0.35); ctx.strokeStyle = gold; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(sx, sy + 2); ctx.lineTo(sx - Math.cos(ang) * 1.5, sy + 7 + 2 * K); ctx.stroke();
+        }
+      }
+    });
+    // quick body flash
+    var bf = seg(u, 0.0, 0.05) * (1 - seg(u, 0.06, 0.3));
+    if (bf > 0) glow(ctx, function () { radial(ctx, 0, -26, 30 + 6 * K, '#ffffff', bf * 0.75); radial(ctx, 0, -26, 18, goldCore, bf * 0.6); });
+    // "LEVEL UP!" pop above the head (+ optional level line, e.g. "Warrior 12")
+    var tin = seg(u, 0.08, 0.3), tout = 1 - seg(u, 0.82, 1);
+    if (tin > 0 && tout > 0) {
+      var pop = easeOutBack(tin), ty = -(70 + 8 * K) - 6 * EASE.out(tin), size = 11 + 2.2 * K;
+      var head = e.text != null ? e.text : 'LEVEL UP!';
+      fxText(ctx, head, 0, ty, size, '#fff3a8', goldOut, '#b8650c', tout, pop);
+      if (e.level != null) fxText(ctx, e.level, 0, ty + size * 1.15, size * 0.72, mixHex('#ffffff', P.core, 0.3), mixHex(gold, P.mid, 0.5), mixHex('#8a4a08', P.outer, 0.35), tout, pop);
+      var tw = seg(u, 0.12, 0.5);
+      if (tw > 0 && tw < 1) glow(ctx, function () { star4(ctx, -size * 3.1, ty - size * 0.5, size * 0.45 * Math.sin(tw * Math.PI), tw * 3, '#ffffff', tout); star4(ctx, size * 3.2, ty + size * 0.2, size * 0.35 * Math.sin(tw * Math.PI), -tw * 3, goldCore, tout); });
+    }
+  }
+
+  // ---- CLASS SWAP (1400 ms). 0..0.5: old class colour swirls in as a vortex. 0.5: bright flash / silhouette burst (the game swaps the body here).
+  // 0.5..1: new class colour bursts out with class-themed particles, new class name text.
+  function vortex(ctx, col, core, t, u, K, low, inward) {
+    var arms = low ? 2 : 4, i, k, R = 26 + 10 * K;
+    var prog = inward ? EASE.in(seg(u, 0, CLASS_SWAP_AT)) : EASE.out(seg(u, CLASS_SWAP_AT, 1));
+    var rad = inward ? R * (1 - prog * 0.85) : R * (0.15 + prog * 1.1);
+    var a = inward ? seg(u, 0, 0.12) * (1 - seg(u, CLASS_SWAP_AT - 0.02, CLASS_SWAP_AT + 0.04)) : seg(u, CLASS_SWAP_AT, CLASS_SWAP_AT + 0.06) * (1 - seg(u, 0.8, 1));
+    if (a <= 0.01) return;
+    glow(ctx, function () {
+      ctx.lineCap = 'round';
+      for (i = 0; i < arms; i++) {
+        var base = i / arms * 6.283 + t * (inward ? 7 : -6);
+        ctx.beginPath();
+        for (k = 0; k <= 14; k++) {
+          var f = k / 14, rr = rad * (0.18 + 0.82 * f), an = base + f * 3.4 * (inward ? 1 : -1);
+          var px = Math.cos(an) * rr, py = -24 + Math.sin(an) * rr * 0.55 - f * 6;
+          if (k) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+        }
+        ctx.globalAlpha = clamp01(a * (inward ? 0.35 : 0.6)); ctx.strokeStyle = col; ctx.lineWidth = (inward ? 5.5 : 8) * (0.7 + 0.3 * K / 3); ctx.stroke();
+        ctx.globalAlpha = clamp01(a * 0.9); ctx.strokeStyle = core; ctx.lineWidth = 1.8; ctx.stroke();
+      }
+    });
+  }
+  function runeGlyph(ctx, x, y, s, rot, col, a) {   // original simple rune: a diamond with a stem and two strokes
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = clamp01(a); ctx.strokeStyle = col; ctx.lineWidth = Math.max(0.8, s * 0.22); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.6, 0); ctx.lineTo(0, s); ctx.lineTo(-s * 0.6, 0); ctx.closePath();
+    ctx.moveTo(0, -s * 1.5); ctx.lineTo(0, s * 1.5); ctx.moveTo(-s * 0.5, -s * 0.9); ctx.lineTo(s * 0.7, -s * 1.3); ctx.stroke(); ctx.restore();
+  }
+  function drawClassSwap(ctx, layer, e, u, K, low) {
+    var A = PAL[e.from] || PAL.Warrior, B = PAL[e.to] || PAL.Warrior, i, r, t = u * (CLASS_SWAP_MS / 1000);
+    var mid = CLASS_SWAP_AT;
+    if (layer === 'back') {
+      vortex(ctx, A.mid, A.core, t, u, K, low, true);
+      vortex(ctx, B.mid, B.core, t, u, K, low, false);
+      // ground swirl ring
+      var ga = seg(u, 0, 0.1) * (1 - seg(u, 0.85, 1));
+      if (ga > 0) glow(ctx, function () {
+        var col = u < mid ? A.mid : B.mid, rr = (18 + 8 * K) * (u < mid ? 1 - 0.5 * (u / mid) : 0.5 + 0.7 * ((u - mid) / (1 - mid)));
+        ellipseRing(ctx, 0, 0, rr, 2.4, col, ga * 0.8, 0.3);
+      });
+      return;
+    }
+    // midpoint flash / silhouette burst
+    var fl = seg(u, mid - 0.07, mid) * (1 - seg(u, mid, mid + 0.16));
+    if (fl > 0) glow(ctx, function () {
+      radial(ctx, 0, -26, 26 + 7 * K, '#ffffff', fl * 0.95);
+      burst(ctx, 0, -26, (20 + 7 * K) * (0.7 + 0.3 * fl), 12, u * 2, B.core, fl * 0.85);
+      ring(ctx, 0, -26, (6 + 40 * seg(u, mid - 0.02, mid + 0.16)) * (0.7 + 0.1 * K), 3 * fl + 0.5, '#ffffff', fl);
+    });
+    // shockwave rings of the new colour racing out from the body after the flash
+    var sw2 = seg(u, mid, mid + 0.32);
+    if (sw2 > 0 && sw2 < 1) glow(ctx, function () {
+      ellipseRing(ctx, 0, -2, (10 + (40 + 14 * K) * EASE.out(sw2)), 3.2 * (1 - sw2) + 0.6, B.mid, (1 - sw2) * 0.95, 0.34);
+      ellipseRing(ctx, 0, -2, (6 + (28 + 10 * K) * EASE.out(sw2)), 1.8 * (1 - sw2) + 0.4, B.core, (1 - sw2) * 0.8, 0.34);
+    });
+    // old colour: particles sucked inward before the flash
+    if (u < mid + 0.02) {
+      var nIn = low ? 5 : 10, ain = seg(u, 0, 0.1) * (1 - seg(u, mid - 0.03, mid + 0.02));
+      glow(ctx, function () {
+        for (i = 0; i < nIn; i++) {
+          r = rng(e.seed * 53 + i * 29 + 3); var ph = (u / mid + r()) % 1, an = r() * 6.283 + u * 9, d = (30 + 12 * K) * (1 - ph);
+          star4(ctx, Math.cos(an) * d, -24 + Math.sin(an) * d * 0.6, 1.6 + r() * 1.6, an, i % 2 ? A.mid : A.core, ain * Math.sin(ph * Math.PI));
+        }
+      });
+    }
+    // new colour burst with class-themed particles
+    if (u >= mid) {
+      var bu = (u - mid) / (1 - mid), ea = EASE.out(seg(bu, 0, 0.7)), out = 1 - seg(bu, 0.6, 1), n = low ? 6 : 14;
+      for (i = 0; i < n; i++) {
+        r = rng(e.seed * 97 + i * 31 + 11);
+        var an2 = (i / n) * 6.283 + r() * 0.6 - 1.57, d2 = (6 + (34 + 14 * K) * ea) * (0.7 + r() * 0.5);
+        var px2 = Math.cos(an2) * d2, py2 = -26 + Math.sin(an2) * d2 * 0.8 - bu * 8, aa = out * (0.6 + 0.4 * r());
+        if (e.to === 'Warrior') {          // sparks: short bright streaks flying outward
+          glow(ctx, function () {
+            var L = (4 + 5 * K * 0.4) * (1 - bu * 0.5), ux = Math.cos(an2), uy = Math.sin(an2);
+            ctx.globalAlpha = clamp01(aa); ctx.strokeStyle = i % 2 ? B.spark : '#fff6d6'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(px2, py2); ctx.lineTo(px2 - ux * L, py2 - uy * L); ctx.stroke();
+            star4(ctx, px2, py2, 1.6 + r() * 1.4, an2, B.core, aa);
+          });
+        } else if (e.to === 'Mage') {      // runes
+          glow(ctx, function () { runeGlyph(ctx, px2, py2, 3 + 1.2 * K * 0.4, an2 * 0.3 + bu * 2, i % 2 ? B.mid : B.core, aa); });
+        } else if (e.to === 'Archer') {    // leaves and feathers
+          ctx.globalAlpha = clamp01(aa);
+          if (i % 2) leafShape(ctx, px2, py2, 3 + K * 0.4, an2 + bu * 4, i % 4 === 1 ? B.mid : '#ffe07a');
+          else feather(ctx, px2, py2, 4 + K * 0.5, an2 + 1.57 + Math.sin(bu * 6 + i) * 0.5, '#f4fff8', B.mid);
+          ctx.globalAlpha = 1;
+        } else {                           // Thief: smoke puffs
+          var sr = (4 + 7 * bu) * (0.8 + 0.3 * K * 0.5);
+          ctx.save(); ctx.globalAlpha = clamp01(aa * 0.55); ctx.fillStyle = '#1c1428'; ctx.beginPath(); ctx.arc(px2, py2, sr, 0, 6.283); ctx.fill(); ctx.restore();
+          glow(ctx, function () { radial(ctx, px2, py2, sr * 1.1, B.mid, aa * 0.45); });
+        }
+      }
+      // new class name text
+      var tin = seg(bu, 0.04, 0.26), tout = 1 - seg(bu, 0.78, 1);
+      if (tin > 0 && tout > 0) {
+        var size = 11 + 2.2 * K, ty = -(70 + 8 * K) - 6 * EASE.out(tin);
+        fxText(ctx, e.text != null ? e.text : e.to.toUpperCase() + '!', 0, ty, size, mixHex('#ffffff', B.core, 0.4), B.mid, mixHex(B.outer, '#000000', 0.2), tout, easeOutBack(tin));
+      }
+    }
+  }
+
+  // shared entry: draw all live queued effects for one layer. Never throws (a broken effect is dropped silently).
+  function drawQueuedFx(ctx, hero, nowMs, layer, facing) {
+    var live; try { live = liveFx(hero, nowMs); } catch (err) { return 0; }
+    if (!live) return 0;
+    var low = lowOf(hero), K = fxScaleOf(hero), n = 0;
+    for (var i = 0; i < live.length; i++) {
+      var it = live[i];
+      ctx.save();
+      try {
+        if (facing < 0) ctx.scale(-1, 1);    // inside drawHeroAnim's flipped frame: keep swirls / text un-mirrored
+        if (it.e.kind === 'swap') drawClassSwap(ctx, layer, it.e, it.u, K, low); else drawLevelUp(ctx, layer, it.e, it.u, K, low);
+        n++;
+      } catch (err) { /* skip this effect */ }
+      ctx.restore();
+    }
+    return n;
+  }
+  // For callers that draw heroes their own way. ctx is the canvas context in screen space (no hero transform).
+  // layer: 'back' | 'front' | undefined (= both). Applies hero.x / feetY / scale / facing itself.
+  function drawHeroFx(ctx, hero, nowMs, layer) {
+    if (!ctx || !hero || typeof hero !== 'object') return 0;
+    var q = hero._fx; if (!Array.isArray(q) || !q.length) return 0;
+    var s = finNum(hero.scale); if (s == null || s <= 0) s = 1;
+    var f = hero.facing < 0 ? -1 : 1, n = 0;
+    ctx.save();
+    ctx.translate(finNum(hero.x) || 0, finNum(hero.feetY) || 0); ctx.scale(s * f, s);
+    if (layer !== 'front') n += drawQueuedFx(ctx, hero, nowMs, 'back', f);
+    if (layer !== 'back') n += drawQueuedFx(ctx, hero, nowMs, 'front', f);
+    ctx.restore();
+    return n;
+  }
+
+const CLASS_SWAP_AT_MS = Math.round(CLASS_SWAP_MS * CLASS_SWAP_AT);
 
 function setSkillFxScale(k) {
   k = +k;
@@ -2399,6 +2689,12 @@ function setSkillFxScale(k) {
 
 export {
   drawHeroAnim,
+  playLevelUp,
+  playClassSwap,
+  drawHeroFx,
+  LEVEL_UP_MS,
+  CLASS_SWAP_MS,
+  CLASS_SWAP_AT_MS,
   getHeroPose,
   getPose,
   applyBodyTransform,

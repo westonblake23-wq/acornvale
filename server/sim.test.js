@@ -344,3 +344,19 @@ test("class levels migrate once, xp stays on the active path, and a bad weapon i
   assert.equal(travel(old, "hollow").ok, false);
   assert.equal(old.zoneId, "orchard");
 });
+
+test("a class level-up and a class swap are named for the other players", () => {
+  const player = hero("warrior", "Ash");
+  const events = [];
+  player.xp = xpToNext(player.level) - 1;
+  assert.equal(grantXp(player, 5, (event) => events.push(event)), 1);
+  const level = events.find((event) => event.type === "level");
+  assert.equal(level.className, "Warrior");
+  assert.equal(level.level, 2);
+  assert.equal(level.id, "ash");
+  const swapped = choosePath(player, "mage");
+  assert.equal(swapped.ok, true);
+  assert.equal(swapped.from, "warrior");
+  assert.equal(swapped.to, "mage");
+  assert.equal(choosePath(player, "mage").ok, false);
+});

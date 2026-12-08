@@ -1,7 +1,7 @@
 import { SKILLS } from "./hero-anim.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
-import { createStage, renderState } from "./render.js";
+import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
 import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
@@ -348,9 +348,12 @@ function pushEvent(event) {
   } else if (event.type === "overflow") {
     pushLine(`${event.name} sold for ${event.gold} gleams`);
   } else if (event.type === "level") {
-    pushLine(event.className ? `${event.className} ${event.level}!` : `Level ${event.level}!`);
-    S.levelFx = { level: event.level, until: performance.now() + 1500 };
-    if (!S.reduce && navigator.vibrate) navigator.vibrate(30);
+    const who = event.id || event.name || S.me?.id || S.me?.name;
+    noteLevelUp(who, `${event.className || "Hero"} ${event.level}`);
+    if (!event.echo) {
+      pushLine(event.className ? `${event.className} ${event.level}!` : `Level ${event.level}!`);
+      if (!S.reduce && navigator.vibrate) navigator.vibrate(30);
+    }
   } else if (event.type === "down") {
     pushLine("You stumble and get back up.");
   }
@@ -1013,6 +1016,7 @@ function onMessage(msg) {
     }
     if (msg.player.classId) show("game");
   } else if (msg.t === "tick") applyTick(msg);
+  else if (msg.t === "fx" && msg.kind === "swap") noteClassSwap(msg.id, msg.from, msg.to);
   else if (msg.t === "chat") addChat(msg.msg, false);
   else if (msg.t === "board") renderBoard(msg.board);
   else if (msg.t === "err") {
@@ -1180,6 +1184,7 @@ function heroView(hero, pose, pos) {
   const job = classOf(hero.classId);
   return {
     name: hero.name,
+    id: hero.id || hero.name?.toLowerCase(),
     level: hero.level,
     classLevel: hero.classLevel,
     className: hero.className || job?.name || "",

@@ -1,4 +1,41 @@
 import * as HeroAnim from "./hero-anim.js";
+
+const fxState = new Map();
+
+function fxRow(key) {
+  const id = String(key || "").toLowerCase();
+  if (!id) return null;
+  let row = fxState.get(id);
+  if (!row) {
+    row = { hero: { _fx: [] }, holdClass: null, holdUntil: 0 };
+    fxState.set(id, row);
+  }
+  return row;
+}
+
+export function noteLevelUp(key, levelLabel) {
+  const row = fxRow(key);
+  if (!row) return;
+  const now = performance.now();
+  row.hero.time = now;
+  HeroAnim.playLevelUp(row.hero, { level: levelLabel, now });
+}
+
+export function noteClassSwap(key, fromClass, toClass) {
+  const row = fxRow(key);
+  if (!row || !fromClass || !toClass || fromClass === toClass) return;
+  const now = performance.now();
+  row.hero.time = now;
+  row.holdClass = fromClass;
+  row.holdUntil = now + HeroAnim.CLASS_SWAP_AT_MS;
+  HeroAnim.playClassSwap(row.hero, fromClass, toClass, { now });
+}
+
+function drawnClass(key, classId) {
+  const row = fxState.get(String(key || "").toLowerCase());
+  if (row?.holdClass && performance.now() < row.holdUntil) return row.holdClass;
+  return classId;
+}
 import { heroBody } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
@@ -113,6 +150,7 @@ function paintHero(ctx, hero, now, effects) {
   const airborne = !hero.onGround && !hero.onLadder && pose === "idle";
   const feetX = hero.x + 13;
   const feetY = hero.y + 40;
+  const fxKey = hero.id || hero.name;
   ctx.save();
   if (climbing) ctx.translate(0, -4);
   if (airborne) {
@@ -124,9 +162,10 @@ function paintHero(ctx, hero, now, effects) {
     x: feetX,
     feetY,
     facing: hero.facing < 0 ? -1 : 1,
-    class: ANIM_CLASS[hero.classId] || "Warrior",
+    class: ANIM_CLASS[drawnClass(fxKey, hero.classId)] || "Warrior",
     scale: LOOK_SCALE,
     time: now,
+    _fx: fxRow(fxKey)?.hero._fx,
     id: hero.name || hero.id,
     skillId: pose === "skill" ? hero.skillId : undefined,
     skillName: pose === "skill" ? hero.skillName : undefined,
