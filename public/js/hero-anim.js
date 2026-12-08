@@ -929,67 +929,305 @@
         star4(ctx, xx, oy + yy, 2 + r() * 2.4, r() * 3, i % 3 ? GOLD : '#fff1c4', fire * (1 - t * 0.5)); }
     }); }
   }
-  // Archer bow: a large gold-white light-arrow volley from the bow, halo flash at the release, feather / light motes
-  function godAtkBow(ctx, layer, p, T, P, u, seed, low) {
-    if (layer === 'back') return;
-    var m = W2L([T[2], T[3]]), mx = m[0], my = m[1], h = W2L([T[0], T[1]]), i;
-    var dx = m[0] - h[0], dy = m[1] - h[1], dl = Math.sqrt(dx * dx + dy * dy); if (dl < 0.5) { dx = 1; dy = 0; } else { dx /= dl; dy /= dl; }
-    var shot = seg(u, 0.3, 0.38) * (1 - seg(u, 0.82, 1)), nA = low ? 3 : 5;
-    if (shot > 0) glow(ctx, function () {
-      for (i = 0; i < nA; i++) {
-        var k = i - (nA - 1) / 2, off = k * 15, t0 = seg(u, 0.3 + Math.abs(k) * 0.035, 1), head = 20 + 230 * EASE.out(t0), tail = Math.max(0, head - 90);
-        var px = -dy, py = dx, x1 = mx + dx * head + px * off, y1 = my + dy * head + py * off, x0 = mx + dx * tail + px * off, y0 = my + dy * tail + py * off;   // parallel arrows (a 0.4 tail offset made a fan that crossed the hero early on)
-        var layers = [[11, '#e8b23c', 0.35], [6, '#ffe08a', 0.8], [2.4, '#ffffff', 1]];
-        for (var L = 0; L < layers.length; L++) { ctx.globalAlpha = clamp01(shot * layers[L][2]); ctx.strokeStyle = layers[L][1]; ctx.lineWidth = layers[L][0]; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
-        ctx.globalAlpha = clamp01(shot); ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.moveTo(x1 + dx * 12, y1 + dy * 12); ctx.lineTo(x1 - dy * 6 - dx * 3, y1 + dx * 6 - dy * 3); ctx.lineTo(x1 + dy * 6 - dx * 3, y1 - dx * 6 - dy * 3); ctx.closePath(); ctx.fill();
+  // Archer heavenly bow (REDESIGN): a holy sigil gate blooms behind the bow, a fan of crisp outlined light arrows (layered glow core + soft halo,
+  // light-feather fletching) flies through it, soft god-rays, radiant starbursts where the arrows land, angelic white-gold feathers drifting down,
+  // star twinkles. All additive alphas are capped so it never whites out. Low: 3 arrows, no ghost trails / runes / ticks, fewer motes.
+  var HB = { white: '#fffaf0', pale: '#ffe9a8', gold: '#f4c14a', deep: '#c98a1c', ink: '#5a3a0c', sky: '#bfe3ff' };
+  // rotating holy sigil seen as a disc in front of the bow (x-squashed): rings, ticks, runes, 8-point star, cardinal diamonds
+  function hbSigil(ctx, cx, cy, R, rot, a, low) {
+    var i, j;
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(0.6, 1);
+    radial(ctx, 0, 0, R * 1.1, HB.pale, a * 0.3);
+    radial(ctx, 0, 0, R * 0.4, HB.white, a * 0.3);
+    ring(ctx, 0, 0, R, 0.9, HB.gold, a * 0.9);
+    ring(ctx, 0, 0, R - 2.8, 0.45, HB.white, a * 0.75);
+    ring(ctx, 0, 0, R * 1.09, 0.3, HB.sky, a * 0.45);
+    ctx.save(); ctx.rotate(rot);
+    ctx.lineCap = 'round';
+    if (!low) {   // tick marks between the two outer rings, every third one longer
+      ctx.strokeStyle = HB.pale; ctx.lineWidth = 0.4; ctx.globalAlpha = clamp01(a * 0.85); ctx.beginPath();
+      for (i = 0; i < 36; i++) { var ta = i / 36 * 6.2832, l0 = R - 2.8, l1 = l0 + (i % 3 === 0 ? 2.5 : 1.3); ctx.moveTo(Math.cos(ta) * l0, Math.sin(ta) * l0); ctx.lineTo(Math.cos(ta) * l1, Math.sin(ta) * l1); }
+      ctx.stroke();
+    }
+    ctx.restore();
+    // dashed middle ring, counter-rotating
+    ctx.save(); ctx.rotate(-rot * 1.4); ctx.setLineDash([3.2, 2]); ring(ctx, 0, 0, R * 0.7, 0.7, HB.sky, a * 0.7); ctx.setLineDash([]); ctx.restore();
+    ring(ctx, 0, 0, R * 0.66, 0.35, HB.pale, a * 0.7);
+    // rune band
+    if (!low) {
+      ctx.save(); ctx.rotate(rot * 0.6); ctx.strokeStyle = HB.white; ctx.lineWidth = 0.55; ctx.globalAlpha = clamp01(a * 0.95);
+      for (i = 0; i < 8; i++) {
+        ctx.save(); ctx.rotate(i / 8 * 6.2832); ctx.translate(R * 0.84, 0); var v = (i * 5 + 1) % 4; ctx.beginPath();
+        ctx.moveTo(-2, 0); ctx.lineTo(2, 0);
+        if (v === 0) { ctx.moveTo(0, -1.8); ctx.lineTo(0, 1.8); }
+        else if (v === 1) { ctx.moveTo(-1.2, -1.8); ctx.lineTo(0.6, 0); ctx.lineTo(-1.2, 1.8); }
+        else if (v === 2) { ctx.moveTo(-0.6, -1.8); ctx.lineTo(-0.6, 1.8); ctx.moveTo(1, -1.2); ctx.lineTo(1, 1.2); }
+        else { ctx.moveTo(0, -1.8); ctx.lineTo(0, 0); ctx.moveTo(-1.4, 1.6); ctx.lineTo(1.4, 1.6); }
+        ctx.stroke(); ctx.restore();
       }
+      ctx.restore();
+    }
+    // inner 8-point star {8/3}
+    ctx.save(); ctx.rotate(-rot * 0.8); ctx.strokeStyle = HB.sky; ctx.lineWidth = 0.5; ctx.globalAlpha = clamp01(a * 0.8); ctx.beginPath();
+    for (i = 0; i < 8; i++) { j = (i * 3) % 8; var sa = j / 8 * 6.2832; if (i) ctx.lineTo(Math.cos(sa) * R * 0.6, Math.sin(sa) * R * 0.6); else ctx.moveTo(Math.cos(sa) * R * 0.6, Math.sin(sa) * R * 0.6); }
+    ctx.closePath(); ctx.stroke(); ctx.restore();
+    // cardinal diamonds on the outer ring
+    ctx.fillStyle = HB.white; ctx.globalAlpha = clamp01(a);
+    for (i = 0; i < 4; i++) { ctx.save(); ctx.rotate(i * 1.5708 + rot * 0.3); ctx.translate(R, 0); ctx.beginPath(); ctx.moveTo(2.4, 0); ctx.lineTo(0, 1.4); ctx.lineTo(-2.4, 0); ctx.lineTo(0, -1.4); ctx.closePath(); ctx.fill(); ctx.restore(); }
+    ctx.restore();
+  }
+  // soft god-ray spokes: thin tapered wedges fading out along their length
+  function hbRays(ctx, cx, cy, len, rot, a, low) {
+    var n = low ? 6 : 10, i;
+    ctx.save(); ctx.translate(cx, cy);
+    for (i = 0; i < n; i++) {
+      var an = rot + i / n * 6.2832, L = len * (i % 2 ? 0.62 : 1) * (0.9 + 0.2 * Math.sin(i * 2.3)), w = i % 2 ? 1.6 : 2.6;
+      ctx.save(); ctx.rotate(an);
+      var g = ctx.createLinearGradient(0, 0, L, 0); g.addColorStop(0, alpha(i % 3 === 2 ? HB.sky : HB.pale, a * 0.4)); g.addColorStop(1, alpha(HB.pale, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(5, -w * 0.5); ctx.lineTo(L, 0); ctx.lineTo(5, w * 0.5); ctx.closePath(); ctx.fill(); ctx.restore();
+    }
+    ctx.restore();
+  }
+  // radiant starburst: 4 long + 4 short tapered spikes, bright core, thin expanding ring
+  function hbStarburst(ctx, x, y, r, rot, a) {
+    var i;
+    ctx.save(); ctx.translate(x, y);
+    radial(ctx, 0, 0, r * 0.95, HB.pale, a * 0.4);
+    ctx.rotate(rot); ctx.fillStyle = HB.pale; ctx.globalAlpha = clamp01(a * 0.8); ctx.beginPath();
+    for (i = 0; i < 16; i++) { var rr = i % 2 ? r * 0.12 : (i % 4 === 0 ? r : r * 0.5), an = i / 16 * 6.2832; ctx.lineTo(Math.cos(an) * rr, Math.sin(an) * rr); }
+    ctx.closePath(); ctx.fill();
+    radial(ctx, 0, 0, r * 0.38, HB.white, a * 0.7);
+    ctx.restore();
+  }
+  // outlined light arrow, head at (x,y) pointing along ang, visible length len, scale sc
+  function hbArrow(ctx, x, y, ang, sc, len, a) {
+    var L = len, s, j;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(sc, sc); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    // additive halo + core glow under the body
+    glow(ctx, function () {
+      ctx.strokeStyle = HB.pale; ctx.globalAlpha = clamp01(a * 0.14); ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(-4, 0); ctx.stroke();
+      ctx.strokeStyle = HB.gold; ctx.globalAlpha = clamp01(a * 0.3); ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(-6, 0); ctx.stroke();
+      radial(ctx, -3, 0, 11, HB.pale, a * 0.4);
     });
-    var hf = seg(u, 0.3, 0.36) * (1 - seg(u, 0.38, 0.64));
-    if (hf > 0) glow(ctx, function () {
-      radial(ctx, mx, my, 34, '#ffe9a8', hf * 0.6);
-      ctx.save(); ctx.translate(mx, my); ctx.rotate(-0.3); ctx.scale(1, 0.42); ring(ctx, 0, 0, 14 + 40 * (1 - hf), 3.2, '#fff6d0', hf); ring(ctx, 0, 0, 9 + 26 * (1 - hf), 1.6, '#ffffff', hf * 0.9); ctx.restore();
+    ctx.globalAlpha = clamp01(a);
+    // shaft: dark outline, gradient fill
+    ctx.strokeStyle = HB.ink; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-L + 3, 0); ctx.lineTo(-7, 0); ctx.stroke();
+    var g = ctx.createLinearGradient(-L, 0, -7, 0); g.addColorStop(0, HB.gold); g.addColorStop(1, HB.white);
+    ctx.strokeStyle = g; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-L + 3, 0); ctx.lineTo(-7, 0); ctx.stroke();
+    // fletching: two rows of light-feather vanes, swept back, with barbs
+    for (j = 0; j < 2; j++) {
+      var fx = -L + 3 + j * 8, fs = j ? 0.62 : 0.8;
+      for (s = -1; s <= 1; s += 2) {
+        ctx.beginPath(); ctx.moveTo(fx + 9 * fs, s * 0.5); ctx.quadraticCurveTo(fx + 4 * fs, s * 5 * fs, fx - 3.5 * fs, s * 5.6 * fs); ctx.quadraticCurveTo(fx - 0.5 * fs, s * 2.2 * fs, fx + 1 * fs, s * 0.5); ctx.closePath();
+        ctx.fillStyle = HB.white; ctx.fill(); ctx.strokeStyle = HB.deep; ctx.lineWidth = 0.55; ctx.stroke();
+        ctx.strokeStyle = HB.pale; ctx.lineWidth = 0.3; ctx.beginPath();
+        for (var b = 0; b < 3; b++) { ctx.moveTo(fx + (7 - b * 2.8) * fs, s * 0.6); ctx.lineTo(fx + (3.6 - b * 2.6) * fs, s * (4.2 - b * 0.1) * fs); }
+        ctx.stroke();
+      }
+    }
+    // nock + collar bands
+    ctx.fillStyle = HB.gold; ctx.strokeStyle = HB.ink; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.arc(-L + 1.6, 0, 1, 0, 6.3); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = HB.gold; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(-10.5, -1.6); ctx.lineTo(-10.5, 1.6); ctx.moveTo(-13, -1.3); ctx.lineTo(-13, 1.3); ctx.stroke();
+    // leaf-shaped head
+    ctx.beginPath(); ctx.moveTo(1.5, 0); ctx.quadraticCurveTo(-4, -4.4, -9, -3.4); ctx.lineTo(-7, 0); ctx.lineTo(-9, 3.4); ctx.quadraticCurveTo(-4, 4.4, 1.5, 0); ctx.closePath();
+    var hg = ctx.createLinearGradient(-9, 0, 1.5, 0); hg.addColorStop(0, HB.pale); hg.addColorStop(1, HB.white);
+    ctx.fillStyle = hg; ctx.fill(); ctx.strokeStyle = HB.ink; ctx.lineWidth = 0.9; ctx.stroke();
+    ctx.strokeStyle = HB.gold; ctx.lineWidth = 0.45; ctx.beginPath(); ctx.moveTo(-6.5, 0); ctx.lineTo(0, 0); ctx.stroke();
+    // hot core on top
+    glow(ctx, function () {
+      ctx.strokeStyle = HB.white; ctx.globalAlpha = clamp01(a * 0.8); ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(-L * 0.7, 0); ctx.lineTo(-8, 0); ctx.stroke();
+      radial(ctx, -1, 0, 4.5, HB.white, a * 0.6); radial(ctx, -L + 3, 0, 5, HB.pale, a * 0.25);
     });
-    var nm = low ? 4 : 9;
-    for (i = 0; i < nm; i++) {
-      var r = rng(seed * 37 + i * 11 + 2), ph = (u * 1.6 + r()) % 1, x = mx + (r() - 0.5) * 50 - 6, y = my + 10 - ph * 60;
-      if (i % 2) { glow(ctx, function () { star4(ctx, x, y, 1.6 + r() * 1.8, ph * 4, '#fffbe8', shot * Math.sin(ph * Math.PI) + 0.2 * (1 - ph)); }); }
-      else { ctx.globalAlpha = clamp01((shot + 0.2) * Math.sin(ph * Math.PI) * 0.9); feather(ctx, x, y, 5 + r() * 3, ph * 3 + i, '#fffdf2', '#f0c15a'); ctx.globalAlpha = 1; }
+    ctx.restore();
+  }
+  // angelic feather: curved quill, two vanes with barb lines, warm white fill, gold edge
+  function hbFeather(ctx, x, y, len, rot, a, flip) {
+    var s, b;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(flip ? -1 : 1, 1); ctx.globalAlpha = clamp01(a); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (s = -1; s <= 1; s += 2) {
+      ctx.beginPath(); ctx.moveTo(0, -len);
+      ctx.bezierCurveTo(s * len * 0.62, -len * 0.7, s * len * 0.5, len * 0.35, s * 0.4, len * 0.85);
+      ctx.quadraticCurveTo(s * len * 0.12, len * 0.1, 0, -len); ctx.closePath();
+      ctx.fillStyle = s < 0 ? '#fffaf0' : '#ffffff'; ctx.fill(); ctx.strokeStyle = '#f0c458'; ctx.lineWidth = 0.38; ctx.stroke();
+      ctx.strokeStyle = '#f3dc9a'; ctx.lineWidth = 0.24; ctx.beginPath();
+      for (b = 0; b < 5; b++) { var by = -len * 0.62 + b * len * 0.32; ctx.moveTo(s * 0.3, by + len * 0.12); ctx.lineTo(s * len * (0.5 - Math.abs(b - 1.6) * 0.07), by - len * 0.1); }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#e3b04a'; ctx.lineWidth = 0.45; ctx.beginPath(); ctx.moveTo(0, -len * 1.02); ctx.quadraticCurveTo(len * 0.08, 0, 0, len * 1.18); ctx.stroke();
+    ctx.restore();
+  }
+  // twinkle: 4-point star + thin cross lens-flare
+  function hbTwinkle(ctx, x, y, r, rot, col, a) {
+    star4(ctx, x, y, r, rot, col, a);
+    ctx.save(); ctx.globalAlpha = clamp01(a * 0.6); ctx.strokeStyle = col; ctx.lineWidth = 0.35; ctx.beginPath(); ctx.moveTo(x - r * 1.9, y); ctx.lineTo(x + r * 1.9, y); ctx.moveTo(x, y - r * 1.9); ctx.lineTo(x, y + r * 1.9); ctx.stroke(); ctx.restore();
+  }
+  function godAtkBow(ctx, layer, p, T, P, u, seed, low) {
+    var m = W2L([T[2], T[3]]), mx = m[0], my = m[1], h = W2L([T[0], T[1]]), i, k;
+    var dx = m[0] - h[0], dy = m[1] - h[1], dl = Math.sqrt(dx * dx + dy * dy); if (dl < 0.5) { dx = 1; dy = 0; } else { dx /= dl; dy /= dl; }
+    var base = Math.max(-0.4, Math.min(0.4, Math.atan2(dy, dx)));
+    var env = seg(u, 0.26, 0.4) * (1 - seg(u, 0.64, 0.88));             // sigil / rays bloom envelope
+    var sx = mx + 7, sy = my;                                            // sigil gate centre: just behind the bow's front
+    if (layer === 'back') {   // behind the hero: soft backdrop glow, god rays, the sigil gate
+      if (env <= 0) return;
+      var bl = EASE.out(seg(u, 0.26, 0.44));
+      glow(ctx, function () {
+        radial(ctx, sx, sy, 34, HB.pale, env * 0.14);
+        hbRays(ctx, sx, sy, 50 * (0.5 + 0.5 * bl), -0.4 + u * 1.6, env * 0.55, low);
+        hbSigil(ctx, sx, sy, 20 * (0.35 + 0.65 * bl), u * 4.2, env * 0.75, low);
+      });
+      return;
+    }
+    var nA = low ? 3 : 5, rel = 0.3;
+    // wind-up: light motes gather into the bow
+    var wu = seg(u, 0.04, 0.3) * (1 - seg(u, 0.3, 0.36));
+    if (wu > 0) glow(ctx, function () {
+      var nm = low ? 3 : 7;
+      for (i = 0; i < nm; i++) { var r = rng(seed * 53 + i * 19 + 5), an = r() * 6.283, ph = clamp01(seg(u, 0.04 + r() * 0.1, 0.3)), d = 30 * (1 - EASE.out(ph)) + 2;
+        hbTwinkle(ctx, mx - 3 + Math.cos(an) * d * 0.7, my + Math.sin(an) * d, 1.1 + r() * 0.9, an + ph * 3, i % 3 ? HB.pale : HB.white, wu * Math.sin(ph * Math.PI) * 0.9); }
+      radial(ctx, mx, my, 5 + 9 * wu, HB.pale, wu * 0.4);
+    });
+    // release flash + expanding sun ring (a quick, thin lens streak, not a blob)
+    var rf = seg(u, rel, rel + 0.04) * (1 - seg(u, rel + 0.04, rel + 0.2));
+    if (rf > 0) glow(ctx, function () {
+      radial(ctx, mx, my, 14, HB.white, rf * 0.3);
+      ctx.save(); ctx.translate(mx, my); ctx.scale(1, 0.08); radial(ctx, 0, 0, 36, HB.pale, rf * 0.6); ctx.restore();
+      ring(ctx, mx + 4, my, 3 + 20 * EASE.out(seg(u, rel, rel + 0.2)), 0.45, HB.gold, rf * 0.5, 1.5);
+    });
+    // arrows: a fan, centre arrow longest and biggest; each lands in a radiant starburst
+    for (i = 0; i < nA; i++) {
+      k = i - (nA - 1) / 2; var ak = Math.abs(k), ang = base + k * 0.075, sc = ak === 0 ? 1.25 : (ak === 1 ? 1 : 0.85);
+      var D = 150 + (2 - ak) * 14, t0 = rel + ak * 0.022, fl = seg(u, t0, t0 + 0.27), f = 1 - Math.pow(1 - fl, 2.2);
+      var ca = Math.cos(ang), sa = Math.sin(ang), px = -sa, py = ca;
+      var ox = px * k * 4, oy = py * k * 4;
+      var hd = 8 + (D - 8) * f, len = 40 * sc, shrink = 1 - seg(fl, 0.82, 1), vis = len * shrink, hx2 = mx + ca * hd + ox, hy2 = my + sa * hd + oy;
+      var aa = seg(u, t0, t0 + 0.02);
+      if (fl > 0 && fl < 1 && vis > 3) {
+        // streak ribbon behind the arrow + ghost copies (ghosts skipped on Low)
+        glow(ctx, function () {
+          var tl = 54 * sc * (0.5 + 0.5 * f), gx = hx2 - ca * vis, gy = hy2 - sa * vis, g = ctx.createLinearGradient(gx, gy, gx - ca * tl, gy - sa * tl);
+          g.addColorStop(0, alpha(HB.pale, 0.34 * aa)); g.addColorStop(0.5, alpha(HB.gold, 0.1 * aa)); g.addColorStop(1, alpha(HB.sky, 0));
+          ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(gx + px * 2.4, gy + py * 2.4); ctx.lineTo(gx - ca * tl, gy - sa * tl); ctx.lineTo(gx - px * 2.4, gy - py * 2.4); ctx.closePath(); ctx.fill();
+        });
+        if (!low) for (var gi = 1; gi <= 2; gi++) { var gf = Math.max(0, f - gi * 0.09); if (gf <= 0) continue; var gh = 8 + (D - 8) * gf;
+          glow(ctx, function () { ctx.globalAlpha = clamp01(aa * (0.2 - gi * 0.06)); ctx.strokeStyle = HB.pale; ctx.lineWidth = 1.2 * sc; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(mx + ca * (gh - vis * 0.8) + ox, my + sa * (gh - vis * 0.8) + oy); ctx.lineTo(mx + ca * gh + ox, my + sa * gh + oy); ctx.stroke(); }); }
+        hbArrow(ctx, hx2, hy2, ang, sc, vis / sc, aa * (1 - seg(fl, 0.92, 1)));
+        // light-feather motes shed along the path
+        if (!low || i === 0) glow(ctx, function () {
+          for (var q = 0; q < 3; q++) { var rq = rng(seed * 71 + i * 13 + q), back = 10 + rq() * 40 + q * 12, jit = (rq() - 0.5) * 10;
+            star4(ctx, hx2 - ca * (vis * 0.6 + back) + px * jit, hy2 - sa * (vis * 0.6 + back) + py * jit, 0.9 + rq() * 0.8, rq() * 6, q % 2 ? HB.white : HB.pale, aa * (1 - back / 70) * 0.9); }
+        });
+      }
+      // impact: radiant starburst + thin ring + a few sparks
+      var ik = seg(fl, 0.9, 1) > 0 || fl >= 1 ? seg(u, t0 + 0.27 * 0.97, t0 + 0.27 * 0.97 + 0.2) : 0;
+      if (ik > 0 && ik < 1) {
+        var ex = mx + ca * D + ox, ey = my + sa * D + oy, ie = EASE.out(ik), ia = Math.pow(1 - ik, 2.4);
+        glow(ctx, function () {
+          hbStarburst(ctx, ex, ey, (6 + 10 * ie) * sc * (ak === 0 ? 1.2 : 1), 0.4 + ik * 0.8, ia);
+          ring(ctx, ex, ey, 2 + 8 * ie * sc, 0.4, HB.gold, ia * 0.6);
+          for (var q = 0; q < (low ? 2 : 5); q++) { var rq = rng(seed * 17 + i * 31 + q), an = rq() * 6.283 + ik, dd = (4 + 20 * rq()) * ie * sc;
+            hbTwinkle(ctx, ex + Math.cos(an) * dd, ey + Math.sin(an) * dd, 0.8 + rq() * 0.6, an, q % 2 ? HB.white : HB.pale, ia); }
+        });
+      }
+    }
+    // twinkles around the gate
+    var nt = low ? 3 : 8;
+    glow(ctx, function () {
+      for (i = 0; i < nt; i++) { var r = rng(seed * 29 + i * 7 + 9), an = r() * 6.283, d = 10 + r() * 30, tw = Math.abs(Math.sin(u * 22 + i * 1.7));
+        hbTwinkle(ctx, sx + Math.cos(an) * d * 0.8 + 6, sy + Math.sin(an) * d, 1.2 + r() * 1.3, an * 0.5, i % 3 ? HB.white : HB.sky, env * tw * 0.9); }
+    });
+    // slender white-gold feathers drifting down
+    var nf = low ? 4 : 8, fe = seg(u, 0.24, 0.34) * (1 - seg(u, 0.78, 1));
+    for (i = 0; i < nf; i++) {
+      var rf2 = rng(seed * 37 + i * 11 + 2), ph = clamp01((u - 0.26) / 0.62 * (0.75 + rf2() * 0.4) + rf2() * 0.12), fx0 = sx - 4 + (rf2() - 0.25) * 52, fy0 = sy - 34 + rf2() * 16;
+      var sw2 = Math.sin(ph * 9 + i * 2) * 5, fxx = fx0 + sw2 + ph * 6, fyy = fy0 + ph * 66, rot = Math.sin(ph * 7 + i) * 0.7 + (i % 2 ? 0.5 : -0.5), fa = fe * Math.sin(ph * Math.PI) * 0.95;
+      if (fa <= 0.02) continue;
+      glow(ctx, function () { radial(ctx, fxx, fyy, 5, HB.pale, fa * 0.2); });
+      hbFeather(ctx, fxx, fyy, 3.6 + rf2() * 1.8, rot, fa, i % 2);
     }
   }
-  // Thief daggers: a crossed red X slash flurry in front of the hero, dual-blade afterimages, red glints
+  // Thief god daggers, basic attack (REDESIGN): each "X" is two crisp crescent slash arcs (thick to thin, tapered sharp ends, hot #ff5a6e core fading to deep #8a0018,
+  // thin dark edge). Each arc is drawn on as a quick downward sweep at the daggers, then released as a traveling slash WAVE that flies forward (+x of the hero, so it
+  // follows facing), growing a little, with afterimages, streaks and red sparks, ending in a small impact flash. Low: 2 volleys, no ghosts, fewer sparks.
+  var DG = { hot: '#ff5a6e', mid: '#d4102e', deep: '#8a0018', edge: '#2a0008', white: '#ffd9de' };
+  // crescent slash: apex (leading edge) at (ax, ay), axis angle phi (direction the convex edge faces), arc radius R, half-span sp, thickness w; the visible part runs
+  // from s0 to s1 (0 = upper end, 1 = lower end); a: alpha. Outer edge = leading edge, inner edge fades back; layers go from deep red to a hot thin core.
+  function dgCrescent(ctx, ax, ay, phi, R, sp, w, s0, s1, a) {
+    if (s1 - s0 < 0.02 || a <= 0.01) return;
+    var cxx = ax - Math.cos(phi) * R, cyy = ay - Math.sin(phi) * R, N = 18, i, L, fcol = [[1, DG.deep, 0.9], [0.66, DG.mid, 0.9], [0.36, DG.hot, 1], [0.13, DG.white, 0.95]];
+    function prof(s) { var t = Math.sin(Math.PI * s); t = Math.pow(Math.max(t, 0), 0.8); return t * Math.min(1, (s1 - s) / 0.16 + 0.15) * Math.min(1, (s - s0) / 0.16 + 0.15); }
+    function path(f) {
+      ctx.beginPath();
+      for (i = 0; i <= N; i++) { var s = s0 + (s1 - s0) * i / N, an = phi + (s - 0.5) * 2 * sp, r = R, px = cxx + Math.cos(an) * r, py = cyy + Math.sin(an) * r; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+      for (i = N; i >= 0; i--) { var s2 = s0 + (s1 - s0) * i / N, an2 = phi + (s2 - 0.5) * 2 * sp, r2 = R - w * prof(s2) * f; ctx.lineTo(cxx + Math.cos(an2) * r2, cyy + Math.sin(an2) * r2); }
+      ctx.closePath();
+    }
+    ctx.save(); ctx.lineJoin = 'round';
+    path(1.12); ctx.globalAlpha = clamp01(a * 0.9); ctx.strokeStyle = DG.edge; ctx.lineWidth = 0.9; ctx.stroke();   // thin dark edge
+    for (L = 0; L < fcol.length; L++) { ctx.globalAlpha = clamp01(a * fcol[L][2]); ctx.fillStyle = fcol[L][1]; path(fcol[L][0]); ctx.fill(); }
+    glow(ctx, function () { path(0.5); ctx.globalAlpha = clamp01(a * 0.35); ctx.fillStyle = DG.hot; ctx.fill(); });   // soft additive bloom on the hot part
+    ctx.restore();
+  }
   function godAtkDaggers(ctx, layer, p, pts, P, u, seed, low) {
     if (layer === 'back') return;
-    var T = pts[0], n = pts.length, i, k, RED = '#ff2b4d';
-    var c0 = W2L([(T[0] + T[2]) / 2 + 30, (T[1] + T[3]) / 2 + 2]), cx = c0[0], cy = c0[1];
-    var NX = low ? 2 : 3;
-    glow(ctx, function () {
-      ctx.lineCap = 'round';
-      for (i = 0; i < NX; i++) {
-        var st = 0.1 + i * 0.13, g = seg(u, st, st + 0.16), fade = 1 - seg(u, st + 0.3, st + 0.55); if (g <= 0 || fade <= 0) continue;
-        var ox = (i - (NX - 1) / 2) * 12, oy = (i % 2 ? 4 : -3), L = (11 + 17 * EASE.out(g));
-        for (var j = 0; j < 2; j++) {
-          var a = j ? -0.8 : 0.8, ux = Math.cos(a), uy = Math.sin(a), e = EASE.out(g);
-          var x0 = cx + ox - ux * L, y0 = cy + oy - uy * L, x1 = cx + ox + ux * L * e, y1 = cy + oy + uy * L * e;
-          var layers = [[7, '#4a020e', 0.35], [4, RED, 0.85], [1.6, '#ffe3e7', 1]];
-          for (var q = 0; q < layers.length; q++) { ctx.globalAlpha = clamp01(fade * layers[q][2]); ctx.strokeStyle = layers[q][1]; ctx.lineWidth = layers[q][0]; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
-        }
-      }
-    });
-    if (!low) glow(ctx, function () {   // dual-blade afterimages
+    var T = pts[0], n = pts.length, i, k, v, j;
+    var tf = W2L([T[2], T[3]]), tb = T.length > 7 ? W2L([T[6], T[7]]) : tf;   // front / back dagger tips
+    var NV = low ? 2 : 3, D = 96, LIFE = 0.36;
+    // dagger glints at the launch points + faint dual-blade afterimages (skipped on Low)
+    if (!low) glow(ctx, function () {
       ctx.lineCap = 'round';
       for (k = 1; k < n; k += 2) {
         var gp = pts[k], f = 1 - k / n, a1 = W2L([gp[0], gp[1]]), a2 = W2L([gp[2], gp[3]]);
-        ctx.globalAlpha = clamp01(f * 0.5 * (1 - seg(u, 0.7, 1))); ctx.strokeStyle = RED; ctx.lineWidth = 3 * f + 0.6;
+        ctx.globalAlpha = clamp01(f * 0.4 * (1 - seg(u, 0.7, 1))); ctx.strokeStyle = DG.mid; ctx.lineWidth = 2.2 * f + 0.5;
         ctx.beginPath(); ctx.moveTo(a1[0], a1[1]); ctx.lineTo(a2[0], a2[1]); ctx.stroke();
         if (gp.length > 7) { var b1 = W2L([gp[4], gp[5]]), b2 = W2L([gp[6], gp[7]]); ctx.beginPath(); ctx.moveTo(b1[0], b1[1]); ctx.lineTo(b2[0], b2[1]); ctx.stroke(); }
       }
     });
-    var ng = low ? 4 : 10;
-    glow(ctx, function () {
-      for (i = 0; i < ng; i++) { var r = rng(seed * 91 + i * 17 + 3), an = r() * 6.283, ph = (u * 2.6 + r()) % 1, d = 8 + 60 * ph;
-        star4(ctx, cx + Math.cos(an) * d, cy + Math.sin(an) * d * 0.85, (3 - ph * 1.5) * (0.7 + r() * 0.6), an + ph * 3, i % 3 ? '#ff5d75' : '#ffe3e7', (1 - ph) * (1 - seg(u, 0.8, 1))); }
-    });
+    for (v = 0; v < NV; v++) {
+      var t0 = 0.08 + v * 0.13, oy = (v - (NV - 1) / 2) * 4 + (v % 2 ? 2 : -2);
+      for (j = 0; j < 2; j++) {   // j 0: "\" slash from the front dagger, j 1: "/" slash from the back dagger, a beat later
+        var tj = t0 + j * 0.035, phi = j ? -0.85 : 0.85, o = [tf[0] + 2, (tf[1] + tb[1]) / 2];
+        var lt = seg(u, tj, tj + LIFE); if (lt <= 0 || lt >= 1) continue;
+        var sweep = seg(lt, 0, 0.16), s1 = EASE.out(sweep), s0 = 0;   // drawn on from the top end downward
+        var fly = seg(lt, 0.1, 1), e = 1 - Math.pow(1 - fly, 1.9);                                          // waves launch fast, then ease out
+        var sc = 0.7 + 0.55 * e, R = 42 * sc, sp = 0.56, w = 6 * sc * (1 - 0.35 * seg(lt, 0.6, 1));
+        var ax = o[0] + 8 + D * e, ay = o[1] + oy + (j ? -1 : 1) * 3 * (1 - e), al = seg(lt, 0, 0.06) * (1 - seg(lt, 0.7, 1));
+        // afterimages: the same wave a little earlier along its path
+        var ng = low ? 0 : 2;   // Low: no slash ghosts
+        for (k = ng; k >= 1; k--) {
+          var fe2 = Math.max(0, e - k * 0.075); if (fly <= 0) break;
+          dgCrescent(ctx, o[0] + 8 + D * fe2, ay, phi, R * (1 - k * 0.06), sp, w * (1 - k * 0.2), 0, s1, al * (0.3 - k * 0.1));
+        }
+        // speed streaks off both tips
+        if (fly > 0) glow(ctx, function () {
+          ctx.lineCap = 'round';
+          for (var q = -1; q <= 1; q += 2) {
+            var an = phi + q * sp, tipx = ax - Math.cos(phi) * R + Math.cos(an) * R, tipy = ay - Math.sin(phi) * R + Math.sin(an) * R, sl = (16 + 22 * e) * sc;
+            var g = ctx.createLinearGradient(tipx, tipy, tipx - sl, tipy); g.addColorStop(0, alpha(DG.hot, 0.55 * al)); g.addColorStop(1, alpha(DG.deep, 0));
+            ctx.strokeStyle = g; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(tipx, tipy); ctx.lineTo(tipx - sl, tipy); ctx.stroke();
+          }
+        });
+        dgCrescent(ctx, ax, ay, phi, R, sp, w, s0, s1, al);
+        // launch glint at the dagger
+        if (lt < 0.2) glow(ctx, function () { radial(ctx, o[0] + 4, o[1] + oy, 7, DG.hot, (1 - lt / 0.2) * 0.45); star4(ctx, o[0] + 4, o[1] + oy, 3.4 * (1 - lt / 0.2) + 1.2, lt * 8, DG.white, (1 - lt / 0.2) * 0.8); });
+        // sparks shed along the flight
+        var ns = low ? 2 : 5;
+        glow(ctx, function () {
+          for (var q = 0; q < ns; q++) { var rq = rng(seed * 61 + v * 23 + j * 7 + q), age = clamp01((lt - 0.12 - rq() * 0.5) / 0.35); if (age <= 0 || age >= 1) continue;
+            var sx = o[0] + 8 + D * (1 - Math.pow(1 - clamp01(fly - rq() * 0.3), 1.9)) - 4, sy = ay + (rq() - 0.5) * 30 * sc + age * 6 * (rq() - 0.3);
+            star4(ctx, sx - age * 12, sy, (1.6 + rq() * 1.2) * (1 - age * 0.6), rq() * 6 + age * 4, q % 2 ? DG.hot : DG.white, (1 - age) * 0.9); }
+        });
+        // impact flash where the wave ends
+        var ik = seg(lt, 0.78, 1);
+        if (ik > 0) glow(ctx, function () {
+          var ie = EASE.out(ik), ia = Math.pow(1 - ik, 1.6), ex = o[0] + 8 + D, ey = ay;
+          radial(ctx, ex, ey, 12 + 8 * ie, DG.hot, ia * 0.5);
+          ctx.save(); ctx.translate(ex, ey); ctx.rotate(phi * 0.5); ctx.globalAlpha = clamp01(ia * 0.9); ctx.fillStyle = DG.white; ctx.beginPath();
+          for (var q = 0; q < 12; q++) { var rr = q % 2 ? 2 : (q % 4 === 0 ? 11 * (0.5 + ie) : 6 * (0.5 + ie)), an3 = q / 12 * 6.2832; ctx.lineTo(Math.cos(an3) * rr, Math.sin(an3) * rr); }
+          ctx.closePath(); ctx.fill(); ctx.restore();
+          ring(ctx, ex, ey, 3 + 10 * ie, 0.5, DG.hot, ia * 0.8, 1.3);
+        });
+      }
+    }
   }
   // ---------------------------------------------------------------- SKILL EFFECT SCALE (skill pose only)
   // Skill effects are drawn inside a transform that scales by K about a per-skill origin O = (x, ground) (see fxOrigin).
