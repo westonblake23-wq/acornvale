@@ -320,6 +320,144 @@ nav button.aui-bounce {
 }
 
 /* --------------------------------------------------------------------------
+   8b. Skill bar ready-glow (3-slot HUD: #btn-skill-0..2 .skill-btn)
+   Game hooks: .ready on the button while off cooldown, .skill-sweep { --charge 0..1 }.
+   AcornUI adds .aui-ready-pop to the button and puts one .aui-ready-burst overlay
+   on <body> for the ring + sparkles. The overlay lives on <body> because the game's
+   .skill-btn has overflow: hidden (it clips the sweep), and #controls / #app clip too.
+   Only transform + opacity animate. The glow halo is a static box-shadow on a
+   pseudo-element whose opacity breathes; nothing repaints a shadow per frame.
+   -------------------------------------------------------------------------- */
+:root {
+  --aui-ready-ms: 350ms;
+  --aui-ready-gold: #ffd56a;
+  --aui-ready-glow: rgba(255, 213, 106, .85);
+}
+
+/* steady glow: warm inner light + halo, breathing slowly */
+.skill-btn.ready::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(circle at 50% 55%, rgba(255, 232, 160, .55), rgba(255, 200, 90, .22) 58%, rgba(255, 196, 84, 0) 80%);
+  box-shadow: 0 0 9px 2px var(--aui-ready-glow), inset 0 0 0 2px rgba(255, 214, 110, .95), inset 0 0 10px 2px rgba(255, 236, 180, .6);
+  opacity: .5;
+  animation: aui-ready-breathe 2.2s ease-in-out infinite;
+}
+@keyframes aui-ready-breathe {
+  0%, 100% { opacity: .5; }
+  50%      { opacity: 1; }
+}
+/* shimmer: a soft diagonal light band that sweeps across every ~2.8s */
+.skill-btn.ready::after {
+  content: "";
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: 0;
+  width: 42%;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0) 0%, rgba(255, 252, 232, .75) 50%, rgba(255, 255, 255, 0) 100%);
+  opacity: 0;
+  transform: translate3d(-160%, 0, 0) skewX(-18deg);
+  animation: aui-ready-shimmer 2.8s ease-in-out infinite;
+}
+@keyframes aui-ready-shimmer {
+  0%   { transform: translate3d(-160%, 0, 0) skewX(-18deg); opacity: 0; }
+  6%   { opacity: .9; }
+  30%  { transform: translate3d(320%, 0, 0) skewX(-18deg); opacity: 0; }
+  100% { transform: translate3d(320%, 0, 0) skewX(-18deg); opacity: 0; }
+}
+/* keep the glyph above the inner glow */
+.skill-btn.ready > .skill-glyph { z-index: 3; }
+
+/* optional: the sweep's cleared part warms up as --charge nears 1.
+   --charge^3 stays faint until the last stretch. Pure CSS, no JS, no animation. */
+.skill-btn .skill-sweep::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 236, 170, .5), rgba(255, 200, 90, .28) 70%, rgba(255, 200, 90, .12) 100%);
+  opacity: calc(var(--charge, 0) * var(--charge, 0) * var(--charge, 0) * .9);
+}
+.skill-btn:disabled .skill-sweep::before { opacity: 0; }
+
+/* one-shot ready pop: scale bounce on the button (~350ms) */
+@keyframes aui-ready-pop {
+  0%   { transform: scale(1); }
+  28%  { transform: scale(1.24, 1.18); }
+  55%  { transform: scale(.92, .95); }
+  78%  { transform: scale(1.07, 1.05); }
+  100% { transform: scale(1); }
+}
+.skill-btn.aui-ready-pop { animation: aui-ready-pop var(--aui-ready-ms) var(--aui-ease-out) both; }
+
+/* ready pop overlay: rounded ring flash + 4 sparkles, sized to the button by JS */
+.aui-ready-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 7;            /* above #controls (3), below #sheet (8) */
+}
+.aui-ready-burst { position: absolute; pointer-events: none; }
+.aui-ready-burst > i { position: absolute; display: block; pointer-events: none; }
+.aui-ready-burst .aui-ready-ring {
+  inset: -2px;            /* start just outside the white 3px border so it reads as a ring */
+  border-radius: 19px;
+  border: 4px solid #ffe08a;
+  box-shadow: 0 0 0 2px rgba(255, 248, 220, .9), 0 0 14px 4px rgba(255, 200, 80, .9), inset 0 0 8px 2px rgba(255, 236, 180, .6);
+  opacity: 0;
+  animation: aui-ready-ring var(--aui-ready-ms) ease-out both;
+}
+@keyframes aui-ready-ring {
+  0%   { opacity: 1; transform: scale(1); }
+  35%  { opacity: .9; }
+  100% { opacity: 0; transform: scale(1.55); }
+}
+.aui-ready-burst .aui-ready-flash {
+  inset: 3px;
+  border-radius: 13px;
+  background: radial-gradient(circle, rgba(255, 253, 240, .95), rgba(255, 226, 140, .5) 60%, rgba(255, 213, 106, 0) 85%);
+  opacity: 0;
+  animation: aui-ready-flash 260ms ease-out both;
+}
+@keyframes aui-ready-flash {
+  0%   { opacity: 0; transform: scale(.8); }
+  25%  { opacity: 1; transform: scale(1.02); }
+  100% { opacity: 0; transform: scale(1.1); }
+}
+/* 4-point star sparkles (clip-path), fly out from the corners */
+.aui-ready-burst .aui-ready-spark {
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  background: #ffe27a;
+  clip-path: polygon(50% 0%, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0% 50%, 39% 39%);
+  opacity: 0;
+  --sx: 0px; --sy: 0px;
+  animation: aui-ready-spark 520ms var(--aui-ease-out) both;
+  animation-delay: var(--sd, 0ms);
+}
+.aui-ready-burst .aui-ready-spark.s2 { width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; background: #fff8dc; }
+.aui-ready-burst .aui-ready-spark.s4 { width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #fff8dc; }
+@keyframes aui-ready-spark {
+  0%   { opacity: 0; transform: translate3d(0, 0, 0) scale(.2) rotate(0deg); }
+  25%  { opacity: 1; transform: translate3d(calc(var(--sx) * .55), calc(var(--sy) * .55), 0) scale(1.25) rotate(20deg); }
+  100% { opacity: 0; transform: translate3d(var(--sx), var(--sy), 0) scale(.35) rotate(70deg); }
+}
+
+/* --------------------------------------------------------------------------
    9. Reduced motion: keep the UI usable, drop all movement.
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
@@ -347,4 +485,9 @@ nav button.aui-bounce {
   nav button:active, .subtabs button:active, .effect-pick:active { transform: none; }
   nav button::before, .effect-pick::before { transition: opacity 120ms linear; transform: none; }
   .aui-sparkle-layer { display: none; }
+  /* skill bar: static glow only, no shimmer, no pop, no ring/sparkles */
+  .skill-btn.ready::before { animation: none; opacity: .75; }
+  .skill-btn.ready::after { animation: none; opacity: 0; }
+  .skill-btn.aui-ready-pop { animation: none !important; }
+  .aui-ready-layer { display: none; }
 }

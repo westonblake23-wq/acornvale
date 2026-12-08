@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { drawChibiLook } from "./look.js";
+import { drawChibiLook, heroBody } from "./look.js";
+import * as HeroAnim from "./hero-anim.js";
 import { CLASSES, DURATIONS, SKILLS, drawHeroAnim } from "./hero-anim.js";
 
 function stubContext() {
@@ -52,4 +53,25 @@ test("drawHeroAnim runs for every class, pose, and skill", () => {
       }
     }
   }
+});
+
+test("god weapons draw and a hero with no weapon still draws", () => {
+  const ctx = stubContext();
+  const look = { skin: "#f5c9a0", hair: "#5a3a22", hairStyle: "short", eyes: "#2b1d16", outfit: "tunic", outfitColor: "#2980b9", body: "male" };
+  const gods = [
+    ["Warrior", { id: "god-scythe", tier: "god", element: "none" }],
+    ["Mage", { id: "god-staff", tier: "god", element: "shadow" }],
+    ["Archer", { id: "heavenly-bow", tier: "god" }],
+    ["Thief", { id: "god-daggers", tier: "god", element: "fire" }],
+  ];
+  for (const [cls, weapon] of gods) {
+    for (const pose of ["idle", "attack", "skill"]) {
+      const hero = { x: 40, feetY: 80, facing: 1, class: cls, scale: 1, time: 1000, id: cls, weapon, effects: "high" };
+      hero.drawBody = heroBody(HeroAnim, cls, pose, 120, hero);
+      drawHeroAnim(ctx, hero, pose, 120, look);
+    }
+  }
+  const bare = { x: 40, feetY: 80, facing: 1, class: "Warrior", scale: 1, time: 1000, id: "bare", effects: "low" };
+  bare.drawBody = heroBody(HeroAnim, "Warrior", "idle", 0, bare);
+  drawHeroAnim(ctx, bare, "idle", 0, look);
 });

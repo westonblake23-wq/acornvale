@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as HeroAnim from "./hero-anim.js";
-import { BODY_METRICS, DEFAULT_LOOK, outfitsFor, sanitizeLook } from "./look.js";
+import { BODY_METRICS, DEFAULT_LOOK, outfitsFor, sanitizeLook, weaponMetrics } from "./look.js";
 
 test("sanitizeLook validates v2 bodies and outfits and keeps v1 saves", () => {
   const clean = sanitizeLook({
@@ -62,4 +62,40 @@ test("hero animations use the look module body metrics", () => {
   assert.equal(metrics.upperBob, true);
   assert.equal(metrics.tip.Thief, 12);
   assert.equal(metrics.lie, 11);
+});
+
+test("god weapon metrics match each class and leave the body anchors alone", () => {
+  const cases = [
+    [{ id: "GOD-STAFF", tier: "god", element: "shadow" }, "Mage", { kind: "staff", tipLen: 44, glow: "#c01030", orb: [0, 44] }],
+    [{ id: "heavenly-bow" }, "Archer", { kind: "bow", tipLen: 0, glow: "#ffe9a8" }],
+    [{ id: "god-daggers", element: "fire" }, "Thief", { kind: "daggers", tipLen: 14.5, glow: "#e0153a" }],
+    [{ id: "god-scythe" }, "Warrior", { kind: "scythe", tipLen: 31, glow: "#c01030", blade: [-11, 28], reach: 34 }],
+  ];
+  for (const [weapon, cls, expect] of cases) {
+    const metrics = weaponMetrics(weapon, cls);
+    assert.equal(metrics.kind, expect.kind);
+    assert.equal(metrics.tipLen, expect.tipLen);
+    assert.deepEqual(metrics.tip, [0, expect.tipLen]);
+    assert.equal(metrics.glow, expect.glow);
+    assert.equal(metrics.element, "none");
+    assert.equal(metrics.known, true);
+    if (expect.orb) assert.deepEqual(metrics.orb, expect.orb);
+    if (expect.blade) assert.deepEqual(metrics.blade, expect.blade);
+    if (expect.reach) assert.equal(metrics.reach, expect.reach);
+  }
+  assert.equal(weaponMetrics({ id: "god-scythe" }, "Thief").kind, "daggers");
+  const bare = weaponMetrics(undefined, "Warrior");
+  assert.equal(bare.known, false);
+  assert.equal(bare.glow, null);
+  assert.equal(bare.tipLen, 24);
+  assert.equal(bare.kind, undefined);
+
+  const mage = HeroAnim.resolveBodyMetrics({
+    class: "Mage",
+    drawBody() {},
+    weapon: { id: "god-staff", tier: "god", element: "shadow" },
+  });
+  assert.equal(mage.tip.Mage, 44);
+  assert.equal(typeof mage.orb, "number");
+  assert.equal(HeroAnim.resolveBodyMetrics({ class: "Mage", drawBody() {} }).tip.Mage, 22);
 });

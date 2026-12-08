@@ -1,4 +1,4 @@
-const CACHE = "acornvale-v13";
+const CACHE = "acornvale-v14";
 const SHELL = ["/", "/css/app.css", "/css/ui-polish.css", "/js/ui-polish.js", "/js/skill-ready.js", "/js/app.js", "/js/render.js", "/js/look.js", "/js/hero-anim.js", "/js/physics.js", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {

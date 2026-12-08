@@ -10,6 +10,9 @@
  *   AcornUI.skillSlotFlash(el)      gold flash + ring on a .effect-pick slot
  *   AcornUI.pulseChatPeek()         pulse + glow the collapsed #chat-peek bubble
  *   AcornUI.animateChatLine(el, {mine})  slide in a new .chat-line
+ *   AcornUI.skillReadyPop(slotOrButton)  one-shot ready pop on a skill-bar button (0-2, "#btn-skill-1" or the element)
+ *   AcornUI.wireSkillReadyGlow(opts?)    auto-wire ready pop to acorn:skill-ready + .ready class (called on load)
+ *   AcornUI.unwireSkillReadyGlow()       undo the auto-wire
  */
 (function (root) {
   "use strict";
@@ -488,8 +491,136 @@
     restartClass(el, "aui-chat-in", function () { el.classList.remove("aui-mine"); });
   }
 
+
+  /* ------------------------------------------------- skill bar ready-glow */
+
+  var READY_DEDUPE_MS = 250;   // event + .ready class for the same moment -> one pop
+  var readyGlow = { wired: false, observer: null, onEvent: null, lastPop: typeof WeakMap === "function" ? new WeakMap() : null };
+
+  function skillButtonFor(slotOrButton) {
+    if (slotOrButton == null) return null;
+    if (typeof slotOrButton === "number") return $("btn-skill-" + slotOrButton);
+    if (typeof slotOrButton === "string") {
+      var t = slotOrButton.trim();
+      if (/^[0-2]$/.test(t)) return $("btn-skill-" + t);
+      if (t.charAt(0) === "#") return $(t.slice(1));
+      try { return doc.querySelector(t); } catch (e) { return null; }
+    }
+    if (slotOrButton.nodeType === 1) return slotOrButton;
+    return null;
+  }
+
+  function readyLayer() {
+    var layer = doc.querySelector("body > .aui-ready-layer");
+    if (!layer) {
+      layer = doc.createElement("div");
+      layer.className = "aui-ready-layer";
+      layer.setAttribute("aria-hidden", "true");
+      doc.body.appendChild(layer);
+    }
+    return layer;
+  }
+
+  /**
+   * One-shot "ready pop" when a skill comes off cooldown: scale bounce on the button,
+   * plus a ring flash and 4 sparkles on a small <body> overlay (so overflow:hidden on
+   * .skill-btn / #controls never clips it). ~350ms bounce/ring, sparkles fade by ~600ms.
+   * slotOrButton: 0-2, "0"-"2", "#btn-skill-N", a selector, or the button element.
+   * Returns true if a pop played. Under reduced motion it plays nothing (static glow only).
+   * Calling it twice within 250ms for the same button plays it once.
+   */
+  function skillReadyPop(slotOrButton, opts) {
+    var btn = skillButtonFor(slotOrButton);
+    if (!btn || !doc) return false;
+    var now = (root.performance && performance.now) ? performance.now() : Date.now();
+    var force = !!(opts && opts.force);
+    if (!force && readyGlow.lastPop) {
+      var last = readyGlow.lastPop.get(btn);
+      if (last != null && now - last < READY_DEDUPE_MS) return false;
+    }
+    if (readyGlow.lastPop) readyGlow.lastPop.set(btn, now);
+    if (reducedMotion()) return false;
+
+    restartClass(btn, "aui-ready-pop");
+
+    var r = btn.getBoundingClientRect();
+    if (!r.width || !r.height) return true;
+    // the overlay is position:fixed; if an ancestor ever became the fixed containing block
+    // (transform/filter), offset by its rect. Normally this is 0,0.
+    var layer = readyLayer();
+    var lr = layer.getBoundingClientRect();
+    var burst = doc.createElement("span");
+    burst.className = "aui-ready-burst";
+    burst.style.cssText = "left:" + (r.left - lr.left) + "px;top:" + (r.top - lr.top) + "px;width:" + r.width + "px;height:" + r.height + "px;";
+    var reach = Math.max(r.width, r.height);
+    var sparks = [
+      { c: "s1", x: -0.62, y: -0.78, d: 0 },
+      { c: "s2", x: 0.78, y: -0.55, d: 40 },
+      { c: "s3", x: 0.66, y: 0.62, d: 80 },
+      { c: "s4", x: -0.74, y: 0.5, d: 60 },
+    ];
+    var html = '<i class="aui-ready-flash"></i><i class="aui-ready-ring"></i>';
+    for (var i = 0; i < sparks.length; i++) {
+      var sp = sparks[i];
+      html += '<i class="aui-ready-spark ' + sp.c + '" style="--sx:' + (sp.x * reach).toFixed(1) + 'px;--sy:' + (sp.y * reach).toFixed(1) + 'px;--sd:' + sp.d + 'ms"></i>';
+    }
+    burst.innerHTML = html;
+    layer.appendChild(burst);
+    root.setTimeout(function () { if (burst.parentNode) burst.parentNode.removeChild(burst); }, 800);
+    return true;
+  }
+
+  function onSkillReadyEvent(ev) {
+    var d = (ev && ev.detail) || {};
+    var btn = d.button && d.button.nodeType === 1 ? d.button : null;
+    if (!btn && d.slot != null) btn = $("btn-skill-" + d.slot);
+    if (btn) skillReadyPop(btn);
+  }
+
+  /**
+   * Auto-wire the ready pop. Idempotent: calling it again does nothing.
+   *  - listens for window "acorn:skill-ready" ({ detail: { slot, skillId, button } })
+   *  - MutationObserver fallback: pops when .ready is ADDED to a .skill-btn
+   *    (buttons already .ready when wiring starts don't pop)
+   *  - both firing for the same button within 250ms = one pop
+   * opts: { observeRoot?: Element }  default: the buttons' parent (.skill-row) or <body>
+   */
+  function wireSkillReadyGlow(opts) {
+    if (!doc || readyGlow.wired) return false;
+    readyGlow.wired = true;
+    opts = opts || {};
+    readyGlow.onEvent = onSkillReadyEvent;
+    root.addEventListener("acorn:skill-ready", readyGlow.onEvent);
+
+    if (typeof root.MutationObserver === "function") {
+      var first = doc.querySelector(".skill-btn");
+      var target = opts.observeRoot || (first && first.parentNode && first.parentNode.nodeType === 1 ? first.parentNode : null) || doc.body || doc.documentElement;
+      readyGlow.observer = new root.MutationObserver(function (records) {
+        for (var i = 0; i < records.length; i++) {
+          var rec = records[i];
+          var el = rec.target;
+          if (!el || el.nodeType !== 1 || !el.classList || !el.classList.contains("skill-btn")) continue;
+          var had = /(^|\s)ready(\s|$)/.test(rec.oldValue || "");
+          if (!had && el.classList.contains("ready")) skillReadyPop(el);
+        }
+      });
+      readyGlow.observer.observe(target, { attributes: true, attributeFilter: ["class"], attributeOldValue: true, subtree: true });
+    }
+    return true;
+  }
+
+  function unwireSkillReadyGlow() {
+    if (!readyGlow.wired) return false;
+    readyGlow.wired = false;
+    if (readyGlow.onEvent) root.removeEventListener("acorn:skill-ready", readyGlow.onEvent);
+    if (readyGlow.observer) readyGlow.observer.disconnect();
+    readyGlow.onEvent = null;
+    readyGlow.observer = null;
+    return true;
+  }
+
   var api = {
-    version: "1.0.0",
+    version: "1.1.0",
     onSheetOpen: onSheetOpen,
     onSheetClose: onSheetClose,
     sparkleItem: sparkleItem,
@@ -498,9 +629,19 @@
     skillSlotFlash: skillSlotFlash,
     pulseChatPeek: pulseChatPeek,
     animateChatLine: animateChatLine,
+    skillReadyPop: skillReadyPop,
+    wireSkillReadyGlow: wireSkillReadyGlow,
+    unwireSkillReadyGlow: unwireSkillReadyGlow,
+    isSkillReadyGlowWired: function () { return readyGlow.wired; },
     isClosing: function () { return state.closing; },
     reducedMotion: reducedMotion,
   };
   root.AcornUI = api;
   if (typeof module === "object" && module.exports) module.exports = api;
+  // Auto-wire on load (idempotent). Buttons are static in index.html and this script
+  // sits at the end of <body>; if it's ever moved to <head>, wait for the DOM.
+  if (doc) {
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { wireSkillReadyGlow(); });
+    else wireSkillReadyGlow();
+  }
 })(typeof window !== "undefined" ? window : globalThis);
