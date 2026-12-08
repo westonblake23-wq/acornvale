@@ -212,8 +212,10 @@ function show(name) {
   $("screen-job").classList.toggle("hidden", name !== "job");
   $("screen-look").classList.toggle("hidden", name !== "look");
   $("screen-game").classList.toggle("hidden", name !== "game");
+  document.body.classList.toggle("grove", name === "game");
   S.lookOpen = name === "look";
   if (name === "look") startLookLoop();
+  if (name === "game") maybeIosHint();
 }
 
 function setConn(live) {
@@ -505,6 +507,14 @@ function animClass(classId) {
   return { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" }[classId] || "Warrior";
 }
 
+function rankPips(rank, max) {
+  const n = Math.max(1, Number(max) || 1);
+  const filled = Math.max(0, Number(rank) || 0);
+  return el("span", { class: "rank-pips", "aria-label": `${filled} of ${n}` },
+    ...Array.from({ length: n }, (_, i) => el("i", { class: i < filled ? "rank-pip on" : "rank-pip" })),
+  );
+}
+
 function renderSkills() {
   const me = S.me;
   const root = $("skill-list");
@@ -516,28 +526,45 @@ function renderSkills() {
     ...(me.skills || []).map((skill) => el("article", { class: "card" },
       el("div", { class: "card-top" },
         el("b", { text: skill.name }),
-        el("span", { text: `${skill.rank}/${skill.max}` }),
+        rankPips(skill.rank, skill.max),
       ),
       el("div", { class: "fine", text: skill.desc }),
       el("div", { text: skill.summary }),
       skill.next ? el("div", { class: "fine", text: `Next: ${skill.next}` }) : null,
       el("button", {
         type: "button",
-        class: "primary slim",
+        class: "primary",
         text: skill.rank === 0 ? "Learn" : "Upgrade",
         disabled: me.skillPoints < 1 || skill.rank >= skill.max,
         onclick: () => send({ t: "skill", id: skill.id }),
       }),
     )),
-    el("h3", { text: "Skill effect" }),
-    el("p", { class: "fine", text: "How your skill looks in the grove. The hit itself stays the same." }),
-    ...flourishes.map((flourish) => el("button", {
-      type: "button",
-      class: flourish.id === picked ? "effect-pick on" : "effect-pick",
-      text: flourish.name,
-      onclick: () => send({ t: "effect", id: flourish.id }),
-    }, el("span", { class: "fine", text: flourish.desc }))),
+    el("h3", { text: "How it looks" }),
+    el("p", { class: "fine", text: "Pick a flourish. The hit itself stays the same." }),
+    el("div", { class: "effect-grid" },
+      ...flourishes.map((flourish) => el("button", {
+        type: "button",
+        class: flourish.id === picked ? "effect-pick on" : "effect-pick",
+        onclick: () => send({ t: "effect", id: flourish.id }),
+      },
+      el("b", { text: flourish.name }),
+      el("span", { class: "fine", text: flourish.desc }),
+      )),
+    ),
   ]);
+}
+
+let bagFocus = null;
+
+function itemTile(item, slotLabel, onTap) {
+  return el("button", {
+    type: "button",
+    class: `item-tile${item ? ` rarity-${item.rarity}` : ""}`,
+    onclick: onTap,
+  },
+  el("b", { class: item ? `rarity-${item.rarity}` : "", text: item ? item.name : "Empty" }),
+  el("span", { text: slotLabel }),
+  );
 }
 
 function renderBag() {
@@ -546,31 +573,76 @@ function renderBag() {
   const labels = S.catalog?.slotLabels || {};
   const gear = $("bag-gear");
   const shop = $("bag-shop");
+  const detail = $("bag-detail");
+  const packed = [...me.inventory].sort((a, b) => a.slot.localeCompare(b.slot) || a.name.localeCompare(b.name));
+  const focused = bagFocus?.uid
+    ? packed.find((item) => item.uid === bagFocus.uid)
+    : bagFocus?.slot
+      ? me.equipment?.[bagFocus.slot]
+      : null;
+  if (bagFocus && !focused) bagFocus = null;
+  const shopOpen = shop && !shop.classList.contains("hidden");
+  if (focused && !shopOpen) {
+    gear.classList.add("hidden");
+    detail.classList.remove("hidden");
+    const line = statLine(focused);
+    fill(detail, [
+      el("button", {
+        type: "button",
+        class: "ghost",
+        text: "Back",
+        onclick: () => { bagFocus = null; renderBag(); },
+      }),
+      el("article", { class: "card item-detail" },
+        el("b", { class: `rarity-${focused.rarity}`, text: focused.name }),
+        el("div", { class: "fine", text: `${labels[focused.slot] || focused.slot} · ${focused.rarity}` }),
+        el("div", { text: line || "No bonus stats" }),
+        el("div", { class: "row-actions" },
+          bagFocus.uid
+            ? el("button", {
+              type: "button",
+              class: "primary",
+              text: "Equip",
+              onclick: () => { const uid = focused.uid; bagFocus = null; send({ t: "equip", uid }); },
+            })
+            : el("button", {
+              type: "button",
+              class: "primary",
+              text: "Unequip",
+              onclick: () => { const slot = focused.slot; bagFocus = null; send({ t: "unequip", slot }); },
+            }),
+          bagFocus?.uid
+            ? el("button", {
+              type: "button",
+              class: "ghost",
+              text: `Sell ${sellPrice(focused)}`,
+              onclick: () => { const uid = focused.uid; bagFocus = null; send({ t: "sell", uid }); },
+            })
+            : null,
+        ),
+      ),
+    ]);
+  } else {
+    detail.classList.add("hidden");
+    if (!shopOpen) gear.classList.remove("hidden");
+  }
   fill(gear, [
     el("h3", { text: "Equipped" }),
-    ...(S.catalog?.slots || []).map((slot) => {
-      const item = me.equipment?.[slot];
-      return el("article", { class: "card" },
-        el("div", { class: "card-top" },
-          el("b", { text: labels[slot] || slot }),
-          item ? el("span", { class: `rarity-${item.rarity}`, text: item.name }) : el("span", { class: "fine", text: "Empty" }),
-        ),
-        item ? el("div", { class: "fine", text: statLine(item) }) : null,
-        item ? el("button", { type: "button", class: "ghost slim", text: "Unequip", onclick: () => send({ t: "unequip", slot }) }) : null,
-      );
-    }),
+    el("div", { class: "item-grid" },
+      ...(S.catalog?.slots || []).map((slot) => {
+        const item = me.equipment?.[slot];
+        return itemTile(item, labels[slot] || slot, item ? () => { bagFocus = { slot }; renderBag(); } : undefined);
+      }),
+    ),
     el("h3", { text: `Pack ${me.inventory.length}/${S.catalog?.maxInv || 24}` }),
     me.inventory.length
       ? null
       : el("p", { class: "fine", text: "Nothing in the pack yet. Win a fight or visit the shop." }),
-    ...[...me.inventory].sort((a, b) => a.slot.localeCompare(b.slot) || a.name.localeCompare(b.name)).map((item) => el("article", { class: "card" },
-      el("div", { class: "card-top" }, el("b", { class: `rarity-${item.rarity}`, text: item.name })),
-      el("div", { class: "fine", text: statLine(item) }),
-      el("div", { class: "row-actions" },
-        el("button", { type: "button", class: "primary slim", text: "Equip", onclick: () => send({ t: "equip", uid: item.uid }) }),
-        el("button", { type: "button", class: "ghost slim", text: `Sell ${sellPrice(item)}`, onclick: () => send({ t: "sell", uid: item.uid }) }),
-      ),
-    )),
+    packed.length
+      ? el("div", { class: "item-grid" },
+        ...packed.map((item) => itemTile(item, labels[item.slot] || item.slot, () => { bagFocus = { uid: item.uid }; renderBag(); })),
+      )
+      : null,
   ]);
   const zone = zoneOf(me.zoneId);
   fill(shop, [
@@ -581,7 +653,7 @@ function renderBag() {
       el("div", { class: "fine", text: item.blurb }),
       el("button", {
         type: "button",
-        class: "primary slim",
+        class: "primary",
         "data-price": item.price,
         text: `Buy · ${fmt(item.price)}`,
         disabled: me.gold < item.price,
@@ -631,6 +703,18 @@ function renderBoard(board) {
   $("board-you").textContent = board.you ? `You are #${board.you.rank}` : "";
 }
 
+function paintPeek(msg) {
+  const peek = $("chat-peek-text");
+  if (!msg) {
+    peek.textContent = "Say hello to the grove";
+    return;
+  }
+  peek.replaceChildren(
+    el("b", { text: msg.from, style: `color:${classOf(msg.classId)?.color || "#ffd98a"}` }),
+    document.createTextNode(` ${msg.text}`),
+  );
+}
+
 function addChat(msg, historical) {
   const log = $("chat-log");
   const row = el("div", { class: "chat-line" },
@@ -639,7 +723,8 @@ function addChat(msg, historical) {
   );
   log.append(row);
   while (log.children.length > 40) log.firstChild.remove();
-  const townOpen = $("panel-social").classList.contains("active") && !$("sub-chat").classList.contains("hidden");
+  paintPeek(msg);
+  const townOpen = $("panel-social").classList.contains("active") && !$("sheet").classList.contains("hidden") && !$("sub-chat").classList.contains("hidden");
   if (!historical && !townOpen) {
     S.unread += 1;
     updateDots();
@@ -810,13 +895,35 @@ function onMessage(msg) {
   }
 }
 
+const SHEET_TITLES = {
+  hero: "Hero",
+  skills: "Skills",
+  bag: "Inventory",
+  world: "World",
+  social: "World Chat",
+};
+
+function closeSheet() {
+  $("sheet").classList.add("hidden");
+  $("sheet-card").style.transform = "";
+  for (const button of document.querySelectorAll("nav button")) button.classList.remove("active");
+}
+
 function activate(tab) {
+  const sheet = $("sheet");
+  const current = document.querySelector("nav button.active")?.dataset.tab;
+  if (!sheet.classList.contains("hidden") && current === tab) {
+    closeSheet();
+    return;
+  }
   for (const button of document.querySelectorAll("nav button")) {
     button.classList.toggle("active", button.dataset.tab === tab);
   }
   for (const panel of document.querySelectorAll("#panels .panel")) {
     panel.classList.toggle("active", panel.id === `panel-${tab}`);
   }
+  $("sheet-title").textContent = SHEET_TITLES[tab] || tab;
+  sheet.classList.remove("hidden");
   if (tab === "social") {
     S.unread = 0;
     updateDots();
@@ -1077,11 +1184,97 @@ for (const button of document.querySelectorAll("[data-sub]")) {
 for (const button of document.querySelectorAll("[data-bag]")) {
   button.addEventListener("click", () => {
     const bag = button.dataset.bag;
+    bagFocus = null;
+    $("bag-detail").classList.add("hidden");
     for (const tab of document.querySelectorAll("[data-bag]")) tab.classList.toggle("active", tab === button);
     $("bag-gear").classList.toggle("hidden", bag !== "gear");
     $("bag-shop").classList.toggle("hidden", bag !== "shop");
   });
 }
+
+$("sheet-backdrop").addEventListener("click", closeSheet);
+$("sheet-close").addEventListener("click", closeSheet);
+$("chat-peek").addEventListener("click", () => activate("social"));
+
+{
+  const card = $("sheet-card");
+  let dragY = null;
+  const start = (event) => {
+    if (event.target.closest("button")) return;
+    dragY = event.clientY;
+    card.style.transition = "none";
+  };
+  const move = (event) => {
+    if (dragY == null) return;
+    card.style.transform = `translateY(${Math.max(0, event.clientY - dragY)}px)`;
+  };
+  const end = (event) => {
+    if (dragY == null) return;
+    const dy = event.clientY - dragY;
+    dragY = null;
+    card.style.transition = "";
+    card.style.transform = "";
+    if (dy > 72) closeSheet();
+  };
+  for (const node of [$("sheet-grab"), $("sheet-head")]) {
+    if (!node) continue;
+    node.addEventListener("pointerdown", start);
+    node.addEventListener("pointermove", move);
+    node.addEventListener("pointerup", end);
+    node.addEventListener("pointercancel", end);
+  }
+}
+
+const IOS_HINT_KEY = "acorn-ios-hint";
+
+function iosBrowser() {
+  const ua = navigator.userAgent || "";
+  const iOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const standalone = window.navigator.standalone === true
+    || window.matchMedia("(display-mode: standalone)").matches
+    || window.matchMedia("(display-mode: fullscreen)").matches;
+  return iOS && !standalone;
+}
+
+function maybeIosHint() {
+  if (!iosBrowser() || localStorage.getItem(IOS_HINT_KEY)) return;
+  $("ios-hint").classList.remove("hidden");
+}
+
+$("ios-hint-ok").addEventListener("click", () => {
+  localStorage.setItem(IOS_HINT_KEY, "1");
+  $("ios-hint").classList.add("hidden");
+});
+
+function fullscreenOn() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function syncFullscreen() {
+  const button = $("btn-fullscreen");
+  if (button) button.textContent = fullscreenOn() ? "Exit" : "Full";
+}
+
+$("btn-fullscreen").addEventListener("click", async () => {
+  const root = document.documentElement;
+  const req = root.requestFullscreen || root.webkitRequestFullscreen;
+  if (!req) {
+    if (iosBrowser()) maybeIosHint();
+    else toast("Full screen isn't available in this browser.");
+    return;
+  }
+  try {
+    if (fullscreenOn()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      await exit.call(document);
+    } else await req.call(root);
+  } catch {
+    if (iosBrowser()) maybeIosHint();
+  }
+  syncFullscreen();
+});
+document.addEventListener("fullscreenchange", syncFullscreen);
+document.addEventListener("webkitfullscreenchange", syncFullscreen);
 
 $("chat-form").addEventListener("submit", (event) => {
   event.preventDefault();

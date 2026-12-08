@@ -4,8 +4,8 @@
   "description": "A tiny idle realm you can leave and come back to.",
   "start_url": "/",
   "scope": "/",
-  "display": "standalone",
-  "orientation": "portrait",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
   "background_color": "#1c2633",
   "theme_color": "#1c2633",
   "icons": [

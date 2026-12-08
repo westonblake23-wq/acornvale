@@ -467,9 +467,11 @@ function draw(ctx, snap, now, view, cam, dt) {
   }
   const self = snap.self;
   const shot = followCamera(cam, self, map, view, zone?.id || "", dt);
+  const floor = (map.platforms || []).reduce((max, platform) => Math.max(max, platform.y), map.h - 74);
+  const drop = view.h > map.h ? Math.max(0, view.h - 168 - floor) : 0;
 
   ctx.save();
-  ctx.translate(-shot.x, -shot.y);
+  ctx.translate(-shot.x, -shot.y + drop);
   drawScenery(ctx, zone, map, now);
   drawPlatforms(ctx, map, zone);
   for (const mob of snap.mobs || []) {
@@ -553,9 +555,10 @@ export function createStage(canvas, getSnapshot) {
       canvas.width = w;
       canvas.height = h;
     }
-    const nextH = Math.max(320, Math.round(390 * (rect.height / Math.max(1, rect.width))));
-    if (Math.abs(nextH - view.h) >= 2) view.h = nextH;
-    view.w = 390;
+    const cssW = Math.max(1, rect.width);
+    const cssH = Math.max(1, rect.height);
+    if (Math.abs(cssW - view.w) >= 2) view.w = cssW;
+    if (Math.abs(cssH - view.h) >= 2) view.h = cssH;
     ctx.setTransform(canvas.width / view.w, 0, 0, canvas.height / view.h, 0, 0);
     draw(ctx, getSnapshot() || {}, now, view, cam, dt);
     requestAnimationFrame(frame);
