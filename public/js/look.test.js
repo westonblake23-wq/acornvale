@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_LOOK, outfitsFor, sanitizeLook } from "./look.js";
+import * as HeroAnim from "./hero-anim.js";
+import { BODY_METRICS, DEFAULT_LOOK, outfitsFor, sanitizeLook } from "./look.js";
 
 test("sanitizeLook validates v2 bodies and outfits and keeps v1 saves", () => {
   const clean = sanitizeLook({
@@ -52,4 +53,13 @@ test("sanitizeLook validates v2 bodies and outfits and keeps v1 saves", () => {
   assert.deepEqual(outfitsFor("male"), ["tunic", "vest", "cloak"]);
   assert.deepEqual(outfitsFor("female"), ["dress", "robe", "blouse"]);
   assert.deepEqual(outfitsFor("nope"), ["tunic", "vest", "cloak"]);
+});
+
+test("hero animations use the look module body metrics", () => {
+  assert.equal(globalThis.AcornLook.BODY_METRICS, BODY_METRICS);
+  const metrics = HeroAnim.resolveBodyMetrics({ drawBody() {} });
+  assert.equal(metrics.twist, true);
+  assert.equal(metrics.upperBob, true);
+  assert.equal(metrics.tip.Thief, 12);
+  assert.equal(metrics.lie, 11);
 });

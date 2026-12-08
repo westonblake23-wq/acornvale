@@ -19,6 +19,11 @@ const HEX6 = /^#[0-9a-fA-F]{6}$/;
 // key order here is the JSON key order
 const DEFAULT_LOOK = { body: 'male', skin: '#f5c9a0', hair: '#5a3a22', hairStyle: 'short', eyes: '#2b1d16', eyeStyle: 'round', outfit: 'tunic', outfitColor: '#2980b9' };
 const INK = '#1a1416';   // bold near-black outline colour
+// Down-pose lying correction (px, local x, + = toward the ground side). Scaled by how flat the body lies (0 upright).
+// up: upper body (gi, arms, head) toward the ground so the chest rests; head: extra for the head, away from the ground;
+// legs: legs + sandals, away from the ground.
+const LIE = { gate: 0.45, up: 4.0, lower: -7.7, head: -6.0, legs: -4.2 };
+const HIPX = 0;
 
 const hex2rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const rgb2hex = (r, g, b) => '#' + ((1 << 24) | (Math.round(r) << 16) | (Math.round(g) << 8) | Math.round(b)).toString(16).slice(1);
@@ -94,6 +99,12 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   const squash = Math.max(0.2, num(P.squash, 1));
   const blink = Math.max(0, Math.min(1, num(P.blink, 0)));
   const flash = Math.max(0, Math.min(1, num(P.flash, 0)));
+  // optional v4 extras from hero-anim (all default to neutral, so a missing / neutral pose renders exactly as before)
+  const torso = num(P.torso, 0);                                   // upper-body twist about the hip (rad, + = forward)
+  const eyeState = P.eye === 'hurt' || P.eye === 'dizzy' ? P.eye : 'normal';
+  const mouth = Math.max(0, Math.min(1, num(P.mouth, 0)));        // 0..1 open
+  const hairSway = num(P.hairSway, 0), hairFly = num(P.hairFly, 0); // ponytail / long hair swing
+  const capeSway = num(P.capeSway, 0), capeFly = num(P.capeFly, 0); // cape / scarf swing
   // optional class gear (see heroBody)
   const CLS = typeof P.cls === 'string' && GEAR_REST[P.cls] ? P.cls : null;
   const wA = CLS ? num(P.wA, GEAR_REST[CLS][0]) : 0, wB = CLS ? num(P.wB, GEAR_REST[CLS][1]) : 0;
@@ -145,9 +156,33 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   if (squash !== 1) ctx.scale(1 / squash, squash);
   if (lean) ctx.rotate(lean);
   const neckPivot = T + 0.6;
+  // ---- lying correction (down pose): hero-anim rotates the whole body outside this function. Detect that rotation
+  // from the canvas transform: lieGX = local-x component of the device "down" direction (0 upright, ~-1 lying flat).
+  let lieGX = 0, lieK = 0;
+  try {
+    const m = ctx.getTransform?.();
+    const det = m ? m.a * m.d - m.b * m.c : 0;
+    if (det) { let gx = -m.c / det, gy = m.a / det; const gl = Math.hypot(gx, gy) || 1; lieGX = gx / gl; }
+    const side = Math.abs(lieGX);
+    lieK = side <= LIE.gate ? 0 : Math.min(1, (side - LIE.gate) / (1 - LIE.gate));
+  } catch { lieGX = 0; lieK = 0; }
+  const lieOn = lieK > 0;
+  const lieShift = (k) => { if (lieOn && k) ctx.translate(lieGX * k * lieK, 0); };
+  // lower garments (hakama / skirt) counter part of the upper-body lying shift
+  const lowerPart = (fn) => { if (!(lieOn && LIE.lower)) { fn(); return; } ctx.save(); lieShift(LIE.lower); fn(); ctx.restore(); };
+  // cape / scarf swing about the shoulders (pose.capeSway -1..1 ambient, pose.capeFly 0..1 streaming back, < 0 forward)
+  const capeSw = capeSway * 0.22 + (capeFly >= 0 ? capeFly : capeFly * 0.5) * 0.4;
+  const capePart = (fn, px, py) => { if (!capeSw) { fn(); return; } ctx.save(); ctx.translate(px, py); ctx.rotate(capeSw); ctx.translate(-px, -py); fn(); ctx.restore(); };
+  // upper body (everything above the hips) = torso twist about the hip + lying shift of the upper body
+  let upperOpen = false;
+  if (torso || lieOn) {
+    ctx.save(); upperOpen = true;
+    if (torso) { ctx.translate(HIPX, HIP); ctx.rotate(torso); ctx.translate(-HIPX, -HIP); }
+    lieShift(LIE.up);
+  }
   const headFrame = (fn) => {
-    if (!headTilt) { fn(); return; }
-    ctx.save(); ctx.translate(0, neckPivot); ctx.rotate(headTilt); ctx.translate(0, -neckPivot); fn(); ctx.restore();
+    if (!headTilt && !(lieOn && LIE.head)) { fn(); return; }
+    ctx.save(); lieShift(LIE.head); ctx.translate(0, neckPivot); ctx.rotate(headTilt); ctx.translate(0, -neckPivot); fn(); ctx.restore();
   };
 
   // ================= HAIR SHAPES =================
@@ -203,13 +238,21 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   // ---------- back hair (behind body) ----------
   headFrame(() => {
     switch (HS) {
-      case 'long':
+      case 'long': {
+        const hsL = hairSway + hairFly * 1.2;
+        if (hsL) { ctx.save(); ctx.translate(0, hy - 4); ctx.rotate(hsL * 0.18); ctx.translate(0, -(hy - 4)); }
         union([(c) => { c.moveTo(-12.8, hy - 4); c.lineTo(-13.8, hy + 16); c.lineTo(13.8, hy + 16); c.lineTo(12.8, hy - 4); c.closePath(); }], hD, null, null);
+        if (hsL) ctx.restore();
         break;
+      }
       case 'bob':
         union([(c) => { c.moveTo(-12.8, hy - 4); c.lineTo(-14, hy + 8.5); c.quadraticCurveTo(0, hy + 10.5, 14, hy + 8.5); c.lineTo(12.8, hy - 4); c.closePath(); }], hD, null, null);
         break;
       case 'ponytail': {
+        // swing: rotate the tail about its root at the tie; + hs streams it backward / up
+        const hsP = hairSway + hairFly * 1.2;
+        const swing = !!hsP;
+        if (swing) { ctx.save(); ctx.translate(3.0, hy - 12.0); ctx.rotate(-hsP * 0.45); ctx.translate(-3.0, -(hy - 12.0)); }
         const tail = (c) => {
           c.moveTo(1.0, hy - 10.0);
           c.bezierCurveTo(1.4, hy - 17.6, 4.6, hy - 20.8, 9.0, hy - 20.4);
@@ -222,6 +265,7 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
         };
         union([tail], H, hD, (c) => { c.moveTo(12.6, hy - 30); c.quadraticCurveTo(17.6, hy - 10, 16.4, hy + 8); c.lineTo(30, hy + 8); c.lineTo(30, hy - 30); c.closePath(); });
         if (hi) curve(8.4, hy - 17.6, 13, hy - 19.2, 16.2, hy - 15.4, 1.1, hL);
+        if (swing) ctx.restore();
         // coloured tie
         ctx.save(); ctx.translate(5.0, hy - 16.4); ctx.rotate(-0.55);
         shape(rrect(-3.0, -1.5, 6.0, 3.0, 1.4), '#e0342b', '#b0241e', below(0.4));
@@ -248,18 +292,21 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   });
 
   // ---------- class gear: back layer ----------
-  if (CLS === 'Warrior') shape((c) => { c.moveTo(-sw + 1.5, T - 0.6); c.quadraticCurveTo(-sw - 6.5, T + 6, -sw - 7.5, -6.2); c.quadraticCurveTo(-sw - 4, -5.0, -sw - 1.5, -6.4); c.lineTo(sw - 3.0, T - 0.6); c.closePath(); }, '#d6453f', '#a8302c', rightOf(-4));
-  if (CLS === 'Archer') {
+  if (CLS === 'Warrior') lowerPart(() => capePart(() => shape((c) => { c.moveTo(-sw + 1.5, T - 0.6); c.quadraticCurveTo(-sw - 6.5, T + 6, -sw - 7.5, -6.2); c.quadraticCurveTo(-sw - 4, -5.0, -sw - 1.5, -6.4); c.lineTo(sw - 3.0, T - 0.6); c.closePath(); }, '#d6453f', '#a8302c', rightOf(-4)), -sw + 1.5, T - 0.6));
+  if (CLS === 'Archer') lowerPart(() => {
     ctx.save(); ctx.translate(-7.2, T + 3.2); ctx.rotate(-0.35);
     for (let q = 0; q < 3; q++) shape((c) => { c.moveTo(-1.8 + q * 1.8, -5.4); c.lineTo(-2.8 + q * 1.8, -8.2); c.lineTo(-0.8 + q * 1.8, -8.2); c.closePath(); }, '#7ed957', null, null, IW);
     shape(rrect(-3.4, -6, 6.8, 12, 1.2), '#8a5a2c', '#6a4220', rightOf(1.2));
     ctx.restore();
-  }
-  if (CLS === 'Thief') for (let k = 0; k < 2; k++) shape((c) => { c.moveTo(-3.6, T + 1 + k * 1.4); c.quadraticCurveTo(-9, T + 2 + k * 2, -13.4 - k * 2, T + 5.4 + k * 2.2); c.lineTo(-10.6 - k * 2, T + 6.4 + k * 2.2); c.quadraticCurveTo(-7, T + 4.4 + k * 2, -2.6, T + 3 + k * 1.4); c.closePath(); }, k ? '#d03a86' : '#ff5fa8', null, null);
+  });
+  if (CLS === 'Thief') lowerPart(() => capePart(() => { for (let k = 0; k < 2; k++) shape((c) => { c.moveTo(-3.6, T + 1 + k * 1.4); c.quadraticCurveTo(-9, T + 2 + k * 2, -13.4 - k * 2, T + 5.4 + k * 2.2); c.lineTo(-10.6 - k * 2, T + 6.4 + k * 2.2); c.quadraticCurveTo(-7, T + 4.4 + k * 2, -2.6, T + 3 + k * 1.4); c.closePath(); }, k ? '#d03a86' : '#ff5fa8', null, null); }, -3.6, T + 1.5));
 
   // ---------- cape (cloak outfit) ----------
-  if (O === 'cloak') shape((c) => { c.moveTo(-sw + 0.4, T + 0.6); c.lineTo(-11.6, -4.2); c.lineTo(11.6, -4.2); c.lineTo(sw - 0.4, T + 0.6); c.closePath(); }, ocD, shade(oc, -0.38), rightOf(4));
+  if (O === 'cloak') lowerPart(() => capePart(() => shape((c) => { c.moveTo(-sw + 0.4, T + 0.6); c.lineTo(-11.6, -4.2); c.lineTo(11.6, -4.2); c.lineTo(sw - 0.4, T + 0.6); c.closePath(); }, ocD, shade(oc, -0.38), rightOf(4)), 0, T + 0.6));
 
+  if (upperOpen) { ctx.restore(); upperOpen = false; }
+  ctx.save();
+  lieShift(LIE.legs);
   // ================= LEGS + SANDALS (wide stance, exact mirrors) =================
   const hakama = O === 'tunic' || O === 'vest' || O === 'cloak' || O === 'robe';
   for (const s of [-1, 1]) {
@@ -287,6 +334,12 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
     ctx.restore();
   }
 
+  ctx.restore();   // legs lying shift
+  if (torso || lieOn) {
+    ctx.save(); upperOpen = true;
+    if (torso) { ctx.translate(HIPX, HIP); ctx.rotate(torso); ctx.translate(-HIPX, -HIP); }
+    lieShift(LIE.up);
+  }
   // ================= ARMS: short gi sleeve + big round hand =================
   const sleeveC = (O === 'tunic' || O === 'robe' || O === 'blouse') ? '#fbfcfe' : oc, sleeveD = shade(sleeveC, -0.12);
   const pivotOf = (s) => [s * (sw - 1.4), T + 1.2];
@@ -373,20 +426,20 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   };
   switch (O) {
     case 'tunic':   // white gi, red belt, dark hakama
-      hakamaShape(hakC); giTop('#fbfcfe', '#e3e8ef'); collar('#fbfcfe'); belt('#e0342b'); break;
+      lowerPart(() => hakamaShape(hakC)); giTop('#fbfcfe', '#e3e8ef'); collar('#fbfcfe'); belt('#e0342b'); break;
     case 'vest':    // coloured gi, darker belt, dark hakama
-      hakamaShape(hakC); giTop(oc, ocD); collar(ocL); belt(beltC); break;
+      lowerPart(() => hakamaShape(hakC)); giTop(oc, ocD); collar(ocL); belt(beltC); break;
     case 'cloak':   // coloured gi + cape behind
-      hakamaShape(hakC); giTop(oc, ocD); collar(ocL); belt(beltC); break;
+      lowerPart(() => hakamaShape(hakC)); giTop(oc, ocD); collar(ocL); belt(beltC); break;
     case 'robe':    // white gi, coloured hakama
-      hakamaShape(hakC); giTop('#fbfcfe', '#e3e8ef'); collar('#fbfcfe'); belt(oc); break;
+      lowerPart(() => hakamaShape(hakC)); giTop('#fbfcfe', '#e3e8ef'); collar('#fbfcfe'); belt(oc); break;
     case 'dress':   // gi top + flared skirt
-      shape((c) => { c.moveTo(-6.6, WA); c.lineTo(6.6, WA); c.bezierCurveTo(9.5, WA + 2, 10.8, -8, 10.2, -6.2); c.quadraticCurveTo(0, -4.8, -10.2, -6.2); c.bezierCurveTo(-10.8, -8, -9.5, WA + 2, -6.6, WA); c.closePath(); }, oc, ocD, rightOf(3.6));
-      if (hi) { curve(-3, WA + 2, -4.4, -6.4, -4.8, -5.8, IW, shade(oc, -0.4)); curve(3, WA + 2, 4.4, -6.4, 4.8, -5.8, IW, shade(oc, -0.4)); }
+      lowerPart(() => shape((c) => { c.moveTo(-6.6, WA); c.lineTo(6.6, WA); c.bezierCurveTo(9.5, WA + 2, 10.8, -8, 10.2, -6.2); c.quadraticCurveTo(0, -4.8, -10.2, -6.2); c.bezierCurveTo(-10.8, -8, -9.5, WA + 2, -6.6, WA); c.closePath(); }, oc, ocD, rightOf(3.6)));
+      if (hi) lowerPart(() => { curve(-3, WA + 2, -4.4, -6.4, -4.8, -5.8, IW, shade(oc, -0.4)); curve(3, WA + 2, 4.4, -6.4, 4.8, -5.8, IW, shade(oc, -0.4)); });
       giTop(ocL, oc); collar('#fbfcfe'); belt('#fbfcfe'); break;
     case 'blouse':  // white gi + coloured pleated skirt
-      shape((c) => { c.moveTo(-6.8, WA); c.lineTo(6.8, WA); c.lineTo(9.8, -7.6); c.lineTo(-9.8, -7.6); c.closePath(); }, oc, ocD, rightOf(3.4));
-      if (hi) for (const px of [-5.6, -1.9, 1.9, 5.6]) line([px * 0.7, WA + 1.6, px, -7.6], IW, shade(oc, -0.4));
+      lowerPart(() => shape((c) => { c.moveTo(-6.8, WA); c.lineTo(6.8, WA); c.lineTo(9.8, -7.6); c.lineTo(-9.8, -7.6); c.closePath(); }, oc, ocD, rightOf(3.4)));
+      if (hi) lowerPart(() => { for (const px of [-5.6, -1.9, 1.9, 5.6]) line([px * 0.7, WA + 1.6, px, -7.6], IW, shade(oc, -0.4)); });
       giTop('#fbfcfe', '#e3e8ef'); collar(oc); belt(oc); break;
   }
   if (CLS === 'Thief') shape((c) => ell(c, 0, T + 0.6, 6.6, 2.0), '#ff5fa8', '#d03a86', below(T + 1.2));
@@ -416,6 +469,17 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
     for (const s of [-1, 1]) {
       const ex = s * exo;
       const X = (u) => ex + s * u;
+      if (eyeState === 'hurt') {   // >< squeezed shut (hero-anim hit / early down)
+        ink(LW * 0.95); ctx.beginPath();
+        ctx.moveTo(X(-2.3), ey - 2.1); ctx.lineTo(X(1.5), ey); ctx.lineTo(X(-2.3), ey + 2.1);
+        ctx.stroke();
+        continue;
+      }
+      if (eyeState === 'dizzy') {  // spiral-ish rings
+        ink(LW * 0.8); ctx.beginPath(); ell(ctx, ex, ey, 2.3, 2.3); ctx.stroke();
+        ctx.beginPath(); ell(ctx, ex, ey, 0.9, 0.9); ctx.stroke();
+        continue;
+      }
       if (blink >= 0.95) {
         curve(X(-ES.r - 0.2), ey + 0.2, ex, ey + 1.2, X(ES.r + 0.2), ey + 0.2, LW);
         continue;
@@ -439,8 +503,12 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
       if (ES.cut) line([X(-ES.r - 0.2), ey + ES.cut[0], X(ES.r + 0.3), ey + ES.cut[1]], LW * 0.8);
       ctx.restore();
     }
-    // ---- mouth: tiny frown (gentle: smile) ----
-    if (ES.mouth === 'smile') curve(-1.3, hy + 5.6, 0, hy + 6.8, 1.3, hy + 5.6, IW + 0.15);
+    // ---- mouth: tiny frown (gentle: smile); pose.mouth > 0 opens it (shouting) ----
+    if (mouth > 0.05) {
+      const mo = Math.min(1, mouth);
+      shape((c) => ell(c, 0, hy + 6.1, 1.5 + 0.5 * mo, 0.7 + 1.5 * mo), '#8e2f3c', '#5e1d28', null, IW + 0.15);
+    }
+    else if (ES.mouth === 'smile') curve(-1.3, hy + 5.6, 0, hy + 6.8, 1.3, hy + 5.6, IW + 0.15);
     else curve(-1.4, hy + 6.6, 0, hy + 5.4, 1.4, hy + 6.6, IW + 0.15);
 
     // ---- front hair ----
@@ -481,6 +549,7 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
       shape(rrect(-12.8, hy - 8.6, 25.6, 2.6, 1), '#ff5fa8', '#d03a86', below(hy - 7.3));
     }
   });   // headFrame
+  if (upperOpen) ctx.restore();
   ctx.restore();   // whole-body lean/squash
   ctx.restore();   // x, y, scale
   if (realCtx) {
@@ -516,7 +585,48 @@ function heroBody(HeroAnim, cls, poseName, ageMs, hero) {
   return (ctx, x, y, look, scale, t, pose) => drawChibiLook(ctx, x, y, look, scale, t, Object.assign({}, pose || { bob: 0 }, extra));
 }
 
+// Body metrics for hero-anim's effect anchors (format: README "Body metrics", same fields as HeroAnim.BODY_METRICS).
+// Computed from this renderer's geometry (scale 1, bob 0):
+//   shoulder pivots pivotOf(s) = (s*(sw-1.4), T+1.2) = (+/-6.2, -23.2); hands handLocal(s) = (s*(sw+1.6), T+8.2) = (+/-9.2, -16.2)
+//   -> arm = |(3, 7)| = 7.62, resting outward offset atan2(3, 7) = 0.405 rad; hip (leg pivot) = (0, -12)
+//   weapon tips from the hand along the weapon: katana blade tip 24, staff orb centre 21 (+orb 3.4 -> 22 with outline ~25), dagger tip 12
+//   bald head top -48.5 vs builtin -69 -> vs 0.7; chest (gi) centre ~ -20, head centre -35.6
+//   this body applies pose.torso (upper-body twist about the hip) -> twist: true; breathing bob moves only the upper body -> upperBob: true
+const BODY_METRICS = {
+  vs: 0.7,
+  shF: [6.2, -23.2], shB: [-6.2, -23.2], arm: 7.62, offF: 0.405, offB: -0.405,
+  hip: [0, -12], twist: true, upperBob: true,
+  tip: { Warrior: 24, Mage: 22, Archer: 0, Thief: 12 },
+  muz: 7, thr: 3,
+  mid: -20, hit: -22, orb: -27, orbitR: 19,
+  auraY: -15.5, auraR: 21,
+  stars: -60,
+  slashX: 15, slashY: -21, xX: 24, xY: -16,
+  shield: [22, -24], dashY: -20,
+  slashR: 31,
+  whirlOut: 1.28,
+  followTip: true,
+  cutY: 86,
+  lie: 11, len: 0.78,
+  dyK: 0.85, leanK: 1.15,
+  ghostMs: 7,
+  shadowW: 12
+};
+
 const CLASS_GEAR = Object.keys(GEAR_REST);
+const AcornLook = {
+  LOOK_OPTIONS,
+  OUTFITS_BY_BODY,
+  DEFAULT_LOOK,
+  outfitsFor,
+  sanitizeLook,
+  randomLook,
+  drawChibiLook,
+  heroBody,
+  CLASS_GEAR,
+  BODY_METRICS,
+};
+globalThis.AcornLook = AcornLook;
 
 export {
   LOOK_OPTIONS,
@@ -528,4 +638,5 @@ export {
   drawChibiLook,
   heroBody,
   CLASS_GEAR,
+  BODY_METRICS,
 };
