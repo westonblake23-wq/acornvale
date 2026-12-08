@@ -1,6 +1,7 @@
 /** Acornvale hero animations. ESM port of Style's hero-anim module. */
 'use strict';
 
+var effectsHigh = true;
 var DURATIONS = { idle: 0, attack: 280, skill: 280, hit: 180, down: 800 };
 var CLASSES = ['Warrior', 'Mage', 'Archer', 'Thief'];
 var SKILL_NAMES = { Warrior: 'Crescent Slash', Mage: 'Arcane Bloom', Archer: 'Piercing Gale', Thief: 'Shadow Flurry' };
@@ -402,7 +403,6 @@ function tipPos(p, cls) {
 function inkStyle(ctx, w) { ctx.strokeStyle = INK; ctx.lineWidth = w || 1.3; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; }
 function fillInk(ctx, fill, w) { ctx.fillStyle = fill; ctx.fill(); inkStyle(ctx, w); ctx.stroke(); }
 function ell(ctx, x, y, rx, ry, fill, w) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); fillInk(ctx, fill, w); }
-var effectsHigh = true;
 function glow(ctx, fn) { ctx.save(); if (effectsHigh) ctx.globalCompositeOperation = 'lighter'; fn(); ctx.restore(); }
 function star4(ctx, x, y, r, rot, color, a) {
   ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.globalAlpha = clamp01(a == null ? 1 : a); ctx.fillStyle = color;
@@ -499,24 +499,68 @@ function impact(ctx, pal, x, y, u, u0, size, fy) {
 }
 
 // ---------------------------------------------------------------- EFFECTS
+// ---------------------------------------------------------------- SKILL EFFECT SCALE (skill pose only)
+// Skill effects are drawn inside a transform that scales by K about a per-skill origin O = (x, ground) (see fxOrigin).
+// Everything authored relative to that origin therefore grows K times (radius, length, particle spread, line widths, glow,
+// ground circles, beams, projectile reach, rain / meteor height) while the ground line stays put.
+// Anchors that must stay on the body or at the target (blade tip, hand, staff orb, bow muzzle, chest, impact points) go through
+// W2L(point): it returns the point in the scaled frame that appears at the SAME screen position, so the effect starts exactly
+// there and grows outward from it. Outside the skill pose K = 1 and W2L is the identity.
+var SKILL_FX_SCALE = 3, WK = 1, WO = [0, -1.5], GROUND = -1.5;
+function W2L(a) { return WK === 1 ? a : [WO[0] + (a[0] - WO[0]) / WK, WO[1] + (a[1] - WO[1]) / WK]; }
+// crescent whose head sits at world point A (head angle aH), radius R in the (scaled) frame
+function crescentAt(ctx, A, R, aH, aT, w, pal, fade, extra) { var c = W2L(A); crescent(ctx, c[0] - R * Math.sin(aH), c[1] - R * Math.cos(aH), R, aH, aT, w, pal, fade, extra); }
+function muzzleAt(cls, sid, u, add) { var q = fz(cls, sid, u), h = handPos(q); return bodyPoint(q, h[0] + add, h[1], true); }
+// scale origin of each skill: [x, y]; the y default is the ground. A moving origin is only used where the effect is authored relative to it.
+function fxOrigin(p) {
+  var id = p.cls + ':' + p.sid, h, b;
+  switch (id) {
+    case 'Warrior:crescent': return [CUR.shF[0] + p.dx + Math.sin(0.95) * CUR.slashR * 1.3, GROUND];
+    case 'Warrior:whirlwind': return [bodyPoint(p, 0, CUR.mid, true)[0], GROUND];
+    case 'Warrior:quake': return [tipPos(fz('Warrior', 'quake', 0.4), 'Warrior')[0], GROUND];
+    case 'Warrior:uppercut': return [26, GROUND];
+    case 'Warrior:aegis': return [CUR.shield[0] + p.dx * 0.3, GROUND];
+    case 'Mage:bloom': return [38 * 1.15, GROUND];
+    case 'Mage:meteor': return [48, GROUND];
+    case 'Mage:spirits': return [bodyPoint(p, 6, CUR.orb, true)[0], GROUND];
+    case 'Mage:frost': return [62, GROUND];
+    case 'Mage:vortex': return [58 + p.dx * 0.3, GROUND];
+    case 'Archer:gale': h = handPos(p); return [bodyPoint(p, h[0] + CUR.muz, h[1], true)[0], GROUND];
+    case 'Archer:rain': return [60, GROUND];
+    case 'Archer:pierce': return [muzzleAt('Archer', 'pierce', 0.46, CUR.muz)[0], GROUND];
+    case 'Archer:ricochet': return [muzzleAt('Archer', 'ricochet', 0.34, CUR.muz)[0], GROUND];
+    case 'Archer:thornvines': return [58, GROUND];
+    case 'Thief:flurry': return [CUR.slashX + p.dx, GROUND];
+    case 'Thief:shadowstep': return [76, GROUND];
+    case 'Thief:kunai': return [muzzleAt('Thief', 'kunai', 0.3, CUR.thr)[0], GROUND];
+    case 'Thief:smokebomb': return [46, GROUND];
+    case 'Thief:chaindash': return [40, GROUND];
+  }
+  return [CUR.slashX + p.dx, GROUND];
+}
+
 // layer: 'back' (drawn before the body) or 'front' (after).  ctx is in hero-local space.
 function drawEffects(ctx, layer, p, seed) {
   CUR = p.M || buildMetrics(BODY_METRICS.builtin);
   var cls = p.cls, pal = PAL[cls], u = p.u, Kk = p.K, pose = p.pose;
+  var FXK = pose === 'skill' ? (p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : 1;
   ctx.save();
   if (pose === 'attack' || pose === 'skill') {
     var fadeOut = 1 - seg(u, 0.72, 1), custom = pose === 'skill' && p.sid !== DEFAULT_SKILL[cls];
     if (custom) pal = skillPal(cls, p.sid);
     if (layer === 'back' && p.skill) { // aura
       var ga = seg(u, 0, 0.2) * (1 - seg(u, 0.75, 1)) * (0.75 + 0.25 * Math.sin(u * 40));
-      glow(ctx, function () { ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(1, 1.55); radial(ctx, 0, CUR.auraY, CUR.auraR, pal.mid, ga * 0.6); ctx.restore(); });
-      glow(ctx, function () { ring(ctx, p.dx * 0.6, -1, 10 + 24 * EASE.out(seg(u, 0, 0.5)), 1.4, pal.core, ga, 0.28); });
+      var Ka = 1 + (FXK - 1) * 0.4;   // the hero aura grows less than the skill effect (it must not swallow the screen)
+      glow(ctx, function () { ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(Ka, 1.55 * Ka); radial(ctx, 0, CUR.auraY, CUR.auraR, pal.mid, ga * 0.6); ctx.restore(); });
+      glow(ctx, function () { ring(ctx, p.dx * 0.6, -1, (10 + 24 * EASE.out(seg(u, 0, 0.5))) * Ka, 1.4, pal.core, ga, 0.28); });
     }
+    if (FXK !== 1) { var org = fxOrigin(p); WK = FXK; WO = org; ctx.save(); ctx.translate(org[0], org[1]); ctx.scale(FXK, FXK); ctx.translate(-org[0], -org[1]); }
     if (custom) fxCustom(ctx, layer, p, pal, u, seed);
     else if (cls === 'Warrior' && layer === 'front') warriorFx(ctx, p, pal, u, Kk, fadeOut, seed);
     else if (cls === 'Mage') mageFx(ctx, layer, p, pal, u, Kk, fadeOut, seed);
     else if (cls === 'Archer' && layer === 'front') archerFx(ctx, p, pal, u, Kk, fadeOut, seed);
     else if (cls === 'Thief' && layer === 'front') thiefFx(ctx, p, pal, u, Kk, fadeOut, seed);
+    if (FXK !== 1) { ctx.restore(); WK = 1; WO = [0, GROUND]; }
   } else if (pose === 'hit' && layer === 'front') {
     var c = bodyPoint(p, 1, CUR.hit, true);
     glow(ctx, function () {
@@ -563,12 +607,12 @@ function warriorFx(ctx, p, pal, u, Kk, fade, seed) {
     if (ta < 0) ta += Math.PI * 2;
     aHead = Math.max(a1, Math.min(a0, ta));
   }
-  if (u > 0.22 && aTail - aHead > 0.02) crescent(ctx, cx, cy, R, aHead, aTail, 9 * Kk, pal, fade);
+  if (u > 0.22 && aTail - aHead > 0.02) crescentAt(ctx, [cx + Math.sin(aHead) * R, cy + Math.cos(aHead) * R], R, aHead, aTail, 9 * Kk, pal, fade);
   if (Kk > 1 && u > 0.3) { // skill: second, wider echo arc
     var h2 = lerp(a0 + 0.2, a1 - 0.1, EASE.out(seg(u, 0.3, 0.52))), t2 = lerp(a0 + 0.2, a1 - 0.1, EASE.io(seg(u, 0.35, 0.86)));
-    if (t2 - h2 > 0.02) crescent(ctx, cx, cy, R * 1.28, h2, t2, 6, pal, fade * 0.8);
+    if (t2 - h2 > 0.02) crescentAt(ctx, [cx + Math.sin(h2) * R * 1.28, cy + Math.cos(h2) * R * 1.28], R * 1.28, h2, t2, 6, pal, fade * 0.8);
   }
-  var ix = cx + Math.sin(a1) * R, iy = cy + Math.cos(a1) * R;
+  var iw = W2L([cx + Math.sin(a1) * R, cy + Math.cos(a1) * R]), ix = iw[0], iy = iw[1];
   impact(ctx, pal, ix, iy, u, 0.40, 9 * Kk);
   sparks(ctx, pal, ix, iy, u, 0.40, 9 + (Kk > 1 ? 8 : 0), seed, { a0: -2.7, a1: -0.2, s0: 70, s1: 220, life: 0.22, size: 2.6 });
   leaves(ctx, ix, iy, u, 0.40, Kk > 1 ? 6 : 3, seed, [-2.6, -0.4]);
@@ -598,7 +642,7 @@ function mageFx(ctx, layer, p, pal, u, Kk, fade, seed) {
       ctx.restore();
     });
   } else {
-    var tip = tipPos(p, 'Mage');
+    var tip = W2L(tipPos(p, 'Mage'));
     var flare = seg(u, 0.18, 0.4) * (1 - seg(u, 0.4, 0.6));
     glow(ctx, function () { radial(ctx, tip[0], tip[1], 10 * Kk * (0.4 + flare), pal.mid, flare); star4(ctx, tip[0], tip[1], 9 * flare * Kk, u * 6, pal.core, flare); });
     var lt = seg(u, 0.3, 0.48); // bolt from staff to circle
@@ -629,7 +673,7 @@ function mageFx(ctx, layer, p, pal, u, Kk, fade, seed) {
 }
 
 function archerFx(ctx, p, pal, u, Kk, fade, seed) {
-  var hp = handPos(p, false), B = bodyPoint(p, hp[0] + CUR.muz, hp[1], true), dist = (Kk > 1 ? 100 : 66);
+  var hp = handPos(p, false), B = W2L(bodyPoint(p, hp[0] + CUR.muz, hp[1], true)), dist = (Kk > 1 ? 100 : 66);
   var n = Kk > 1 ? 3 : 1, spread = Kk > 1 ? 0.2 : 0;
   var relU = 0.36;
   if (u >= relU - 0.02) {
@@ -670,7 +714,7 @@ var THIEF_SLASHES = [ // [u0, aHead, aTail, dyOffset, dxOffset, radius]
 ];
 var THIEF_SLASHES_SKILL = THIEF_SLASHES.concat([[0.16, 2.0, 0.2, 7, 6, 18], [0.27, 0.3, 2.8, -10, 4, 18], [0.36, 2.4, 0.5, 8, 8, 20]]);
 function thiefFx(ctx, p, pal, u, Kk, fade, seed) {
-  var list = Kk > 1 ? THIEF_SLASHES_SKILL : THIEF_SLASHES, cx = CUR.slashX + p.dx, cy = CUR.slashY + p.dy, k;
+  var list = Kk > 1 ? THIEF_SLASHES_SKILL : THIEF_SLASHES, cx0 = CUR.slashX + p.dx, cy0 = CUR.slashY + p.dy, cc = W2L([cx0, cy0]), cx = cc[0], cy = cc[1], k;
   // speed lines behind the lunge
   var sl = seg(u, 0.08, 0.5) * (1 - seg(u, 0.5, 0.8));
   if (sl > 0) glow(ctx, function () {
@@ -692,7 +736,7 @@ function thiefFx(ctx, p, pal, u, Kk, fade, seed) {
   var ft = seg(u, 0.5, 0.78);
   if (ft > 0 && ft < 1) {
     var big2 = Kk > 1 ? 1.4 : 1, L = 22 * big2 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft;
-    var fx = CUR.xX + p.dx, fyy = CUR.xY;
+    var fw = W2L([CUR.xX + p.dx, CUR.xY]), fx = fw[0], fyy = fw[1];
     glow(ctx, function () {
       radial(ctx, fx, fyy, 16 * big2, pal.core, fa * 0.8);
       ctx.strokeStyle = pal.core; ctx.lineWidth = 2.2; ctx.globalAlpha = fa; ctx.lineCap = 'round';
@@ -824,17 +868,18 @@ function groundCircle(ctx, cx, cy, r, rot, pal, a, fy) { // magic-circle telegra
 
 // ---- Warrior: Autumn Whirlwind
 function fxWhirlwind(ctx, layer, p, pal, u, seed) {
-  var fade = seg(u, 0.12, 0.2) * (1 - seg(u, 0.84, 1)), head = p.wA, bc = bodyPoint(p, 0, CUR.mid, true), i;
+  var fade = seg(u, 0.12, 0.2) * (1 - seg(u, 0.84, 1)), head = p.wA, bc = W2L(bodyPoint(p, 0, CUR.mid, true)), i;
   var hnd = handPos(p, false), c = bodyPoint(p, hnd[0], hnd[1], true), R = CUR.tip.Warrior + 1;
+  function hd(r, a) { return [c[0] + Math.sin(a) * r, c[1] + Math.cos(a) * r]; }
   if (fade > 0) {
     if (layer === 'front') {
-      crescent(ctx, c[0], c[1], R, head, head - 3.6, 9, pal, fade);
-      crescent(ctx, c[0], c[1], R * CUR.whirlOut, head - 0.7, head - 3.3, 5, pal, fade * 0.75);
-      crescent(ctx, c[0], c[1], R * 0.62, head - 1.4, head - 4.4, 4, pal, fade * 0.6);
+      crescentAt(ctx, hd(R, head), R, head, head - 3.6, 9, pal, fade);
+      crescentAt(ctx, hd(R * CUR.whirlOut, head - 0.7), R * CUR.whirlOut, head - 0.7, head - 3.3, 5, pal, fade * 0.75);
+      crescentAt(ctx, hd(R * 0.62, head - 1.4), R * 0.62, head - 1.4, head - 4.4, 4, pal, fade * 0.6);
     } else {
       glow(ctx, function () {
         for (var j = 0; j < 3; j++) {
-          ctx.save(); ctx.translate(bc[0], (-10 - j * 17) * CUR.vs + p.dy); ctx.scale(1, 0.28); ctx.globalAlpha = fade * 0.55; ctx.strokeStyle = j === 1 ? pal.core : pal.mid; ctx.lineWidth = 3;
+          ctx.save(); ctx.translate(bc[0], W2L([0, (-10 - j * 17) * CUR.vs + p.dy])[1]); ctx.scale(1, 0.28); ctx.globalAlpha = fade * 0.55; ctx.strokeStyle = j === 1 ? pal.core : pal.mid; ctx.lineWidth = 3;
           ctx.beginPath(); ctx.arc(0, 0, 30 + j * 4, head * 0.8 + j, head * 0.8 + j + 2.4); ctx.stroke(); ctx.restore();
         }
       });
@@ -857,7 +902,7 @@ function fxWhirlwind(ctx, layer, p, pal, u, seed) {
 function fxQuake(ctx, layer, p, pal, u, seed) {
   var sx = tipPos(fz('Warrior', 'quake', 0.4), 'Warrior')[0], t = seg(u, 0.4, 1), i, fadeAll = 1 - seg(u, 0.86, 1);
   if (layer === 'front' && u < 0.42) { // charge glow on the raised blade
-    var tp = tipPos(p, 'Warrior'), cg = seg(u, 0.12, 0.36);
+    var tp = W2L(tipPos(p, 'Warrior')), cg = seg(u, 0.12, 0.36);
     glow(ctx, function () { radial(ctx, tp[0], tp[1], 6 + 12 * cg, pal.mid, cg * 0.9); star4(ctx, tp[0], tp[1], 10 * cg, u * 8, pal.core, cg);
       for (var q = 0; q < 6; q++) { var an = q * 1.05 + u * 9, rr = 22 * (1 - cg) + 4; star4(ctx, tp[0] + Math.cos(an) * rr, tp[1] + Math.sin(an) * rr, 1.8, an, pal.spark, cg); } });
   }
@@ -916,7 +961,7 @@ function fxMeteor(ctx, layer, p, pal, u, seed) {
     }
     return;
   }
-  var tp = tipPos(p, 'Mage'), cg = seg(u, 0.08, 0.42) * (1 - seg(u, 0.5, 0.62));
+  var tp = W2L(tipPos(p, 'Mage')), cg = seg(u, 0.08, 0.42) * (1 - seg(u, 0.5, 0.62));
   if (cg > 0) glow(ctx, function () { radial(ctx, tp[0], tp[1], 5 + 9 * cg, pal.mid, cg); star4(ctx, tp[0], tp[1], 9 * cg, u * 6, pal.core, cg); });
   if (k > 0 && k < 1) {
     var c = pos(k);
@@ -945,7 +990,7 @@ function fxMeteor(ctx, layer, p, pal, u, seed) {
 var SPIRIT_T = [[58, -22], [82, -50], [70, -6], [98, -32], [88, -62]];
 function fxSpirits(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var bc = bodyPoint(p, 6, CUR.orb, true), orbitR = CUR.orbitR * EASE.out(seg(u, 0.06, 0.22)), i, N = 5;
+  var bc = W2L(bodyPoint(p, 6, CUR.orb, true)), orbitR = CUR.orbitR * EASE.out(seg(u, 0.06, 0.22)), i, N = 5;
   function orbitPos(uu, ii) { var a = ii * Math.PI * 2 / N + uu * 9; return [bc[0] + Math.cos(a) * orbitR, bc[1] + Math.sin(a) * orbitR * 0.6 - 4]; }
   function spirit(x, y, ang, a, big) {
     glow(ctx, function () { radial(ctx, x, y, 9 * big, pal.outer, 0.5 * a); radial(ctx, x, y, 5.5 * big, pal.mid, 0.9 * a); radial(ctx, x, y, 2.6 * big, pal.core, a); });
@@ -975,7 +1020,7 @@ function fxSpirits(ctx, layer, p, pal, u, seed) {
 
 // ---- Archer: Autumn Arrow Rain
 function fxRain(ctx, layer, p, pal, u, seed) {
-  var fzp = fz('Archer', 'rain', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), th = -fzp.wA + fzp.lean, dir = [Math.cos(th), Math.sin(th)];
+  var fzp = fz('Archer', 'rain', 0.34), hp = handPos(fzp), B = W2L(bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true)), th = -fzp.wA + fzp.lean, dir = [Math.cos(th), Math.sin(th)];
   var tx = 60, fadeAll = 1 - seg(u, 0.88, 1), i, N = 16;
   if (layer === 'back') {
     groundCircle(ctx, tx, -2, 14 + 24 * EASE.out(seg(u, 0.3, 0.5)), u * 2.4, pal, seg(u, 0.3, 0.42) * fadeAll * (0.8 + 0.2 * Math.sin(u * 40)), 0.3);
@@ -1011,7 +1056,7 @@ function fxRain(ctx, layer, p, pal, u, seed) {
 // ---- Archer: Spirit Piercer (charged beam)
 function fxPierce(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Archer', 'pierce', 0.46), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), i;
+  var fzp = fz('Archer', 'pierce', 0.46), hp = handPos(fzp), B = W2L(bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true)), i;
   var ch = seg(u, 0.08, 0.44), bx = B[0], by = B[1], LEN = 130;
   if (ch > 0 && u < 0.5) {
     var orbA = (1 - seg(u, 0.44, 0.5));
@@ -1044,28 +1089,28 @@ function fxPierce(ctx, layer, p, pal, u, seed) {
 
 // ---- Thief: Shadow Step (dash / afterimages / vanish)
 function fxShadowStep(ctx, layer, p, pal, u, seed) {
-  var fadeA = 1 - seg(u, 0.5, 0.7), i, tx = 58 + 26;
+  var fadeA = 1 - seg(u, 0.5, 0.7), i, tx = 58 + 26, SC = W2L([tx - 8, CUR.dashY]), sx0 = SC[0], sy0 = SC[1];
   if (layer === 'back') {
     var ds = seg(u, 0.2, 0.34) * (1 - seg(u, 0.34, 0.52));
     if (ds > 0) for (i = 0; i < 6; i++) { var rg = rng(seed * 5 + i), y = (-6 - rg() * 46) * CUR.vs, x1 = Math.max(p.dx - 6, -6);
-      beam(ctx, -6 - rg() * 4, y, x1, y, 1.8 + rg() * 1.4, pal, ds); }
-    puff(ctx, -2, -2, u, 0.18, seed, pal); puff(ctx, 58, -2, u, 0.66, seed + 1, pal); puff(ctx, 0, -2, u, 0.82, seed + 2, pal);
+      var yw = W2L([0, y])[1], xa = W2L([-6 - rg() * 4, 0])[0], xb = W2L([x1, 0])[0]; beam(ctx, xa, yw, xb, yw, 1.8 + rg() * 1.4, pal, ds); }
+    puff(ctx, W2L([-2, -2])[0], -2, u, 0.18, seed, pal); puff(ctx, W2L([58, -2])[0], -2, u, 0.66, seed + 1, pal); puff(ctx, W2L([0, -2])[0], -2, u, 0.82, seed + 2, pal);
     return;
   }
   var st = seg(u, 0.34, 0.74);
   if (st > 0 && st < 1) {
     var big = 1 - st;
-    glow(ctx, function () { radial(ctx, tx - 8, CUR.dashY, 22 * (1 + st), pal.mid, 0.55 * big); });
+    glow(ctx, function () { radial(ctx, sx0, sy0, 22 * (1 + st), pal.mid, 0.55 * big); });
     var hk = seg(u, 0.34, 0.45); // dark/white anime flash
-    if (hk > 0 && hk < 1) { ctx.globalAlpha = (1 - hk) * 0.55; ctx.fillStyle = '#12052b'; ctx.beginPath(); ctx.arc(tx - 8, CUR.dashY, 8 + 22 * EASE.out(hk), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+    if (hk > 0 && hk < 1) { ctx.globalAlpha = (1 - hk) * 0.55; ctx.fillStyle = '#12052b'; ctx.beginPath(); ctx.arc(sx0, sy0, 8 + 22 * EASE.out(hk), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
     var list = [[0.36, 2.5, 0.6, -2, 0, 17], [0.41, 0.4, 2.5, -8, 3, 17], [0.45, 2.9, 0.8, 4, -2, 19]];
     list.forEach(function (s, j) {
       var t = seg(u, s[0], s[0] + 0.15); if (t <= 0 || t >= 1) return;
-      crescent(ctx, tx - 8 + s[4], CUR.slashY + s[3], s[5], lerp(s[1], s[2], EASE.out(clamp01(t * 1.6))), lerp(s[1], s[2], EASE.io(clamp01((t - 0.15) * 1.3))), 5.5, pal, 1 - t * 0.6, 1);
+      crescent(ctx, sx0 + s[4], sy0 + (CUR.slashY - CUR.dashY) + s[3], s[5], lerp(s[1], s[2], EASE.out(clamp01(t * 1.6))), lerp(s[1], s[2], EASE.io(clamp01((t - 0.15) * 1.3))), 5.5, pal, 1 - t * 0.6, 1);
     });
     var ft = seg(u, 0.4, 0.72);
     if (ft > 0 && ft < 1) {
-      var L = 24 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft, fx = tx - 6, fy2 = CUR.dashY * 0.93;
+      var L = 24 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft, fx = sx0 + 2, fy2 = sy0 - CUR.dashY * 0.07;
       glow(ctx, function () {
         ctx.lineCap = 'round'; ctx.strokeStyle = pal.core; ctx.lineWidth = 2.4; ctx.globalAlpha = fa;
         ctx.beginPath(); ctx.moveTo(fx - L, fy2 - L * 0.5); ctx.lineTo(fx + L, fy2 + L * 0.5); ctx.moveTo(fx + L, fy2 - L * 0.5); ctx.lineTo(fx - L, fy2 + L * 0.5); ctx.moveTo(fx - L * 0.2, fy2 - L); ctx.lineTo(fx + L * 0.2, fy2 + L); ctx.stroke();
@@ -1082,7 +1127,7 @@ function fxShadowStep(ctx, layer, p, pal, u, seed) {
 // ---- Thief: Whirling Kunai (7-blade fan)
 function fxKunai(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Thief', 'kunai', 0.3), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + CUR.thr, hp[1], true), i, N = 7, fadeAll = 1 - seg(u, 0.88, 1);
+  var fzp = fz('Thief', 'kunai', 0.3), hp = handPos(fzp), O = W2L(bodyPoint(fzp, hp[0] + CUR.thr, hp[1], true)), i, N = 7, fadeAll = 1 - seg(u, 0.88, 1);
   var sw = seg(u, 0.24, 0.42);
   if (sw > 0 && sw < 1) { crescent(ctx, O[0] - 4, O[1] + 1, 15, lerp(3.0, 0.4, EASE.out(sw)), lerp(3.0, 0.4, EASE.io(clamp01((sw - 0.2) * 1.25))), 5, pal, 1 - sw * 0.5, 1);
     crescent(ctx, O[0] - 8, O[1] + 7, 12, lerp(0.2, 2.8, EASE.out(sw)), lerp(0.2, 2.8, EASE.io(clamp01((sw - 0.2) * 1.25))), 4, pal, 1 - sw * 0.6, 1); }
@@ -1230,7 +1275,7 @@ function fxUppercut(ctx, layer, p, pal, u, seed) {
   }
   var sh = [CUR.shF[0] + p.dx, CUR.shF[1] + p.dy];
   var head = lerp(-0.4, 3.1, EASE.out(seg(u, 0.2, 0.4))), tail = lerp(-0.4, 3.1, EASE.io(seg(u, 0.26, 0.66)));
-  if (head - tail > 0.02 && u > 0.2) crescent(ctx, sh[0], sh[1] + 2, CUR.slashR, head, tail, 10, pal, 1 - seg(u, 0.64, 0.9));
+  if (head - tail > 0.02 && u > 0.2) crescentAt(ctx, [sh[0] + Math.sin(head) * CUR.slashR, sh[1] + 2 + Math.cos(head) * CUR.slashR], CUR.slashR, head, tail, 10, pal, 1 - seg(u, 0.64, 0.9));
   if (e > 0) {
     var H = 84 * e * (0.92 + 0.08 * Math.sin(u * 70)), ph = u * 40;
     glow(ctx, function () {
@@ -1245,7 +1290,7 @@ function fxUppercut(ctx, layer, p, pal, u, seed) {
 
 // ---- Warrior: Acorn Aegis
 function fxAegis(ctx, layer, p, pal, u, seed) {
-  var S = [CUR.shield[0] + p.dx * 0.3, CUR.shield[1]], g = EASE.out(seg(u, 0.1, 0.26)), i, bk = seg(u, 0.46, 1), fadeAll = 1 - seg(u, 0.86, 1);
+  var S = W2L([CUR.shield[0] + p.dx * 0.3, CUR.shield[1]]), g = EASE.out(seg(u, 0.1, 0.26)), i, bk = seg(u, 0.46, 1), fadeAll = 1 - seg(u, 0.86, 1);
   if (layer === 'back') {
     if (bk > 0 && bk < 1) glow(ctx, function () { ring(ctx, S[0] - 4, -1, 6 + 52 * EASE.out(bk), 4 * (1 - bk) + 0.5, pal.mid, 1 - bk, 0.28); radial(ctx, S[0], -2, 30, pal.mid, (1 - bk) * 0.6); });
     return;
@@ -1284,7 +1329,7 @@ function fxFrost(ctx, layer, p, pal, u, seed) {
     glow(ctx, function () { ctx.save(); ctx.globalAlpha = fk * 0.4 * fadeAll; ctx.fillStyle = pal.core; ctx.beginPath(); ctx.ellipse(54, -1, 46 * EASE.out(fk), 4, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore(); });
     return;
   }
-  var tip = tipPos(p, 'Mage'), cg = seg(u, 0.1, 0.4) * (1 - seg(u, 0.4, 0.55));
+  var tip = W2L(tipPos(p, 'Mage')), cg = seg(u, 0.1, 0.4) * (1 - seg(u, 0.4, 0.55));
   if (cg > 0) glow(ctx, function () { radial(ctx, tip[0], tip[1], 5 + 9 * cg, pal.mid, cg); star4(ctx, tip[0], tip[1], 9 * cg, u * 5, pal.core, cg); });
   // snow
   glow(ctx, function () { for (i = 0; i < 16; i++) { var r = rng(seed * 11 + i), f = ((u * 1.4 + r()) % 1); star4(ctx, 10 + r() * 100 + Math.sin(f * 9 + i) * 3, -70 + f * 70, 1.1 + r() * 1.2, f * 6, pal.core, seg(u, 0.24, 0.4) * fadeAll * 0.9); } });
@@ -1301,7 +1346,7 @@ function fxFrost(ctx, layer, p, pal, u, seed) {
   // frost flower
   var op = EASE.out(seg(u, 0.42, 0.58)), fl = op * alive;
   if (fl > 0.02) {
-    var fx0 = 64, fy0 = -22, glw = 7 + 8 * op;
+    var FC = W2L([64, -22]), fx0 = FC[0], fy0 = FC[1], glw = 7 + 8 * op;
     glow(ctx, function () { radial(ctx, fx0, fy0, 22 * op, pal.core, 0.5 * fl); });
     for (i = 0; i < 7; i++) {
       var an = -Math.PI + (i + 0.5) * Math.PI / 7 + (i === 0 || i === 6 ? 0 : 0), L = (10 + (i % 2) * 5) * op;
@@ -1317,19 +1362,20 @@ function fxFrost(ctx, layer, p, pal, u, seed) {
       var r2 = rng(seed * 37 + i), bx = 28 + r2() * 56, by = -4 - r2() * 28, ang = -Math.PI * (0.1 + 0.8 * r2()) + (r2() - 0.5), sp = 30 + r2() * 70 + (bx - 28) * 0.2;
       shardShape(ctx, bx + Math.cos(ang) * sp * e * 0.6 + (bx - 62) * 0.3 * e, by + Math.sin(ang) * sp * e * 0.6 + 40 * e * e, 2.4 + r2() * 2.6, r2() * 6 + e * 9, i % 3 ? '#bdeeff' : '#ffffff', fa);
     }
-    glow(ctx, function () { radial(ctx, 62, -22, 20 + 26 * e, pal.core, (1 - shatter) * 0.55); ring(ctx, 62, -22, 6 + 40 * e, 2 * (1 - shatter) + 0.4, pal.core, 1 - shatter, 0.7); });
-    sparks(ctx, pal, 62, -22, u, 0.64, 10, seed, { a0: -3.1, a1: 0.1, s0: 60, s1: 200, life: 0.2, size: 2.2 });
+    var SHC = W2L([62, -22]);
+    glow(ctx, function () { radial(ctx, SHC[0], SHC[1], 20 + 26 * e, pal.core, (1 - shatter) * 0.55); ring(ctx, SHC[0], SHC[1], 6 + 40 * e, 2 * (1 - shatter) + 0.4, pal.core, 1 - shatter, 0.7); });
+    sparks(ctx, pal, SHC[0], SHC[1], u, 0.64, 10, seed, { a0: -3.1, a1: 0.1, s0: 60, s1: 200, life: 0.2, size: 2.2 });
   }
 }
 
 // ---- Mage: Gravity Vortex
 function fxVortex(ctx, layer, p, pal, u, seed) {
-  var V = [58 + p.dx * 0.3, -34], g = EASE.out(seg(u, 0.14, 0.46)), ex = seg(u, 0.64, 0.98), i, pre = 1 - seg(u, 0.64, 0.68);
+  var V = W2L([58 + p.dx * 0.3, -34]), g = EASE.out(seg(u, 0.14, 0.46)), ex = seg(u, 0.64, 0.98), i, pre = 1 - seg(u, 0.64, 0.68);
   if (layer === 'back') {
     if (g > 0) glow(ctx, function () { radial(ctx, V[0], V[1], 34 * g * (1 + ex), pal.outer, 0.45 * (1 - ex)); });
     return;
   }
-  var tip = tipPos(p, 'Mage'), cg = seg(u, 0.1, 0.36) * (1 - seg(u, 0.36, 0.5));
+  var tip = W2L(tipPos(p, 'Mage')), cg = seg(u, 0.1, 0.36) * (1 - seg(u, 0.36, 0.5));
   if (cg > 0) glow(ctx, function () { radial(ctx, tip[0], tip[1], 6 + 8 * cg, pal.mid, cg); });
   if (g > 0 && pre > 0) {
     glow(ctx, function () {
@@ -1358,7 +1404,7 @@ function fxVortex(ctx, layer, p, pal, u, seed) {
 // ---- Archer: Maple Ricochet
 function fxRicochet(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Archer', 'ricochet', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), i;
+  var fzp = fz('Archer', 'ricochet', 0.34), hp = handPos(fzp), B = W2L(bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true)), i;
   var pts = [[B[0], B[1]], [B[0] + 56, -4], [B[0] + 26, -52], [B[0] + 90, -34], [B[0] + 62, -6]], cum = [0], total = 0;
   for (i = 1; i < pts.length; i++) { total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); cum.push(total); }
   function at(s) { s = Math.max(0, Math.min(total, s)); for (var k = 1; k < pts.length; k++) if (s <= cum[k] + 1e-6) { var f = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1); return [lerp(pts[k - 1][0], pts[k][0], f), lerp(pts[k - 1][1], pts[k][1], f), Math.atan2(pts[k][1] - pts[k - 1][1], pts[k][0] - pts[k - 1][0])]; } return [pts[4][0], pts[4][1], 0]; }
@@ -1392,7 +1438,7 @@ function vineGeom(i, g, tx) {
   return pts;
 }
 function fxThorns(ctx, layer, p, pal, u, seed) {
-  var tx = 58, i, fadeAll = 1 - seg(u, 0.88, 1), fzp = fz('Archer', 'thornvines', 0.3), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true);
+  var tx = 58, i, fadeAll = 1 - seg(u, 0.88, 1), fzp = fz('Archer', 'thornvines', 0.3), hp = handPos(fzp), B = W2L(bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true));
   if (layer === 'back') groundCircle(ctx, tx, -1, 12 + 24 * EASE.out(seg(u, 0.3, 0.5)), -u * 2, pal, seg(u, 0.3, 0.42) * fadeAll, 0.3);
   if (layer === 'front') {
     var sh = seg(u, 0.32, 0.4);
@@ -1420,7 +1466,7 @@ function fxThorns(ctx, layer, p, pal, u, seed) {
 
 // ---- Thief: Venom Smoke Bomb
 function fxSmoke(ctx, layer, p, pal, u, seed) {
-  var fzp = fz('Thief', 'smokebomb', 0.28), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + CUR.thr - 1, hp[1], true), T = [46, -4], i, N = 16, fadeAll = 1 - seg(u, 0.82, 1);
+  var fzp = fz('Thief', 'smokebomb', 0.28), hp = handPos(fzp), O = W2L(bodyPoint(fzp, hp[0] + CUR.thr - 1, hp[1], true)), T = [46, -4], i, N = 16, fadeAll = 1 - seg(u, 0.82, 1);
   if (layer === 'front') {
     var k = seg(u, 0.26, 0.40);
     if (k > 0 && k < 1) { var bx = lerp(O[0], T[0], k), by = lerp(O[1], T[1], k) - 26 * Math.sin(Math.PI * k);
@@ -1447,22 +1493,22 @@ function fxSmoke(ctx, layer, p, pal, u, seed) {
 // ---- Thief: Chain Shadow Dash
 var CHAIN_C = [[0, 0, 0.20], [28, -10, 0.26], [62, 0, 0.36], [30, -22, 0.46], [80, -4, 0.56]];
 function fxChain(ctx, layer, p, pal, u, seed) {
-  var i, FL = 0.56;
+  var i, FL = 0.56, dc = W2L([0, CUR.dashY])[1];
   if (layer === 'back') {
     var vk = seg(u, 0.5, 0.56) * (1 - seg(u, 0.56, 0.7));
-    if (vk > 0) { ctx.save(); var vg = ctx.createRadialGradient(50, -40, 20, 50, -40, 150); vg.addColorStop(0, 'rgba(10,2,32,' + 0.38 * vk + ')'); vg.addColorStop(1, 'rgba(10,2,32,0)'); ctx.fillStyle = vg; ctx.fillRect(-120, -190, 360, 260); ctx.restore(); }
-    puff(ctx, -2, -2, u, 0.18, seed, pal); puff(ctx, 80, -2, u, 0.7, seed + 1, pal); puff(ctx, 0, -2, u, 0.84, seed + 2, pal);
+    if (vk > 0) { ctx.save(); var vg = ctx.createRadialGradient(50, -40, 20, 50, -40, WK > 1 ? 90 : 150); vg.addColorStop(0, 'rgba(10,2,32,' + 0.38 * vk + ')'); vg.addColorStop(1, 'rgba(10,2,32,0)'); ctx.fillStyle = vg; ctx.fillRect(-105, -195, 310, 310); ctx.restore(); }
+    puff(ctx, W2L([-2, -2])[0], -2, u, 0.18, seed, pal); puff(ctx, W2L([80, -2])[0], -2, u, 0.7, seed + 1, pal); puff(ctx, W2L([0, -2])[0], -2, u, 0.84, seed + 2, pal);
     return;
   }
   for (i = 1; i < CHAIN_C.length; i++) {
     var a = CHAIN_C[i - 1], b = CHAIN_C[i], t = seg(u, b[2] - 0.07, b[2] + 0.02) * (1 - seg(u, b[2] + 0.02, b[2] + 0.2));
-    if (t > 0) beam(ctx, a[0] + 8, CUR.dashY + a[1], b[0] + 14, CUR.dashY + b[1], 3.4, pal, t);
-    var sx = b[0] + 14, sy = CUR.dashY + b[1], k = seg(u, b[2], b[2] + 0.2);
+    if (t > 0) beam(ctx, a[0] + 8, dc + a[1], b[0] + 14, dc + b[1], 3.4, pal, t);
+    var sx = b[0] + 14, sy = dc + b[1], k = seg(u, b[2], b[2] + 0.2);
     if (k > 0 && k < 1) { var L = 12 * EASE.out(Math.min(1, k * 3)); glow(ctx, function () { ctx.lineCap = 'round'; ctx.globalAlpha = 1 - k; ctx.strokeStyle = pal.core; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(sx - L, sy - L * 0.6); ctx.lineTo(sx + L, sy + L * 0.6); ctx.moveTo(sx + L, sy - L * 0.6); ctx.lineTo(sx - L, sy + L * 0.6); ctx.stroke(); }); impact(ctx, pal, sx, sy, u, b[2], 6); }
   }
   var fk = seg(u, FL - 0.02, FL + 0.03), hold = 1 - seg(u, FL + 0.04, 0.74);
   if (fk > 0 && hold > 0) {
-    var x0 = -6, y0 = -86, x1 = x0 + 134 * EASE.out(fk), y1 = y0 + 92 * EASE.out(fk), w = 7 * hold;
+    var x0 = -6, y0 = -86, x1 = x0 + 134 * EASE.out(fk), y1 = y0 + (WK === 1 ? 92 : 85) * EASE.out(fk), w = 7 * hold;
     glow(ctx, function () {
       var layers = [[3.2, pal.outer, 0.4], [1.7, pal.mid, 0.9], [0.55, pal.core, 1]];
       for (var l = 0; l < layers.length; l++) { var hw = w * layers[l][0] / 2, dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L; ctx.globalAlpha = layers[l][2] * hold; ctx.fillStyle = layers[l][1];
@@ -1480,12 +1526,12 @@ CUSTOM_FX['Archer:ricochet'] = fxRicochet; CUSTOM_FX['Archer:thornvines'] = fxTh
 function drawCutIn(ctx, hero, cls, u, s, palIn) {
   if (u < 0 || u > 1) return;
   var pal = palIn || PAL[cls], name = hero.skillName || SKILL_NAMES[cls], inE = EASE.out(seg(u, 0, 0.25)), a = inE * (1 - seg(u, 0.78, 1));
-  var fs = Math.max(9, 8 * s), h = fs * 1.55;
+  var cs = hero.cutScale > 0 ? hero.cutScale : 1, fs = Math.max(9, 8 * s) * cs, h = fs * 1.55;
   ctx.save();
   ctx.font = '700 ' + fs + 'px Fredoka, "Fredoka One", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   var tw = ctx.measureText(name).width, w = tw + fs * 1.8, sk = h * 0.3;
-  var cx = hero.x + lerp(-26 * s, 0, inE), cy = hero.feetY - (hero.cutY || 90) * s;
+  var cx = hero.x + lerp(-26 * s * cs, 0, inE), cy = hero.feetY - ((hero.cutY || 90) + 7 * (cs - 1)) * s;
   ctx.globalAlpha = a;
   ctx.beginPath(); ctx.moveTo(cx - w / 2 + sk, cy - h / 2); ctx.lineTo(cx + w / 2 + sk, cy - h / 2); ctx.lineTo(cx + w / 2 - sk, cy + h / 2); ctx.lineTo(cx - w / 2 - sk, cy + h / 2); ctx.closePath();
   var gr = ctx.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0); gr.addColorStop(0, '#1b1030'); gr.addColorStop(1, '#3a1f5e');
@@ -1690,12 +1736,6 @@ function drawBuiltinBody(ctx, look, cls, p) {
 
 // ---------------------------------------------------------------- MAIN
 var _layer = null;
-function makeDocCanvas(w, h) {
-  if (typeof document === 'undefined') return null;
-  var c = document.createElement('canvas');
-  c.width = w; c.height = h;
-  return c;
-}
 function getLayer(hero, w, h) {
   if (!effectsHigh) return null;
   if (_layer && _layer.w === w && _layer.h === h && _layer.owner === hero.makeCanvas) return _layer.c;
@@ -1703,8 +1743,8 @@ function getLayer(hero, w, h) {
   try {
     if (hero.makeCanvas) c = hero.makeCanvas(w, h);
     else if (typeof OffscreenCanvas !== 'undefined') c = new OffscreenCanvas(w, h);
+    else if (typeof document !== 'undefined') { c = document.createElement('canvas'); c.width = w; c.height = h; }
   } catch (e) { c = null; }
-  if (!c) { try { c = makeDocCanvas(w, h); } catch (e2) { c = null; } }
   _layer = c ? { c: c, w: w, h: h, owner: hero.makeCanvas } : null;
   return c;
 }
@@ -1718,7 +1758,9 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   var M = resolveBodyMetrics(hero), popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M };
   CUR = M;
   var p0 = getPose(poseName, poseAgeMs, popts);
-  var hp = toHeroPose(p0), p = fallbackParams(p0, hp, M); // everything below is driven by the public pose object (+ weapon/cape extras)
+  var hp = toHeroPose(p0), p = fallbackParams(p0, hp, M);
+  var fk = +hero.skillFxScale; p.fxK = (hero.skillFxScale != null && isFinite(fk) && fk > 0) ? Math.min(fk, 8) : SKILL_FX_SCALE;
+  var ck = +hero.skillCutScale; p.cutK = (hero.skillCutScale != null && isFinite(ck) && ck > 0) ? Math.min(ck, 3) : 1 + (p.fxK - 1) * 0.25; // everything below is driven by the public pose object (+ weapon/cape extras)
   var x = hero.x || 0, fy = hero.feetY || 0;
   ctx.save();
   ctx.translate(x, fy); ctx.scale(s * f, s);
@@ -1771,9 +1813,15 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   }
   drawEffects(ctx, 'front', p, seed);
   ctx.restore();
-  if (p.pose === 'skill') drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName, cutY: M.cutY }, cls, p.u, s, skillPal(cls, p.sid));
+  if (p.pose === 'skill' && hero.cutIn !== false) drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName, cutY: M.cutY, cutScale: p.cutK }, cls, p.u, s, skillPal(cls, p.sid));
 }
 
+
+function setSkillFxScale(k) {
+  k = +k;
+  if (isFinite(k) && k > 0) SKILL_FX_SCALE = Math.min(k, 8);
+  return SKILL_FX_SCALE;
+}
 
 export {
   drawHeroAnim,
@@ -1788,4 +1836,6 @@ export {
   SKILLS,
   BODY_METRICS,
   resolveBodyMetrics,
+  SKILL_FX_SCALE,
+  setSkillFxScale,
 };

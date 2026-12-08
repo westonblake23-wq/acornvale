@@ -74,7 +74,16 @@ function eye(ctx, x, y, iris, big = false) {
 
 const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" };
 
-export const renderState = { autoLow: false, effects: "high" };
+export const renderState = { autoLow: false, effects: "high", viewW: 390 };
+
+// Spirit Piercer reaches 499px to one side at 3x and scale 1. On a narrow phone
+// that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
+function skillFxScale(effects) {
+  const side = 499 * LOOK_SCALE;
+  const fit = ((renderState.viewW || 390) / side) * 3;
+  if (effects === "low") return 2;
+  return Math.min(3, Math.max(2, Math.round(fit * 100) / 100));
+}
 
 function paintHero(ctx, hero, now, effects) {
   const pose = hero.pose || "idle";
@@ -100,6 +109,7 @@ function paintHero(ctx, hero, now, effects) {
     skillId: pose === "skill" ? hero.skillId : undefined,
     skillName: pose === "skill" ? hero.skillName : undefined,
     effects,
+    skillFxScale: skillFxScale(effects),
   };
   animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
   HeroAnim.drawHeroAnim(ctx, animHero, pose, hero.poseAge || 0, hero.look);
@@ -559,6 +569,7 @@ export function createStage(canvas, getSnapshot) {
     const cssH = Math.max(1, rect.height);
     if (Math.abs(cssW - view.w) >= 2) view.w = cssW;
     if (Math.abs(cssH - view.h) >= 2) view.h = cssH;
+    renderState.viewW = view.w;
     ctx.setTransform(canvas.width / view.w, 0, 0, canvas.height / view.h, 0, 0);
     draw(ctx, getSnapshot() || {}, now, view, cam, dt);
     requestAnimationFrame(frame);
