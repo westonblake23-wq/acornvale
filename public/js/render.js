@@ -85,6 +85,28 @@ function skillFxScale(effects) {
   return Math.min(3, Math.max(2, Math.round(fit * 100) / 100));
 }
 
+function heldDrawWeapon(hero) {
+  const weapon = hero?.weapon;
+  if (!weapon || typeof weapon.id !== "string" || typeof weapon.tier !== "string") return undefined;
+  return { id: weapon.id, tier: weapon.tier, element: weapon.element || "none" };
+}
+
+function applyWeaponMetrics(animHero) {
+  const lookApi = globalThis.AcornLook;
+  if (!animHero.weapon || !lookApi || typeof lookApi.weaponMetrics !== "function") return;
+  let extra = null;
+  try {
+    extra = lookApi.weaponMetrics(animHero.weapon, animHero.class);
+  } catch {
+    return;
+  }
+  if (!extra || extra.tip == null) return;
+  const existing = HeroAnim.resolveBodyMetrics(animHero);
+  const length = Array.isArray(extra.tip) ? extra.tip[1] : extra.tip;
+  const tip = typeof length === "number" ? { ...existing.tip, [animHero.class]: length } : extra.tip;
+  animHero.bodyMetrics = { ...existing, tip };
+}
+
 function paintHero(ctx, hero, now, effects) {
   const pose = hero.pose || "idle";
   const climbing = !!hero.onLadder && pose === "idle";
@@ -110,7 +132,9 @@ function paintHero(ctx, hero, now, effects) {
     skillName: pose === "skill" ? hero.skillName : undefined,
     effects,
     skillFxScale: skillFxScale(effects),
+    weapon: heldDrawWeapon(hero),
   };
+  applyWeaponMetrics(animHero);
   animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
   HeroAnim.drawHeroAnim(ctx, animHero, pose, hero.poseAge || 0, hero.look);
   ctx.restore();

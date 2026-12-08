@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLASSES } from "./content.js";
+import { CLASSES, ITEM_BY_ID, TIER_DROP_RATES, rollWeaponTier } from "./content.js";
 import {
   allocate,
   applyOffline,
@@ -10,14 +10,18 @@ import {
   toggleLoadout,
   choosePath,
   createPlayer,
+  heldWeapon,
+  makeItem,
   markSwing,
   derive,
   equip,
   retrain,
+  rewardKill,
   sell,
   tick,
   travel,
   upgradeSkill,
+  viewCombatant,
   viewPlayer,
 } from "./sim.js";
 
@@ -168,4 +172,45 @@ test("the skill flourish is saved on the pose and does not change the path", () 
   assert.equal(player.pose.skillName, "Acorn Meteor");
   assert.equal(derive(player).matk, before);
   assert.equal(viewPlayer(player).effectId, "meteor");
+});
+
+test("weapon tiers roll from one config and only an owned weapon equips", () => {
+  assert.equal(TIER_DROP_RATES.god, 1e-9);
+  assert.ok(TIER_DROP_RATES.epic > TIER_DROP_RATES.god);
+  assert.equal(rollWeaponTier(() => 0), "god");
+  assert.equal(rollWeaponTier(() => 5e-10), "god");
+  assert.notEqual(rollWeaponTier(() => 1e-9), "god");
+  assert.equal(rollWeaponTier(() => 0.5), "starter");
+
+  const player = hero("warrior", "Smith");
+  const events = [];
+  const scripted = [0, 0, 0.5, 0];
+  let cursor = 0;
+  rewardKill(player, { name: "Puff", xp: 1, gold: 1 }, () => scripted[cursor++] ?? 0.99, (event) => events.push(event));
+  const dropped = player.inventory.find((item) => item.tier === "god");
+  assert.ok(dropped);
+  assert.equal(dropped.templateId, "training-blade");
+  assert.equal(dropped.name, "God Scythe");
+  assert.equal(dropped.element, "none");
+  assert.ok(dropped.atk > 8);
+  assert.equal(events.some((event) => event.type === "god"), true);
+
+  const shop = makeItem(ITEM_BY_ID.get("frost-brand"), "common", Math.random);
+  assert.equal(shop.tier, "epic");
+  assert.equal(shop.element, "ice");
+  const god = makeItem(ITEM_BY_ID.get("frost-brand"), "common", Math.random, "god");
+  assert.ok(god.atk > shop.atk);
+  player.inventory.push(shop);
+  assert.equal(equip(player, "missing").ok, false);
+  assert.equal(equip(player, shop.uid).ok, true);
+  assert.deepEqual(heldWeapon(player), { id: "frost-brand", tier: "epic", element: "ice" });
+  assert.deepEqual(viewCombatant(player).weapon, { id: "frost-brand", tier: "epic", element: "ice" });
+  const saved = JSON.parse(JSON.stringify(player.equipment.weapon));
+  assert.equal(saved.templateId, "frost-brand");
+  assert.equal(saved.tier, "epic");
+  assert.equal(saved.element, "ice");
+
+  const foreign = makeItem(ITEM_BY_ID.get("petal-wand"), "common", Math.random);
+  player.inventory.push(foreign);
+  assert.equal(equip(player, foreign.uid).ok, false);
 });

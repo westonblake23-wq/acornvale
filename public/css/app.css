@@ -682,6 +682,17 @@ nav button.active { color: var(--gold); }
 .item-tile span { color: var(--muted); font-size: 11px; font-weight: 700; }
 .item-tile.rarity-fine { border-color: #7eb6e0; }
 .item-tile.rarity-rare { border-color: #c9a0e8; }
+.item-tile.tier-starter { border-color: #9aa4b2; }
+.item-tile.tier-mid { border-color: #3aaa6a; }
+.item-tile.tier-rare { border-color: #5b8def; }
+.item-tile.tier-epic { border-color: #b07be0; }
+.item-tile.tier-god { border-color: #d23b4a; }
+.tier-label { font-size: 11px; font-weight: 800; text-transform: capitalize; }
+.tier-label.tier-starter { color: #9aa4b2; }
+.tier-label.tier-mid { color: #7ddea8; }
+.tier-label.tier-rare { color: #8eb6ff; }
+.tier-label.tier-epic { color: #d2b0f0; }
+.tier-label.tier-god { color: #ff6b78; }
 .item-detail { display: flex; flex-direction: column; gap: 10px; }
 .fs-toggle {
   position: absolute;

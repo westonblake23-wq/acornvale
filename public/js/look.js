@@ -1,4 +1,4 @@
-/** Character look data and renderer (v3 samurai). Shared by the browser and the server. */
+/** Character look data and renderer. Shared by the browser and the server. */
 const OUTFITS_BY_BODY = { male: ['tunic', 'vest', 'cloak'], female: ['dress', 'robe', 'blouse'] };
 const LOOK_OPTIONS = {
   body: ['male', 'female'],
@@ -76,6 +76,78 @@ const EYE_STYLES = {
   fierce: { r: 1.55, cut: null,  brow: [3.9, 1.8, 1.25], mouth: 'frown' },
   gentle: { r: 1.5,  cut: null,          brow: [4.2, -1.0, 0.9], mouth: 'smile' }
 };
+
+// ======================= WEAPON LOOKS =======================
+// 5 tiers per class: starter, mid, rare, epic, god (god = a crimson scythe for every class). Pick with hero.weapon (see SPEC "Weapons").
+const WEAPON_TIERS = ['starter', 'mid', 'rare', 'epic', 'god'];
+const TIER_ALIASES = {   // lower-case; also numeric 1..5 (see tierOf)
+  starter: 0, common: 0, basic: 0, wood: 0, t1: 0,
+  mid: 1, uncommon: 1, iron: 1, t2: 1,
+  rare: 2, steel: 2, t3: 2,
+  epic: 3, crystal: 3, t4: 3,
+  god: 4, godly: 4, scythe: 4, t5: 4
+};
+// the game's own weapon template ids (server/content.js): tier = grove (clover, orchard, hollow, glass, spire); element = flavour
+const WEAPON_ITEMS = {
+  'training-blade': ['Warrior', 0, 'none'], 'briar-saber': ['Warrior', 1, 'nature'], 'cinder-fang': ['Warrior', 2, 'fire'], 'frost-brand': ['Warrior', 3, 'ice'], 'star-cleaver': ['Warrior', 3, 'none'],
+  'petal-wand': ['Mage', 0, 'none'], 'orchard-staff': ['Mage', 1, 'nature'], 'ember-rod': ['Mage', 2, 'fire'], 'glass-spire': ['Mage', 3, 'ice'], 'comet-baton': ['Mage', 3, 'none'],
+  'twig-bow': ['Archer', 0, 'none'], 'pip-bow': ['Archer', 1, 'nature'], 'hollow-longbow': ['Archer', 2, 'none'], 'ice-recurve': ['Archer', 3, 'ice'], 'moon-bow': ['Archer', 3, 'shadow'],
+  'pocket-pin': ['Thief', 0, 'none'], 'orchard-knife': ['Thief', 1, 'nature'], 'shade-dagger': ['Thief', 2, 'shadow'], 'glass-stiletto': ['Thief', 3, 'ice'], 'night-star': ['Thief', 3, 'shadow']
+};
+const WEAPON_ELEMENTS = { fire: '#ff7a2a', ice: '#7fd8ff', nature: '#5fd16a', shadow: '#9a5cff' };
+const KIND_CLASS = { sword: 'Warrior', blade: 'Warrior', katana: 'Warrior', staff: 'Mage', wand: 'Mage', rod: 'Mage', bow: 'Archer', dagger: 'Thief', daggers: 'Thief', knife: 'Thief', scythe: null };
+// reach along the weapon from the hand (BODY_METRICS.tip convention) and glow, per class + tier [starter, mid, rare, epic, god]
+const WEAPON_TIPS = { Warrior: [22, 23, 24, 26, 31], Mage: [20, 21, 22, 24, 31], Archer: [0, 0, 0, 0, 31], Thief: [10, 11, 12, 13.5, 31] };
+const WEAPON_HEAD = { Mage: [19, 20, 21, 23], Archer: [10, 10.5, 11, 12.5], Thief: [10, 11, 12, 13.5] };   // staff head centre / bow half-height / dagger length
+const TIER_GLOW = ['#e8c98a', '#d0d6de', '#cfe0ff', '#8fe0ff', '#c01030'];
+const TIER_GLOW_A = [0, 0, 0.14, 0.24, 0.32];   // alpha at the centre (rare: only when an element is set)
+const TIER_COL = [
+  { main: '#d9a566', shade: '#b17f44', trim: '#8a5a2c', grip: '#5a3a22', gem: null },
+  { main: '#aeb7c2', shade: '#8791a0', trim: '#4a4f5a', grip: '#3a3040', gem: null },
+  { main: '#e4ebf3', shade: '#bac6d4', trim: '#5c7fb8', grip: '#2b2430', gem: '#7fb0ff' },
+  { main: '#c4efff', shade: '#8fd0ee', trim: '#f2c14e', grip: '#7a1f2b', gem: '#ff4f6a' },
+  { main: '#b01830', shade: '#7a0f22', trim: '#efe3c8', grip: '#2a2230', gem: '#ff4f6a' }
+];
+const isHex = (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+const rgba = (hex, a) => { const [r, g, b] = hex2rgb(hex); return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')'; };
+function tierOf(v) {
+  if (typeof v === 'number' && isFinite(v) && Math.round(v) === v && v >= 1 && v <= 5) return v - 1;
+  if (typeof v !== 'string') return -1;
+  const s = v.trim().toLowerCase();
+  if (/^[1-5]$/.test(s)) return +s - 1;
+  return Object.prototype.hasOwnProperty.call(TIER_ALIASES, s) ? TIER_ALIASES[s] : -1;
+}
+const canonCls = (cls) => { const c = String(cls || '').toLowerCase(); return Object.keys(GEAR_REST).find(k => k.toLowerCase() === c) || null; };
+// item (id string | tier word | { id|templateId|itemId, tier, element, kind, color }) -> normalised look or null (= default weapon)
+function weaponLookFor(item, cls) {
+  if (item == null) return null;
+  const C = canonCls(cls);
+  const o = typeof item === 'string' || typeof item === 'number' ? (typeof item === 'string' && WEAPON_ITEMS[item] ? { id: item } : { tier: item }) : (typeof item === 'object' ? item : null);
+  if (!o) return null;
+  const id = [o.id, o.templateId, o.itemId].find(v => typeof v === 'string' && v) || null;
+  const rec = id ? WEAPON_ITEMS[id] : null;
+  let ti = tierOf(o.tier);
+  if (ti < 0 && rec) ti = rec[1];
+  if (ti < 0) return null;
+  if (rec && o.tier == null && C && rec[0] !== C) return null;                  // another class's weapon, no explicit tier
+  if (typeof o.kind === 'string') { const kc = KIND_CLASS[o.kind.toLowerCase()]; if (kc && C && kc !== C) return null; }
+  let element = o.element != null ? String(o.element).toLowerCase() : (rec ? rec[2] : 'none');
+  if (!WEAPON_ELEMENTS[element]) element = 'none';
+  return { tier: WEAPON_TIERS[ti], tierIndex: ti, id: id, element: element, color: isHex(o.color) ? o.color.toLowerCase() : null };
+}
+const DEFAULT_TIP = { Warrior: 24, Mage: 22, Archer: 0, Thief: 12 };
+// { tip: [x, y], glow: '#hex' | null (starter / unknown weapon: no tint), ... } in the weapon's hand-local frame at scale 1: y = distance from the hand along the weapon
+// (the number for BODY_METRICS.tip[cls]; 0 rad = pointing down), x = lateral offset (0 = on the axis).
+function weaponMetrics(weapon, cls) {
+  const C = canonCls(cls) || 'Warrior', L = weaponLookFor(weapon, C);
+  if (!L) return { tip: [0, DEFAULT_TIP[C]], tipLen: DEFAULT_TIP[C], glow: null, glowA: 0, tier: null, element: 'none', known: false };
+  const ti = L.tierIndex, E = WEAPON_ELEMENTS[L.element] || null, len = WEAPON_TIPS[C][ti];
+  const out = { tip: [0, len], tipLen: len, glow: ti === 0 ? null : ti === 4 ? TIER_GLOW[4] : (E ? E : TIER_GLOW[ti]), glowA: ti === 2 ? (E ? TIER_GLOW_A[2] : 0) : TIER_GLOW_A[ti], tier: L.tier, element: L.element, known: true };
+  if (ti === 4) { out.blade = [-11, 28]; out.reach = 34; }   // scythe: blade centre and farthest blade point from the hand
+  return out;
+}
+const WEAPON_LOOKS = { tiers: WEAPON_TIERS, aliases: TIER_ALIASES, items: WEAPON_ITEMS, elements: WEAPON_ELEMENTS, classes: {} };
+Object.keys(GEAR_REST).forEach(C => { WEAPON_LOOKS.classes[C] = {}; WEAPON_TIERS.forEach((t, i) => { WEAPON_LOOKS.classes[C][t] = { tip: [0, WEAPON_TIPS[C][i]], glow: TIER_GLOW[i], glowA: TIER_GLOW_A[i], colors: TIER_COL[i] }; }); });
 
 // Simple flat chibi samurai. Feet at (x, y); no-hair head top ~ -48 at scale 1, head ~52% of height.
 // Fine details only when scale >= 1.5.
@@ -158,14 +230,14 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
   const neckPivot = T + 0.6;
   // ---- lying correction (down pose): hero-anim rotates the whole body outside this function. Detect that rotation
   // from the canvas transform: lieGX = local-x component of the device "down" direction (0 upright, ~-1 lying flat).
-  let lieGX = 0, lieK = 0;
-  try {
-    const m = ctx.getTransform?.();
-    const det = m ? m.a * m.d - m.b * m.c : 0;
-    if (det) { let gx = -m.c / det, gy = m.a / det; const gl = Math.hypot(gx, gy) || 1; lieGX = gx / gl; }
-    const side = Math.abs(lieGX);
-    lieK = side <= LIE.gate ? 0 : Math.min(1, (side - LIE.gate) / (1 - LIE.gate));
-  } catch { lieGX = 0; lieK = 0; }
+    let lieGX = 0, lieK = 0;
+    try {
+      const m = ctx.getTransform?.();
+      const det = m ? m.a * m.d - m.b * m.c : 0;
+      if (det) { let gx = -m.c / det, gy = m.a / det; const gl = Math.hypot(gx, gy) || 1; lieGX = gx / gl; }
+      const side = Math.abs(lieGX);
+      lieK = side <= LIE.gate ? 0 : Math.min(1, (side - LIE.gate) / (1 - LIE.gate));
+    } catch { lieGX = 0; lieK = 0; }
   const lieOn = lieK > 0;
   const lieShift = (k) => { if (lieOn && k) ctx.translate(lieGX * k * lieK, 0); };
   // lower garments (hakama / skirt) counter part of the upper-body lying shift
@@ -359,8 +431,117 @@ function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
     if (hi) curve(hx - s * 1.8, hy2 - 1.2, hx - s * 2.9, hy2 - 0.2, hx - s * 1.8, hy2 + 1.0, IW, INK);   // thumb
     ctx.restore();
   };
+  // ---- equipped weapon looks (hero.weapon): only when a known weapon is given; otherwise the default weapon above is untouched
+  const WPN = CLS && P.weapon != null ? weaponLookFor(P.weapon, CLS) : null;
+  const drawWeaponLook = (s) => {
+    const W = LW, ti = WPN.tierIndex, V = Object.assign({}, TIER_COL[ti]);
+    const E = ti >= 1 ? (WEAPON_ELEMENTS[WPN.element] || null) : null;     // element accent (mid and up)
+    if (WPN.color && ti < 4) { V.main = WPN.color; V.shade = shade(WPN.color, -0.2); }
+    const gem = E || V.gem;
+    const glowAt = (cy, r, col, a, sx) => { if (!(a > 0)) return; ctx.save(); ctx.translate(0, cy); ctx.scale(sx, 1);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r); g.addColorStop(0, rgba(col, a)); g.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill(); ctx.restore(); };
+    const gA = ti === 2 ? (E ? TIER_GLOW_A[2] : 0) : TIER_GLOW_A[ti];
+    const gCol = ti === 4 ? TIER_GLOW[4] : (E ? E : TIER_GLOW[ti]);
+    if (ti === 4) {   // ===== god tier: scythe (every class), held in the front hand =====
+      if (s < 0) return;
+      const L = 30, pulse = 1 + 0.18 * Math.sin(t * 3);
+      glowAt(L - 2, 19, '#c01030', gA * pulse, 0.85);
+      glowAt(L - 6, 8, '#ff2a4a', gA * 0.7 * pulse, 1);
+      // long dark shaft + faint bone studs
+      shape(rrect(-1.2, -9, 2.4, L + 8, 1), '#2a2230', '#1a1520', rightOf(0.2), W);
+      [-6, 8, 17].forEach(y => line([-1.1, y, 1.1, y], 0.7, '#6a5a6e'));
+      // back spike (behind the blade root)
+      shape((c) => { c.moveTo(1.4, L + 2.2); c.quadraticCurveTo(5.4, L + 5.4, 1.8, L + 10.4); c.quadraticCurveTo(0.8, L + 6.6, -0.8, L + 3.6); c.closePath(); }, '#7a0f22', null, null, W);
+      // huge sweeping blade: spine on the +y side, bright edge on the concave underside; tip hooks back toward the hand
+      const bladeP = (c) => { c.moveTo(1.6, L + 3.5); c.quadraticCurveTo(-10, L + 14.5, -22, L - 4.5); c.quadraticCurveTo(-10.5, L + 3.0, -2.2, L - 2.6); c.closePath(); };
+      shape(bladeP, V.main, V.shade, (c) => { c.moveTo(-30, L - 9); c.lineTo(2, L - 9); c.lineTo(2, L + 0.6); c.quadraticCurveTo(-10, L + 3.4, -30, L - 4); c.closePath(); }, W);
+      ink(0.8, E ? mix('#ffd0d6', E, 0.55) : '#ffd0d6'); ctx.beginPath(); ctx.moveTo(-21, L - 3.8); ctx.quadraticCurveTo(-10.5, L + 3.0, -2.6, L - 2.0); ctx.stroke();   // bright edge
+      curve(-6, L + 4.6, -12, L + 8.6, -17, L + 1.6, 0.7, '#ff8a9a');                                                                                                   // sheen on the spine
+      // bone / gold collar at the joint
+      shape(rrect(-2.7, L - 2.6, 5.4, 4.2, 1.2), '#efe3c8', '#cbbb98', rightOf(0.4), W);
+      shape((c) => ell(c, 0, L - 0.5, 1.2, 1.2), gem || '#ff4f6a', null, null, 0.8);
+      // grip wraps in gold where the hand sits
+      shape(rrect(-1.8, -3.2, 3.6, 1.8, 0.7), '#e8c860', null, null, 0.9);
+      shape(rrect(-1.8, 2.2, 3.6, 1.8, 0.7), '#e8c860', null, null, 0.9);
+      return;
+    }
+    if (CLS === 'Warrior' && s > 0) {
+      const L = WEAPON_TIPS.Warrior[ti], m = (3 + L) / 2;
+      glowAt(m, L / 2 + 3, gCol, gA, 0.55);
+      if (ti === 0) shape(rrect(-1.8, 2.6, 3.6, L - 2.6, 1.8), V.main, V.shade, rightOf(0.2), W);
+      else if (ti === 1) shape((c) => { c.moveTo(-1.8, 3); c.lineTo(-1.6, L - 3.2); c.lineTo(0.3, L); c.lineTo(1.7, L - 3.2); c.lineTo(1.8, 3); c.closePath(); }, V.main, V.shade, rightOf(0.2), W);
+      else if (ti === 2) { shape((c) => { c.moveTo(-1.6, 3); c.quadraticCurveTo(-2.6, m, 1.2, L); c.quadraticCurveTo(2.6, m, 1.6, 3); c.closePath(); }, V.main, V.shade, rightOf(0.2), W);
+        line([0.0, 5, 0.1, L - 6], 0.6, V.shade); }
+      else shape((c) => { c.moveTo(-1.9, 3); c.lineTo(-2.8, L * 0.45); c.lineTo(-0.2, L); c.lineTo(2.8, L * 0.45); c.lineTo(1.9, 3); c.closePath(); }, E ? mix(V.main, E, 0.25) : V.main, E ? mix(V.shade, E, 0.3) : V.shade, rightOf(0.2), W);
+      if (ti === 3) line([0, 4.5, 0, L - 3.5], 0.6, E ? mix(V.shade, E, 0.6) : V.shade);
+      if (E && ti >= 1) { ink(0.8, E); ctx.beginPath(); if (ti === 2) { ctx.moveTo(1.3, 4); ctx.quadraticCurveTo(2.1, m, 1.0, L - 1.6); } else { ctx.moveTo(1.5, 4); ctx.lineTo(ti === 3 ? 2.4 : 1.5, L * (ti === 3 ? 0.45 : 0.8)); } ctx.stroke(); }
+      shape(rrect(-1.1, -4.6, 2.2, 6.4, 0.6), V.grip, null, null, W);
+      if (ti === 0) shape(rrect(-2.6, 1.0, 5.2, 2.0, 0.9), V.trim, null, null, W);
+      else if (ti === 1) shape(rrect(-3.6, 1.0, 7.2, 2.2, 0.8), V.trim, null, null, W);
+      else if (ti === 2) shape((c) => ell(c, 0, 2.2, 3.4, 1.3), V.trim, null, null, W);
+      else { shape((c) => { c.moveTo(-4.4, 1.8); c.lineTo(0, 0.1); c.lineTo(4.4, 1.8); c.lineTo(0, 3.5); c.closePath(); }, V.trim, null, null, W); dot(0, 1.8, 0.9, gem, 1); }
+      if (ti >= 2) shape((c) => ell(c, 0, -4.9, 1.3, 1.3), gem || V.trim, null, null, 0.9);
+    } else if (CLS === 'Mage' && s > 0) {
+      const Hc = WEAPON_HEAD.Mage[ti];
+      glowAt(Hc, 12, gCol, gA, 0.8);
+      const shaftC = ['#8a5a2c', '#6b5a4a', '#5a6a90', '#8a3a44'][ti], shaftD = ['#6a4220', '#4a3c30', '#3c4a6a', '#5e2630'][ti];
+      shape(rrect(-1.1, -8, 2.2, Hc + 5, 1), shaftC, shaftD, rightOf(0.2), W);
+      if (ti === 1) shape(rrect(-1.7, Hc - 7, 3.4, 2.2, 0.6), V.trim, null, null, 0.9);
+      if (ti === 0) {
+        shape((c) => ell(c, 0, Hc, 2.5, 3.1), '#7fcf6a', '#58a84a', rightOf(0.4), W);
+        shape((c) => { c.moveTo(0.4, Hc - 1.4); c.quadraticCurveTo(5.4, Hc - 3.4, 4.6, Hc + 1.2); c.quadraticCurveTo(2.8, Hc, 0.4, Hc - 1.4); c.closePath(); }, '#a5e08a', null, null, 0.9);
+        dot(-0.8, Hc + 0.4, 0.7, '#ffffff');
+      } else if (ti === 1 || ti === 2) {
+        shape((c) => { c.moveTo(-3.8, Hc + 2.0); c.quadraticCurveTo(0, Hc - 5.4, 3.8, Hc + 2.0); c.quadraticCurveTo(0, Hc - 2.2, -3.8, Hc + 2.0); c.closePath(); }, V.trim, null, null, W);
+        const oc2 = ti === 1 ? '#9aa3b2' : (E ? mix('#bfd4ff', E, 0.7) : '#bfd4ff');
+        shape((c) => ell(c, 0, Hc + 0.2, 2.9, 2.9), oc2, shade(oc2, -0.18), rightOf(0.8), W);
+        dot(-0.9, Hc - 0.6, 0.8, '#ffffff');
+      } else {
+        shape((c) => { c.moveTo(0, Hc + 5.6); c.lineTo(3.4, Hc + 0.4); c.lineTo(0, Hc - 4.2); c.lineTo(-3.4, Hc + 0.4); c.closePath(); }, E ? mix(V.main, E, 0.35) : V.main, E ? mix(V.shade, E, 0.4) : V.shade, rightOf(0.2), W);
+        line([0, Hc - 3.4, 0, Hc + 4.6], 0.5, V.shade);
+        shape((c) => { c.moveTo(-4.4, Hc - 2.6); c.quadraticCurveTo(0, Hc - 5.8, 4.4, Hc - 2.6); c.lineTo(3.0, Hc - 4.6); c.quadraticCurveTo(0, Hc - 6.4, -3.0, Hc - 4.6); c.closePath(); }, V.trim, null, null, 0.9);
+        dot(-1.0, Hc + 1.2, 0.7, '#ffffff');
+      }
+    } else if (CLS === 'Thief') {
+      const L = WEAPON_HEAD.Thief[ti], m = (3 + L) / 2;
+      glowAt(m, L / 2 + 3, gCol, gA, 0.6);
+      if (ti === 0) shape(rrect(-1.6, 2.4, 3.2, L - 2.4, 1.6), V.main, V.shade, rightOf(0.2), W);
+      else if (ti === 1) shape((c) => { c.moveTo(-1.8, 3); c.lineTo(-1.5, L - 2.6); c.lineTo(0.2, L); c.lineTo(1.7, L - 2.6); c.lineTo(1.8, 3); c.closePath(); }, V.main, V.shade, rightOf(0.2), W);
+      else if (ti === 2) shape((c) => { c.moveTo(-1.8, 3); c.quadraticCurveTo(-2.6, m, 1.4, L); c.quadraticCurveTo(2.6, m - 1, 1.8, 3); c.closePath(); }, V.main, V.shade, rightOf(0.6), W);
+      else shape((c) => { c.moveTo(-1.8, 3); c.lineTo(-2.6, L * 0.5); c.lineTo(1.2, L); c.lineTo(2.6, L * 0.5); c.lineTo(1.8, 3); c.closePath(); }, E ? mix(V.main, E, 0.25) : V.main, E ? mix(V.shade, E, 0.3) : V.shade, rightOf(0.4), W);
+      if (E && ti >= 1) { ink(0.8, E); ctx.beginPath(); ctx.moveTo(1.5, 4); ctx.lineTo(1.7, L * (ti === 3 ? 0.5 : 0.7)); ctx.stroke(); }
+      shape(rrect(-1.0, -3.2, 2.0, 5.0, 0.6), V.grip, null, null, W);
+      if (ti === 3) { shape((c) => { c.moveTo(-3.6, 2.3); c.lineTo(0, 0.6); c.lineTo(3.6, 2.3); c.lineTo(0, 3.6); c.closePath(); }, V.trim, null, null, W); dot(0, 2.3, 0.8, gem, 1); }
+      else shape(rrect(-2.8, 1.4, 5.6, 1.8, 0.8), ti === 2 ? V.trim : (ti === 1 ? V.trim : V.trim), null, null, W);
+    } else if (CLS === 'Archer' && s > 0) {
+      const h = WEAPON_HEAD.Archer[ti], k = [0.86, 0.93, 1, 1.12][ti];
+      glowAt(0, h + 2, gCol, gA, 0.8);
+      let pu = 0, pv = 0;
+      if (pull > 0.02) { const f = handAbs(1, armFront), b = handAbs(-1, armBack), dx = b[0] - f[0], dy = b[1] - f[1], c = Math.cos(wA), sn = Math.sin(wA); pu = dx * c - dy * sn; pv = dx * sn + dy * c; }
+      const limb = ['#b98a52', '#7d8794', '#5f7fa8', '#f2c14e'][ti];
+      const bow = (c) => { c.moveTo(0, -h); c.quadraticCurveTo(7 * k, 0, 0, h); };
+      ink(3.4); ctx.beginPath(); bow(ctx); ctx.stroke();
+      ink(1.8, limb); ctx.beginPath(); bow(ctx); ctx.stroke();
+      if (ti >= 1) for (const e of [-1, 1]) {   // recurve hooks at the limb tips
+        ink(3.0); ctx.beginPath(); ctx.moveTo(0, e * h); ctx.lineTo(-1.6, e * (h + 1.4)); ctx.stroke();
+        ink(1.4, ti === 3 ? '#8fe0ff' : (E || limb)); ctx.beginPath(); ctx.moveTo(0, e * h); ctx.lineTo(-1.6, e * (h + 1.4)); ctx.stroke();
+      }
+      if (ti === 0) { shape(rrect(2.3, -2.4, 2.2, 4.8, 0.6), V.grip, null, null, 0.9); }
+      else if (ti === 1) shape(rrect(2.4, -2.6, 2.4, 5.2, 0.6), V.trim, null, null, 0.9);
+      else if (ti === 2) { shape(rrect(2.2, -3.4, 2.8, 6.8, 1), '#e4ebf3', '#bac6d4', rightOf(3.6), 0.9); dot(3.6, 0, 0.8, gem, 1); }
+      else { shape((c) => { c.moveTo(2.2, 0); c.lineTo(3.8, -3.4); c.lineTo(5.4, 0); c.lineTo(3.8, 3.4); c.closePath(); }, '#c4efff', '#8fd0ee', rightOf(3.8), 0.9); dot(3.8, 0, 0.8, gem, 1); }
+      ink(0.7, '#fff6e0'); ctx.beginPath(); ctx.moveTo(0, -h); if (pull > 0.02) ctx.lineTo(pu * pull, pv * pull); ctx.lineTo(0, h); ctx.stroke();
+      if (arrowOn) {
+        const tx = 8, ax = tx - pu, ay = -pv, al = Math.hypot(ax, ay) || 1, ux = ax / al, uy = ay / al;
+        ink(2.2); ctx.beginPath(); ctx.moveTo(tx - ux * 18, -uy * 18); ctx.lineTo(tx, 0); ctx.stroke();
+        ink(0.9, '#f4e6c8'); ctx.beginPath(); ctx.moveTo(tx - ux * 18, -uy * 18); ctx.lineTo(tx, 0); ctx.stroke();
+      }
+    }
+  };
   // class weapons in the flat style, hand-local frame: +y = along the weapon (0 rad = pointing down)
   const drawWeapon = (s) => {
+    if (WPN) { drawWeaponLook(s); return; }
     const W = LW;
     if (CLS === 'Warrior' && s > 0) {   // katana
       shape((c) => { c.moveTo(-1.6, 3); c.quadraticCurveTo(-2.6, 13, 1.2, 24); c.quadraticCurveTo(2.6, 13, 1.6, 3); c.closePath(); }, '#dfe6ee', '#b9c3cf', rightOf(0.2), W);
@@ -582,7 +763,12 @@ function heroBody(HeroAnim, cls, poseName, ageMs, hero) {
     const p = HeroAnim.getPose(poseName || 'idle', ageMs || 0, { cls: C, timeMs: h.time, seed: h.seed, skillId: h.skillId });
     extra = { cls: C, wA: p.wA, wB: p.wB, pull: p.pull, arrow: p.arrow };
   }
-  return (ctx, x, y, look, scale, t, pose) => drawChibiLook(ctx, x, y, look, scale, t, Object.assign({}, pose || { bob: 0 }, extra));
+  // hero.weapon (item id string or { id, tier, element, ... }) is read at draw time; a weapon already on the pose (hero-anim) is kept
+  return (ctx, x, y, look, scale, t, pose) => {
+    const ex = Object.assign({}, extra), w = hero && hero.weapon;
+    if (w != null && !(pose && pose.weapon != null)) ex.weapon = w;
+    return drawChibiLook(ctx, x, y, look, scale, t, Object.assign({}, pose || { bob: 0 }, ex));
+  };
 }
 
 // Body metrics for hero-anim's effect anchors (format: README "Body metrics", same fields as HeroAnim.BODY_METRICS).
@@ -613,6 +799,7 @@ const BODY_METRICS = {
   shadowW: 12
 };
 
+
 const CLASS_GEAR = Object.keys(GEAR_REST);
 const AcornLook = {
   LOOK_OPTIONS,
@@ -625,6 +812,9 @@ const AcornLook = {
   heroBody,
   CLASS_GEAR,
   BODY_METRICS,
+  WEAPON_LOOKS,
+  weaponLookFor,
+  weaponMetrics,
 };
 globalThis.AcornLook = AcornLook;
 
@@ -639,4 +829,7 @@ export {
   heroBody,
   CLASS_GEAR,
   BODY_METRICS,
+  WEAPON_LOOKS,
+  weaponLookFor,
+  weaponMetrics,
 };

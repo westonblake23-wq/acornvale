@@ -1,4 +1,5 @@
 import { SKILLS } from "./hero-anim.js";
+import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { createStage, renderState } from "./render.js";
 import { stepBody } from "./physics.js";
@@ -574,6 +575,8 @@ function renderSkills() {
   ]);
 }
 
+const skillWasReady = [null, null, null];
+
 function paintSkillButtons() {
   const rows = S.me?.loadout || [];
   for (let i = 0; i < 3; i += 1) {
@@ -582,12 +585,21 @@ function paintSkillButtons() {
     const skill = rows[i] && rows[i].slot === i + 1 ? rows[i] : rows.find((row) => row.slot === i + 1);
     const glyph = button.querySelector(".skill-glyph");
     const sweep = button.querySelector(".skill-sweep");
+    const ready = !!(skill?.id && skill.ready);
+    const readyEvent = skillReadyEvent(skillWasReady[i], ready, i, skill?.id, button);
+    if (readyEvent) window.dispatchEvent(readyEvent);
+    skillWasReady[i] = ready;
     button.disabled = !skill?.id;
-    button.classList.toggle("ready", !!(skill?.id && skill.ready));
+    button.classList.toggle("ready", ready);
     if (glyph) glyph.textContent = skill?.id ? (SKILL_GLYPH[skill.id] || skill.name.slice(0, 1)) : "·";
     if (sweep) sweep.style.setProperty("--charge", String(skill?.id ? skill.charge ?? 1 : 1));
     button.setAttribute("aria-label", skill?.name ? `${skill.name}, slot ${i + 1}` : `Skill slot ${i + 1} empty`);
   }
+}
+
+function clientWeapon(item) {
+  if (!item?.templateId || !item.tier) return null;
+  return { id: item.templateId, tier: item.tier, element: item.element || "none" };
 }
 
 let bagFocus = null;
@@ -595,10 +607,11 @@ let bagFocus = null;
 function itemTile(item, slotLabel, onTap) {
   return el("button", {
     type: "button",
-    class: `item-tile${item ? ` rarity-${item.rarity}` : ""}`,
+    class: `item-tile${item ? ` rarity-${item.rarity}` : ""}${item?.tier ? ` tier-${item.tier}` : ""}`,
     onclick: onTap,
   },
   el("b", { class: item ? `rarity-${item.rarity}` : "", text: item ? item.name : "Empty" }),
+  item?.tier ? el("span", { class: `tier-label tier-${item.tier}`, text: item.tier }) : null,
   el("span", { text: slotLabel }),
   );
 }
@@ -631,7 +644,7 @@ function renderBag() {
       }),
       el("article", { class: "card item-detail" },
         el("b", { class: `rarity-${focused.rarity}`, text: focused.name }),
-        el("div", { class: "fine", text: `${labels[focused.slot] || focused.slot} · ${focused.rarity}` }),
+        el("div", { class: "fine", text: `${labels[focused.slot] || focused.slot} · ${focused.rarity}${focused.tier ? ` · ${focused.tier}` : ""}` }),
         el("div", { text: line || "No bonus stats" }),
         el("div", { class: "row-actions" },
           bagFocus.uid
@@ -833,6 +846,7 @@ function signOut() {
 function applyFull(player) {
   S.me = player;
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
+  S.me.weapon = clientWeapon(player.equipment?.weapon);
   updateHud();
   renderHero();
   renderSkills();
@@ -852,6 +866,7 @@ function applyTick(msg) {
   S.me.zoneId = self.zoneId;
   S.monster = self.monster;
   S.weaponRarity = self.weaponRarity;
+  if ("weapon" in self) S.me.weapon = self.weapon;
   S.skill = self.skill;
   if (self.loadout) S.me.loadout = self.loadout;
   S.others = msg.others || [];
@@ -1088,6 +1103,7 @@ function heroView(hero, pose, pos) {
     skillId: pose.skillId,
     skillName: pose.skillName,
     weaponRarity: hero.weaponRarity,
+    weapon: hero.weapon?.id && hero.weapon?.tier ? { id: hero.weapon.id, tier: hero.weapon.tier } : null,
     hp: hero.hp,
     maxHp: hero.maxHp,
     x: pos?.x ?? hero.x ?? 40,

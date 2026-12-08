@@ -102,6 +102,28 @@ test("two heroes share a grove and a chat", async () => {
     assert.equal(tick.others.find((o) => o.name === "Pip").classId, "archer");
     assert.equal(tick.here, 2);
 
+    const blade = app.store.get("lakai");
+    blade.inventory.push({
+      uid: "epic-blade",
+      templateId: "frost-brand",
+      name: "Frost Brand",
+      slot: "weapon",
+      classId: "warrior",
+      rarity: "common",
+      tier: "epic",
+      element: "ice",
+      atk: 66,
+      matk: 0,
+      def: 0,
+      hp: 0,
+      price: 2900,
+    });
+    lakai.send({ t: "equip", uid: "epic-blade" });
+    const armed = await lakai.next((m) => m.t === "full" && m.player.equipment?.weapon?.templateId === "frost-brand");
+    assert.equal(armed.player.equipment.weapon.tier, "epic");
+    const seen = await pip.next((m) => m.t === "tick" && m.others.some((o) => o.weapon?.id === "frost-brand"));
+    assert.deepEqual(seen.others.find((o) => o.name === "Lakai").weapon, { id: "frost-brand", tier: "epic", element: "ice" });
+
     pip.send({ t: "chat", text: "  hi from the orchard  " });
     const chat = await lakai.next((m) => m.t === "chat");
     assert.equal(chat.msg.from, "Pip");

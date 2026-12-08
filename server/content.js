@@ -13,6 +13,70 @@ export const RARITY = {
   rare: { label: "Rare", mult: 1.9 },
 };
 
+export const WEAPON_TIERS = ["starter", "mid", "rare", "epic", "god"];
+
+// One place for every weapon-tier drop rate. Checked best-first on a single rng() roll.
+// god is 0.0000001% (p = 1e-9). Raise it here if scythes should show up more often.
+export const TIER_DROP_RATES = {
+  god: 1e-9,
+  epic: 0.012,
+  rare: 0.07,
+  mid: 0.2,
+};
+
+export const TIER_STAT_SCALE = {
+  starter: 1,
+  mid: 1.22,
+  rare: 1.5,
+  epic: 1.9,
+  god: 2.85,
+};
+
+export const ZONE_WEAPON_TIER = {
+  clover: "starter",
+  orchard: "mid",
+  hollow: "rare",
+  glass: "epic",
+  spire: "epic",
+};
+
+export const CLASS_WEAPON_IDS = {
+  warrior: { starter: "blade", mid: "saber", rare: "fang", epic: "brand", god: "scythe" },
+  mage: { starter: "wand", mid: "staff", rare: "rod", epic: "spire", god: "scythe" },
+  archer: { starter: "bow", mid: "shortbow", rare: "longbow", epic: "recurve", god: "scythe" },
+  thief: { starter: "pin", mid: "knife", rare: "dagger", epic: "stiletto", god: "scythe" },
+};
+
+// Flavour when an item does not set its own element. Anything else is none.
+export const WEAPON_ELEMENT = {
+  "briar-saber": "nature",
+  "orchard-staff": "nature",
+  "pip-bow": "nature",
+  "orchard-knife": "nature",
+  "cinder-fang": "fire",
+  "ember-rod": "fire",
+  "frost-brand": "ice",
+  "glass-spire": "ice",
+  "ice-recurve": "ice",
+  "glass-stiletto": "ice",
+  "shade-dagger": "shadow",
+  "night-star": "shadow",
+  "moon-bow": "shadow",
+};
+
+export function rollWeaponTier(rng = Math.random) {
+  const roll = rng();
+  if (!(roll >= 0) || roll >= 1) return "starter";
+  let cursor = 0;
+  for (const tier of ["god", "epic", "rare", "mid"]) {
+    const rate = TIER_DROP_RATES[tier];
+    if (typeof rate !== "number" || !(rate > 0)) continue;
+    cursor += rate;
+    if (roll < cursor) return tier;
+  }
+  return "starter";
+}
+
 export const CLASSES = {
   warrior: {
     id: "warrior",
@@ -202,6 +266,7 @@ function weapon(id, name, classId, zone, price, stats) {
     slot: "weapon",
     classId,
     zone,
+    tier: ZONE_WEAPON_TIER[zone] || "starter",
     price,
     atk: 0,
     matk: 0,

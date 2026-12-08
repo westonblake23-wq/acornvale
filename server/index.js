@@ -194,12 +194,25 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     fails.set(id, rec);
   }
 
+  function announceGod(player, name = "God Scythe") {
+    const message = {
+      from: "Acornvale",
+      text: `${player.name} found ${name === "God Scythe" ? "a god scythe" : name}.`,
+      at: Date.now(),
+      zoneId: player.zoneId,
+      classId: player.classId,
+    };
+    store.addChat(message);
+    for (const socket of sockets.values()) send(socket, { t: "chat", msg: message });
+  }
+
   function enter(ws, player) {
     kick(player.nameKey, "Signed in on another screen.");
     const offline = applyOffline(player, Date.now());
     const token = issueToken(player.nameKey);
     bind(ws, player, token);
     welcome(ws, player, token, offline);
+    for (const name of offline?.gods || []) announceGod(player, name);
     void store.flush();
   }
 
@@ -250,6 +263,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const offline = applyOffline(player, Date.now());
     bind(ws, player, token);
     welcome(ws, player, token, offline);
+    for (const name of offline?.gods || []) announceGod(player, name);
     void store.flush();
   }
 
@@ -406,10 +420,11 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (event.type === "hit" && event.who === "foe") {
         echoed.push({ zoneId: player.zoneId, from: player.nameKey, event });
       }
-      if (event.type === "level" || event.type === "loot" || event.type === "overflow") {
+      if (event.type === "level" || event.type === "loot" || event.type === "overflow" || event.type === "god") {
         player._dirty = true;
         void store.flush();
       }
+      if (event.type === "god") announceGod(player, event.name);
     });
     for (const item of echoed) {
       for (const key of sockets.keys()) {

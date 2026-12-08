@@ -10,6 +10,11 @@ import {
   OFFLINE_CAP_MS,
   RARITY,
   SLOTS,
+  TIER_STAT_SCALE,
+  WEAPON_TIERS,
+  WEAPON_ELEMENT,
+  ZONE_WEAPON_TIER,
+  rollWeaponTier,
   ZONE_BY_ID,
   ZONES,
   catalog,
@@ -114,6 +119,7 @@ export function normalize(player) {
   player.cool.slots ||= {};
   if (player.autoHunt == null) player.autoHunt = true;
   if (player.look) player.look = sanitizeLook(player.look);
+  stampWeapons(player);
   if (player.classId) {
     migrateLoadout(player);
     ensureBody(player);
@@ -425,17 +431,58 @@ function makeUid(rng) {
   return out;
 }
 
-export function makeItem(template, rarity, rng) {
+function weaponIdentity(template, tier) {
+  if (template.slot !== "weapon") return null;
+  const native = WEAPON_TIERS.includes(template.tier) ? template.tier : (ZONE_WEAPON_TIER[template.zone] || "starter");
+  const chosen = WEAPON_TIERS.includes(tier) ? tier : native;
+  const statScale = (TIER_STAT_SCALE[chosen] || 1) / (TIER_STAT_SCALE[native] || 1);
+  const element = WEAPON_ELEMENT[template.id] || "none";
+  return { tier: chosen, statScale, element };
+}
+
+function stampWeapon(item) {
+  if (!item || item.slot !== "weapon") return;
+  const template = ITEM_BY_ID.get(item.templateId);
+  const native = WEAPON_TIERS.includes(item.tier) ? item.tier : (template?.tier || ZONE_WEAPON_TIER[template?.zone] || "starter");
+  if (!WEAPON_TIERS.includes(item.tier)) item.tier = native;
+  if (item.element == null || item.element === "") item.element = WEAPON_ELEMENT[item.templateId] || "none";
+}
+
+function stampWeapons(player) {
+  for (const item of player.inventory || []) stampWeapon(item);
+  for (const item of Object.values(player.equipment || {})) stampWeapon(item);
+}
+
+function weaponOwned(player, item) {
+  stampWeapon(item);
+  if (!WEAPON_TIERS.includes(item.tier)) return false;
+  const template = ITEM_BY_ID.get(item.templateId);
+  if (!template || template.slot !== "weapon") return false;
+  if (template.classId && template.classId !== player.classId) return false;
+  return true;
+}
+
+export function heldWeapon(player) {
+  const item = player.equipment?.weapon;
+  if (!item?.templateId || !WEAPON_TIERS.includes(item.tier)) return null;
+  return { id: item.templateId, tier: item.tier, element: item.element || "none" };
+}
+
+export function makeItem(template, rarity, rng, tier) {
   const info = RARITY[rarity] || RARITY.common;
-  const scale = (value) => (value ? Math.max(1, Math.round(value * info.mult)) : 0);
+  const weapon = weaponIdentity(template, tier);
+  const tierScale = weapon?.statScale || 1;
+  const scale = (value) => (value ? Math.max(1, Math.round(value * info.mult * tierScale)) : 0);
   const crit = (template.crit || 0) * (rarity === "rare" ? 1.25 : rarity === "fine" ? 1.1 : 1);
+  const god = weapon?.tier === "god";
   return {
     uid: makeUid(rng),
     templateId: template.id,
-    name: rarity === "common" ? template.name : `${info.label} ${template.name}`,
+    name: god ? "God Scythe" : (rarity === "common" ? template.name : `${info.label} ${template.name}`),
     slot: template.slot,
     classId: template.classId,
     rarity,
+    ...(weapon ? { tier: weapon.tier, element: weapon.element } : {}),
     atk: scale(template.atk),
     matk: scale(template.matk),
     def: scale(template.def),
@@ -447,7 +494,7 @@ export function makeItem(template, rarity, rng) {
     crit: Math.round(crit * 1000) / 1000,
     aspd: template.aspd || 0,
     goldFind: template.goldFind || 0,
-    price: template.price,
+    price: Math.max(1, Math.round((template.price || 1) * tierScale)),
   };
 }
 
@@ -527,14 +574,18 @@ function giveDrop(player, derived, rng, emit, bonus = 0) {
   let rarity = "common";
   if (roll < rareChance) rarity = "rare";
   else if (roll < rareChance + fineChance) rarity = "fine";
-  const item = makeItem(template, rarity, rng);
+  const tier = template.slot === "weapon" ? rollWeaponTier(rng) : undefined;
+  const item = makeItem(template, rarity, rng, tier);
+  if (item.tier === "god") {
+    emit?.({ type: "god", name: item.name, tier: item.tier, weaponId: item.weaponId, who: player.name });
+  }
   if (player.inventory.length >= MAX_INV) {
     const gold = sellValue(item);
     player.gold += gold;
-    emit?.({ type: "overflow", name: item.name, rarity: item.rarity, gold });
+    emit?.({ type: "overflow", name: item.name, rarity: item.rarity, gold, tier: item.tier || null });
   } else {
     player.inventory.push(item);
-    emit?.({ type: "loot", name: item.name, rarity: item.rarity });
+    emit?.({ type: "loot", name: item.name, rarity: item.rarity, tier: item.tier || null });
   }
 }
 
@@ -714,6 +765,9 @@ export function applyOffline(player, now, rng = Math.random) {
     if (event.type === "kill") {
       summary.xp += event.xp;
       summary.gold += event.gold;
+    } else if (event.type === "god") {
+      summary.gods = summary.gods || [];
+      summary.gods.push(event.name);
     } else if (event.type === "overflow" || event.type === "loot") {
       if (event.type === "overflow") summary.gold += event.gold;
       summary.itemCount += 1;
@@ -849,6 +903,7 @@ export function equip(player, uid) {
   const item = player.inventory[index];
   if (!SLOTS.includes(item.slot)) return fail("That doesn't fit anywhere.");
   if (item.classId && item.classId !== player.classId) return fail("That doesn't fit your path.");
+  if (item.slot === "weapon" && !weaponOwned(player, item)) return fail("That weapon isn't yours to wield.");
   return preserveHp(player, () => {
     player.inventory.splice(index, 1);
     const previous = player.equipment[item.slot];
@@ -984,6 +1039,7 @@ export function viewCombatant(player) {
     xpNext: xpToNext(player.level),
     pose: player.pose,
     weaponRarity: player.equipment.weapon?.rarity || null,
+    weapon: heldWeapon(player),
     bubble: player.bubble && player.bubble.until > Date.now() ? player.bubble.text : null,
     x: body?.x ?? 40,
     y: body?.y ?? 400,
