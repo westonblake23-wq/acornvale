@@ -1,3 +1,4 @@
+import { drawHeroAnim } from "./hero-anim.js";
 import { drawChibiLook } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
@@ -71,17 +72,22 @@ function eye(ctx, x, y, iris, big = false) {
   ctx.fill();
 }
 
-function drawClassMark(ctx, classId, color, bob) {
-  const hy = -48 * LOOK_SCALE + bob;
+const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" };
+
+export const renderState = { autoLow: false, effects: "high" };
+
+function drawClassMark(ctx, classId, color, tSec, scale) {
+  const bob = Math.sin((tSec || 0) * 3) * 0.8 * scale;
+  const hy = -48 * scale + bob;
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   if (classId === "mage") {
     ctx.fillStyle = color || "#5b7cfa";
     ctx.beginPath();
-    ctx.moveTo(-9 * LOOK_SCALE, hy - 2);
-    ctx.lineTo(0, hy - 22 * LOOK_SCALE);
-    ctx.lineTo(9 * LOOK_SCALE, hy - 2);
+    ctx.moveTo(-9 * scale, hy - 2);
+    ctx.lineTo(0, hy - 22 * scale);
+    ctx.lineTo(9 * scale, hy - 2);
     ctx.closePath();
     ctx.fill();
     ink(ctx, 2);
@@ -92,49 +98,57 @@ function drawClassMark(ctx, classId, color, bob) {
   } else if (classId === "archer") {
     ctx.fillStyle = "#ff6d8a";
     ctx.beginPath();
-    ctx.moveTo(5 * LOOK_SCALE, hy - 6);
-    ctx.lineTo(16 * LOOK_SCALE, hy - 20);
-    ctx.lineTo(7 * LOOK_SCALE, hy);
+    ctx.moveTo(5 * scale, hy - 6);
+    ctx.lineTo(16 * scale, hy - 20);
+    ctx.lineTo(7 * scale, hy);
     ctx.closePath();
     ctx.fill();
     ink(ctx, 1.6);
   } else if (classId === "thief") {
     ctx.fillStyle = "#241824";
-    ctx.fillRect(-9 * LOOK_SCALE, hy + 1, 18 * LOOK_SCALE, 4.5 * LOOK_SCALE);
+    ctx.fillRect(-9 * scale, hy + 1, 18 * scale, 4.5 * scale);
     ctx.fillStyle = color || "#9b59d0";
-    ctx.fillRect(-9 * LOOK_SCALE, hy + 2.4, 18 * LOOK_SCALE, 1.6 * LOOK_SCALE);
+    ctx.fillRect(-9 * scale, hy + 2.4, 18 * scale, 1.6 * scale);
   } else if (classId === "warrior") {
     ctx.strokeStyle = color || "#e25b45";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(0, hy, 11 * LOOK_SCALE, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.arc(0, hy, 11 * scale, Math.PI * 1.05, Math.PI * 1.95);
     ctx.stroke();
   }
   ctx.restore();
 }
 
-function drawChibi(ctx, hero, now) {
-  const { x, y, facing = 1, pose, classId, color, vy = 0, onLadder } = hero;
-  const climbing = !!onLadder && pose !== "down";
-  const airborne = !hero.onGround && !onLadder && pose !== "down";
-  const t = pose === "down" || climbing ? 0 : now / 1000;
-  const bob = Math.sin(t * 3) * 0.8 * LOOK_SCALE;
+function paintHero(ctx, hero, now, effects) {
+  const pose = hero.pose || "idle";
+  const climbing = !!hero.onLadder && pose === "idle";
+  const airborne = !hero.onGround && !hero.onLadder && pose === "idle";
+  const feetX = hero.x + 13;
+  const feetY = hero.y + 40;
   ctx.save();
-  ctx.translate(x + 13, y + 40);
-  ctx.scale(facing < 0 ? -1 : 1, 1);
-  if (pose === "down") ctx.rotate(-1.05);
-  else if (climbing) ctx.translate(0, -3);
-  else if (vy < -80) ctx.rotate(-0.18);
-  else if (airborne) ctx.rotate(0.1);
-  drawChibiLook(ctx, 0, 0, hero.look, LOOK_SCALE, t);
-  drawClassMark(ctx, classId, color, bob);
-  drawWeapon(ctx, hero);
-  if (pose === "hit") {
-    ctx.fillStyle = "rgba(255,255,255,.45)";
-    ctx.beginPath();
-    ctx.arc(0, -28, 20, 0, Math.PI * 2);
-    ctx.fill();
+  if (climbing) ctx.translate(0, -4);
+  if (airborne) {
+    ctx.translate(feetX, feetY);
+    ctx.rotate(hero.vy < -80 ? -0.15 : 0.08);
+    ctx.translate(-feetX, -feetY);
   }
+  drawHeroAnim(ctx, {
+    x: feetX,
+    feetY,
+    facing: hero.facing < 0 ? -1 : 1,
+    class: ANIM_CLASS[hero.classId] || "Warrior",
+    scale: LOOK_SCALE,
+    time: now,
+    id: hero.name || hero.id,
+    skillId: pose === "skill" ? hero.skillId : undefined,
+    skillName: pose === "skill" ? hero.skillName : undefined,
+    effects,
+    drawBody(c, x, y, look, scale, tSec) {
+      drawChibiLook(c, x, y, look, scale, tSec);
+      drawClassMark(c, hero.classId, hero.color, tSec, scale || 1);
+      drawWeapon(c, hero);
+    },
+  }, pose, hero.poseAge || 0, hero.look);
   ctx.restore();
 }
 
@@ -420,52 +434,6 @@ function petals(ctx, zone, view, now) {
   }
 }
 
-function drawSlash(ctx, hero) {
-  const big = hero.pose === "skill";
-  ctx.save();
-  ctx.translate(hero.x + 13, hero.y + 18);
-  ctx.scale(hero.facing < 0 ? -1 : 1, 1);
-  ctx.globalAlpha = big ? 0.9 : 0.75;
-  ctx.lineCap = "round";
-  if (hero.classId === "mage") {
-    ctx.fillStyle = "rgba(198, 214, 255, .35)";
-    ctx.strokeStyle = "#fff6c8";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(big ? 62 : 50, 0, big ? 40 : 28, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-  } else if (hero.classId === "archer") {
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = big ? 7 : 3;
-    ctx.beginPath();
-    ctx.moveTo(18, 0);
-    ctx.lineTo(big ? 130 : 96, 0);
-    ctx.stroke();
-    ctx.fillStyle = "#ffe08a";
-    ctx.beginPath();
-    ctx.moveTo(big ? 130 : 96, 0);
-    ctx.lineTo((big ? 130 : 96) - 10, -5);
-    ctx.lineTo((big ? 130 : 96) - 10, 5);
-    ctx.fill();
-  } else if (hero.classId === "thief") {
-    ctx.strokeStyle = "#e0a020";
-    ctx.lineWidth = 3;
-    for (const tilt of big ? [-0.5, 0, 0.45] : [-0.35, 0.3]) {
-      ctx.beginPath();
-      ctx.arc(16, 0, big ? 34 : 22, tilt - 0.45, tilt + 0.45);
-      ctx.stroke();
-    }
-  } else {
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = big ? 6 : 4;
-    ctx.beginPath();
-    ctx.arc(8, 2, big ? 52 : 36, -1.25, 1.15);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 function drawFloaters(ctx, floaters, now) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -604,8 +572,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
   }
   for (const hero of snap.others || []) {
-    if (hero.pose === "attack" || hero.pose === "skill") drawSlash(ctx, hero);
-    drawChibi(ctx, hero, now);
+    paintHero(ctx, hero, now, snap.effects);
     plate(ctx, hero.x + 13, hero.y - 36, hero.name, hero.level, false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
@@ -618,8 +585,7 @@ function draw(ctx, snap, now, view, cam, dt) {
       ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, hero.y - 49);
     }
   }
-  if (self.pose === "attack" || self.pose === "skill") drawSlash(ctx, self);
-  drawChibi(ctx, self, now);
+  paintHero(ctx, self, now, snap.effects);
   plate(ctx, self.x + 13, self.y - 36, self.name, self.level, false);
   bar(ctx, self.x, self.y - 8, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
   for (const hit of snap.bursts || []) burst(ctx, hit.x, hit.y, (hit.until - now) / 280);
@@ -660,10 +626,18 @@ export function createStage(canvas, getSnapshot) {
   let running = true;
   const view = { w: 390, h: 480 };
   const cam = { x: 0, y: 0, ready: false, zone: null, last: 0 };
+  const samples = [];
   function frame(now) {
     if (!running) return;
-    const dt = cam.last ? Math.min(50, now - cam.last) : 16;
+    const dt = cam.last ? Math.min(80, now - cam.last) : 16;
     cam.last = now;
+    samples.push(dt);
+    if (samples.length > 40) samples.shift();
+    if (samples.length >= 20) {
+      const avg = samples.reduce((sum, value) => sum + value, 0) / samples.length;
+      if (avg > 25) renderState.autoLow = true;
+      else if (avg < 20) renderState.autoLow = false;
+    }
     const rect = canvas.getBoundingClientRect();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.max(1, Math.round(rect.width * dpr));

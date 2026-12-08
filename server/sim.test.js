@@ -5,8 +5,10 @@ import {
   allocate,
   applyOffline,
   buy,
+  chooseEffect,
   choosePath,
   createPlayer,
+  markSwing,
   derive,
   equip,
   retrain,
@@ -128,4 +130,18 @@ test("offline progress is capped, repeatable, and worth coming back for", () => 
   assert.equal(over.summary.ms, cap.summary.ms);
   assert.equal(over.summary.xp, cap.summary.xp);
   assert.equal(over.player.level, cap.player.level);
+});
+
+test("the skill flourish is saved on the pose and does not change the path", () => {
+  const player = hero("mage", "Wisp");
+  const before = derive(player).matk;
+  assert.equal(chooseEffect(player, "meteor").ok, true);
+  assert.equal(chooseEffect(player, "crescent").ok, false);
+  assert.equal(player.effectId, "meteor");
+  markSwing(player, "Arc Burst");
+  assert.equal(player.pose.kind, "skill");
+  assert.equal(player.pose.skillId, "meteor");
+  assert.equal(player.pose.skillName, "Acorn Meteor");
+  assert.equal(derive(player).matk, before);
+  assert.equal(viewPlayer(player).effectId, "meteor");
 });

@@ -14,6 +14,7 @@ import {
   applyOffline,
   buy,
   catalog,
+  chooseEffect,
   choosePath,
   createPlayer,
   equip,
@@ -317,6 +318,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     }
     if (msg.t === "stat") return act(ws, (player) => allocate(player, msg.stat, Number(msg.n)));
     if (msg.t === "skill") return act(ws, (player) => upgradeSkill(player, cleanId(msg.id) || ""));
+    if (msg.t === "effect") return act(ws, (player) => chooseEffect(player, cleanId(msg.id) || ""));
     if (msg.t === "buy") return act(ws, (player) => buy(player, cleanId(msg.id) || ""));
     if (msg.t === "sell") return act(ws, (player) => sell(player, cleanId(msg.uid) || ""));
     if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));

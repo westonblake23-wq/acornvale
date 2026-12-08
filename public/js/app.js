@@ -1,9 +1,11 @@
+import { SKILLS } from "./hero-anim.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, randomLook, sanitizeLook } from "./look.js";
-import { createStage } from "./render.js";
+import { createStage, renderState } from "./render.js";
 import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
 const LOOK_KEY = "acornLook";
+const EFFECTS_KEY = "acornEffects";
 const S = {
   catalog: null,
   me: null,
@@ -228,19 +230,26 @@ function notePose(name, pose) {
   if (!name || !pose) return;
   const prev = S.poses.get(name);
   if (!prev || prev.seq !== pose.seq) {
-    S.poses.set(name, { seq: pose.seq, kind: pose.kind, at: performance.now() });
+    S.poses.set(name, {
+      seq: pose.seq,
+      kind: pose.kind,
+      at: performance.now(),
+      skillId: pose.skillId || null,
+      skillName: pose.skillName || null,
+    });
   }
 }
 
-function livePose(name, hp) {
+function poseInfo(name, hp) {
   const pose = S.poses.get(name);
-  if (hp <= 0) return "down";
-  if (!pose) return "idle";
+  if (hp <= 0) return { name: "down", age: pose ? performance.now() - pose.at : 0, skillId: null, skillName: null };
+  if (!pose) return { name: "idle", age: 0, skillId: null, skillName: null };
   const age = performance.now() - pose.at;
-  if (pose.kind === "down") return age < 800 ? "down" : "idle";
-  if ((pose.kind === "attack" || pose.kind === "skill") && age < 280) return pose.kind;
-  if (pose.kind === "hit" && age < 180) return "hit";
-  return "idle";
+  let poseName = "idle";
+  if (pose.kind === "down") poseName = age < 800 ? "down" : "idle";
+  else if ((pose.kind === "attack" || pose.kind === "skill") && age < 280) poseName = pose.kind;
+  else if (pose.kind === "hit" && age < 180) poseName = "hit";
+  return { name: poseName, age, skillId: pose.skillId, skillName: pose.skillName };
 }
 
 function pushLine(text) {
@@ -272,9 +281,6 @@ function pushEvent(event) {
       ? `${event.skill} ${event.crit ? "crits" : "hits"} ${event.name} for ${event.amount}`
       : `${event.crit ? "Critical! " : ""}You hit ${event.name} for ${event.amount}`;
     pushLine(text);
-    if (event.skill) {
-      S.cutin = { name: event.skill, color: classOf(S.me?.classId)?.color || "#ff7aa2", until: performance.now() + 700 };
-    }
     pushFloater(event);
   } else if (event.type === "hit" && event.who === "you") {
     pushLine(`${event.name} hits you for ${event.amount}`);
@@ -457,10 +463,16 @@ function renderHero() {
   ]);
 }
 
+function animClass(classId) {
+  return { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" }[classId] || "Warrior";
+}
+
 function renderSkills() {
   const me = S.me;
   const root = $("skill-list");
   if (!me) return;
+  const flourishes = SKILLS[animClass(me.classId)] || [];
+  const picked = me.effectId || flourishes[0]?.id;
   fill(root, [
     el("div", { class: "points" }, el("b", { text: `${me.skillPoints} skill points` })),
     ...(me.skills || []).map((skill) => el("article", { class: "card" },
@@ -479,6 +491,14 @@ function renderSkills() {
         onclick: () => send({ t: "skill", id: skill.id }),
       }),
     )),
+    el("h3", { text: "Skill effect" }),
+    el("p", { class: "fine", text: "How your skill looks in the grove. The hit itself stays the same." }),
+    ...flourishes.map((flourish) => el("button", {
+      type: "button",
+      class: flourish.id === picked ? "effect-pick on" : "effect-pick",
+      text: flourish.name,
+      onclick: () => send({ t: "effect", id: flourish.id }),
+    }, el("span", { class: "fine", text: flourish.desc }))),
   ]);
 }
 
@@ -863,7 +883,7 @@ function groveMates() {
   return (S.others || []).filter((hero) => hero.zoneId === zone && hero.id !== mine);
 }
 
-function heroView(hero, poseName, pos) {
+function heroView(hero, pose, pos) {
   const job = classOf(hero.classId);
   return {
     name: hero.name,
@@ -871,7 +891,10 @@ function heroView(hero, poseName, pos) {
     color: job?.color || "#ff8fb3",
     hair: job?.hair || "#3a2418",
     classId: hero.classId,
-    pose: poseName,
+    pose: pose.name,
+    poseAge: pose.age,
+    skillId: pose.skillId,
+    skillName: pose.skillName,
     weaponRarity: hero.weaponRarity,
     hp: hero.hp,
     maxHp: hero.maxHp,
@@ -885,6 +908,18 @@ function heroView(hero, poseName, pos) {
     look: hero.look || null,
     bubble: hero.bubble,
   };
+}
+
+function effectsMode() {
+  const pref = localStorage.getItem(EFFECTS_KEY) === "low" ? "low" : "high";
+  const mode = pref === "low" || renderState.autoLow ? "low" : "high";
+  const button = $("btn-effects");
+  if (button) {
+    const label = `Effects: ${mode === "low" ? "Low" : "High"}`;
+    if (button.textContent !== label) button.textContent = label;
+    button.classList.toggle("on", mode === "high");
+  }
+  return mode;
 }
 
 function snapshot() {
@@ -910,18 +945,19 @@ function snapshot() {
   return {
     zone,
     map: S.map,
-    self: me && job ? heroView(me, livePose(me.name, me.hp), S.body) : null,
+    self: me && job ? heroView(me, poseInfo(me.name, me.hp), S.body) : null,
     mobs: mobs.map((mob) => {
       const ghost = smoothed(`mob:${mob.id}`, mob.x, mob.y, dt);
       return { ...mob, x: ghost.x, y: ghost.y };
     }),
     others: mates.map((hero) => {
       const ghost = smoothed(`hero:${hero.id || hero.name}`, hero.x, hero.y, dt);
-      return heroView(hero, livePose(hero.name, hero.hp), { ...hero, x: ghost.x, y: ghost.y });
+      return heroView(hero, poseInfo(hero.name, hero.hp), { ...hero, x: ghost.x, y: ghost.y });
     }),
     floaters: S.floaters,
     bursts: S.bursts,
     cutin: S.cutin,
+    effects: effectsMode(),
     speedUntil: S.speedUntil,
     levelFx: S.levelFx,
     reduce: S.reduce,
@@ -1054,6 +1090,11 @@ $("btn-auto").addEventListener("click", () => {
   S.auto = !S.auto;
   $("btn-auto").classList.toggle("on", S.auto);
   sendInput(true);
+});
+$("btn-effects").addEventListener("click", () => {
+  const next = localStorage.getItem(EFFECTS_KEY) === "low" ? "high" : "low";
+  localStorage.setItem(EFFECTS_KEY, next);
+  effectsMode();
 });
 setInterval(() => sendInput(false), 80);
 
