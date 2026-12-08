@@ -692,6 +692,7 @@ function monsterStrike(player, derived, rng, emit) {
 
 export function tick(player, dt, rng = Math.random, emit = null) {
   if (!player.classId) return;
+  if (ZONE_BY_ID.get(player.zoneId)?.safe) return;
   const combat = player.combat;
   if (combat.down > 0) {
     combat.down -= dt;

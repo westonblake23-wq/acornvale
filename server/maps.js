@@ -8,7 +8,7 @@ function rope(x, y, h) {
   return { x, y, w: 16, h };
 }
 
-function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns }) {
+function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns, portals = [] }) {
   const platforms = [
     plat(0, 486, 2400),
     plat(160, 372, 250),
@@ -35,14 +35,29 @@ function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns }) {
     spawn: { x: 36 + shift, y: spawnFeet - 40 },
     boss: { x: bossX + shift, feet: bossFeet },
     spawns: spawns.map((spawn) => ({ ...spawn, x: spawn.x + shift })),
+    portals,
+  };
+}
+
+function hall() {
+  return {
+    w: 720,
+    h: 560,
+    platforms: [plat(0, 486, 720)],
+    ladders: [],
+    spawn: { x: 86, y: 446 },
+    spawns: [],
+    portals: [{ id: "out", x: 16, y: 392, w: 58, h: 94, to: "clover", label: "Clover Crossing" }],
   };
 }
 
 export const MAPS = {
+  guild: hall(),
   clover: grove({
     spawnFeet: 486,
     bossX: 760,
     bossFeet: 332,
+    portals: [{ id: "guild", x: 150, y: 392, w: 64, h: 94, to: "guild", label: "The Guild Hall" }],
     spawns: [
       { kind: "puffhopper", x: 120, feet: 486 },
       { kind: "shrinepup", x: 280, feet: 486 },
@@ -129,6 +144,7 @@ export function publicMaps() {
       platforms: map.platforms,
       ladders: map.ladders,
       spawn: map.spawn,
+      portals: map.portals || [],
     };
   }
   return out;

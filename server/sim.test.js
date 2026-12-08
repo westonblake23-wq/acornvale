@@ -13,6 +13,7 @@ import {
   heldWeapon,
   makeItem,
   markSwing,
+  normalize,
   derive,
   equip,
   retrain,
@@ -160,6 +161,18 @@ test("old flourishes migrate into three slots and only class skills stay", () =>
   assert.deepEqual(player.loadout, ["meteor", "bloom", "spirits"]);
 });
 
+test("the guild hall is saved and the door leads back to town", () => {
+  const player = hero("warrior", "Host");
+  assert.equal(travel(player, "guild").ok, true);
+  assert.equal(player.zoneId, "guild");
+  const saved = JSON.parse(JSON.stringify(player));
+  normalize(saved);
+  assert.equal(saved.zoneId, "guild");
+  assert.equal(saved.body.zoneId, "guild");
+  assert.equal(travel(saved, "clover").ok, true);
+  assert.equal(saved.zoneId, "clover");
+});
+
 test("the skill flourish is saved on the pose and does not change the path", () => {
   const player = hero("mage", "Wisp");
   const before = derive(player).matk;
@@ -201,8 +214,25 @@ test("weapon tiers roll from one config and only an owned weapon equips", () => 
   assert.equal(archerGod.name, "Heavenly Bow");
   assert.equal(archerGod.element, "none");
   const thiefGod = makeItem(ITEM_BY_ID.get("pocket-pin"), "common", Math.random, "god");
-  assert.equal(thiefGod.templateId, "god-scythe");
-  assert.equal(thiefGod.name, "God Scythe");
+  assert.equal(thiefGod.templateId, "god-daggers");
+  assert.equal(thiefGod.name, "Twin Blood Daggers");
+  assert.equal(thiefGod.element, "none");
+  const oldThief = hero("thief", "Shade");
+  oldThief.inventory.push({
+    uid: "old-god",
+    templateId: "god-scythe",
+    name: "God Scythe",
+    slot: "weapon",
+    classId: "thief",
+    tier: "god",
+    element: "shadow",
+    atk: 20,
+    price: 1,
+  });
+  normalize(oldThief);
+  assert.equal(oldThief.inventory[0].templateId, "god-daggers");
+  assert.equal(oldThief.inventory[0].name, "Twin Blood Daggers");
+  assert.equal(oldThief.inventory[0].element, "none");
   assert.ok(dropped.atk > 8);
   assert.equal(events.some((event) => event.type === "god"), true);
 

@@ -74,7 +74,7 @@ function eye(ctx, x, y, iris, big = false) {
 
 const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" };
 
-export const renderState = { autoLow: false, effects: "high", viewW: 390 };
+export const renderState = { autoLow: false, effects: "high", viewW: 390, portal: null };
 
 // Spirit Piercer reaches 499px to one side at 3x and scale 1. On a narrow phone
 // that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
@@ -305,8 +305,147 @@ function drawPlatforms(ctx, map, zone) {
   }
 }
 
-function drawScenery(ctx, zone, map, now) {
+function drawDoor(ctx, portal, sign) {
+  const x = portal.x;
+  const y = portal.y;
+  const w = portal.w;
+  const h = portal.h;
+  ctx.fillStyle = "#4a3428";
+  roundRect(ctx, x - 6, y - 8, w + 12, h + 10, 8);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#8a5a32";
+  roundRect(ctx, x, y, w, h, w / 2);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#c9854a";
+  ctx.beginPath();
+  ctx.arc(x + w * 0.72, y + h * 0.55, 4, 0, Math.PI * 2);
+  ctx.fill();
+  if (!sign) return;
+  ctx.fillStyle = "#2a1c14";
+  roundRect(ctx, x - 8, y - 36, w + 16, 26, 6);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#f6e7c1";
+  ctx.font = "700 11px Fredoka, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(sign, x + w / 2, y - 23);
+}
+
+function drawHall(ctx, now, low) {
+  ctx.fillStyle = "#3a2a24";
+  ctx.fillRect(0, 168, 720, 318);
+  ctx.fillStyle = "#6d5a4a";
+  for (let x = 0; x < 720; x += 46) {
+    ctx.fillRect(x, 210, 18, 276);
+  }
+  ctx.fillStyle = "#2a1c14";
+  ctx.fillRect(0, 168, 720, 28);
+  for (let x = 40; x < 720; x += 90) ctx.fillRect(x, 168, 14, 70);
+  ctx.fillStyle = "#5c4030";
+  for (let y = 486; y < 560; y += 14) ctx.fillRect(0, y, 720, 8);
+  const flicker = low ? 0 : Math.sin(now / 140) * 3;
+  ctx.fillStyle = "#4e463e";
+  ctx.fillRect(248, 348, 140, 138);
+  ctx.fillStyle = "#2c2824";
+  ctx.fillRect(266, 378, 104, 108);
+  ctx.fillStyle = low ? "#ff9a3a" : "#ffb15a";
+  ctx.beginPath();
+  ctx.moveTo(286, 470);
+  ctx.quadraticCurveTo(304, 424 + flicker, 318, 468);
+  ctx.quadraticCurveTo(334, 412 - flicker, 352, 470);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = "#ffe08a";
+  ctx.beginPath();
+  ctx.arc(318, 452 + flicker * 0.3, 8, 0, Math.PI * 2);
+  ctx.fill();
+  for (const lx of [120, 300, 560]) {
+    ctx.strokeStyle = "#1a120e";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lx + 10, 196);
+    ctx.lineTo(lx + 10, 228);
+    ctx.stroke();
+    ctx.fillStyle = "#3a342c";
+    roundRect(ctx, lx, 228, 22, 16, 4);
+    ctx.fill();
+    ink(ctx, 2);
+    ctx.fillStyle = `rgba(255, 196, 96, ${low ? 0.35 : 0.45 + Math.sin(now / 180 + lx) * 0.12})`;
+    ctx.beginPath();
+    ctx.arc(lx + 11, 248, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#6b442c";
+  roundRect(ctx, 150, 430, 200, 56, 8);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#8a5a32";
+  ctx.fillRect(150, 424, 200, 10);
+  for (let i = 0; i < 5; i += 1) {
+    ctx.fillStyle = i % 2 ? "#c9854a" : "#d8c39a";
+    roundRect(ctx, 168 + i * 28, 400, 16, 22, 3);
+    ctx.fill();
+    ink(ctx, 1.5);
+  }
+  for (const mx of [176, 220, 268]) {
+    ctx.fillStyle = "#e8d7b0";
+    ctx.beginPath();
+    ctx.ellipse(mx, 448, 8, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ink(ctx, 1.5);
+  }
+  for (const bx of [80, 108]) {
+    ctx.fillStyle = "#7a4e2c";
+    roundRect(ctx, bx, 446, 28, 40, 8);
+    ctx.fill();
+    ink(ctx, 2);
+    ctx.strokeStyle = "#3a2418";
+    ctx.beginPath();
+    ctx.moveTo(bx + 2, 460);
+    ctx.lineTo(bx + 26, 460);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#6b442c";
+  ctx.beginPath();
+  ctx.ellipse(390, 456, 28, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ink(ctx, 2);
+  for (const sx of [372, 408]) {
+    ctx.fillStyle = "#5c4030";
+    ctx.fillRect(sx, 460, 10, 26);
+  }
+  ctx.fillStyle = "#ffb15a";
+  ctx.fillRect(386, 444, 8, 4);
+  ctx.fillStyle = "#8d6a3a";
+  roundRect(ctx, 250, 250, 46, 52, 6);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#f2d56b";
+  ctx.beginPath();
+  ctx.moveTo(273, 262);
+  ctx.lineTo(286, 286);
+  ctx.lineTo(260, 286);
+  ctx.closePath();
+  ctx.fill();
+  if (!low) {
+    ctx.fillStyle = "rgba(255, 180, 80, .8)";
+    for (let i = 0; i < 6; i += 1) {
+      const y = 470 - ((now / 18 + i * 23) % 80);
+      ctx.fillRect(280 + (i * 13) % 60, y, 2, 2);
+    }
+  }
+}
+
+function drawScenery(ctx, zone, map, now, low) {
   const id = zone?.id;
+  if (id === "guild") {
+    drawHall(ctx, now, low);
+    for (const portal of map.portals || []) drawDoor(ctx, portal, "Way out");
+    return;
+  }
   if (id === "clover" || id === "orchard") {
     for (const tree of [180, 860, 1500, 2100]) {
       ctx.fillStyle = id === "orchard" ? "#6b442c" : "#8a5a4a";
@@ -336,7 +475,9 @@ function drawScenery(ctx, zone, map, now) {
       ctx.stroke();
     }
   }
-  void map;
+  if (id === "clover") {
+    for (const portal of map.portals || []) drawDoor(ctx, portal, "Guild Hall");
+  }
   void now;
 }
 
@@ -349,6 +490,7 @@ function drawSky(ctx, zone, view) {
   sky.addColorStop(1, zone?.hill || "#b7e7a0");
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, view.w, view.h);
+  if (zone?.id === "guild" || zone?.safe) return;
   ctx.fillStyle = "rgba(255,255,255,.72)";
   for (let i = 0; i < 4; i += 1) {
     const x = (i * 140 + 30) % (view.w + 40) - 10;
@@ -361,6 +503,7 @@ function drawSky(ctx, zone, view) {
 
 function petals(ctx, zone, view, now) {
   const id = zone?.id;
+  if (id === "guild") return;
   const color = id === "hollow" ? "rgba(255,140,70,.8)" : id === "glass" ? "rgba(255,255,255,.9)" : id === "spire" ? "rgba(255,240,190,.9)" : "rgba(255,170,196,.9)";
   ctx.fillStyle = color;
   for (let i = 0; i < 14; i += 1) {
@@ -496,6 +639,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   const map = snap.map;
   drawSky(ctx, zone, view);
   if (!map || !snap.self) {
+    renderState.portal = null;
     petals(ctx, zone, view, now);
     return;
   }
@@ -506,7 +650,20 @@ function draw(ctx, snap, now, view, cam, dt) {
 
   ctx.save();
   ctx.translate(-shot.x, -shot.y + drop);
-  drawScenery(ctx, zone, map, now);
+  const low = snap.effects === "low";
+  drawScenery(ctx, zone, map, now, low);
+  const heroX = (self.x || 0) + 13;
+  let portal = null;
+  for (const door of map.portals || []) {
+    if (Math.abs(heroX - (door.x + door.w / 2)) > 170) continue;
+    portal = {
+      to: door.to,
+      label: door.label,
+      x: door.x - shot.x,
+      y: Math.max(96, door.y - shot.y + drop - 52),
+    };
+  }
+  renderState.portal = portal;
   drawPlatforms(ctx, map, zone);
   for (const mob of snap.mobs || []) {
     drawMonster(ctx, mob, now);

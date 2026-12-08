@@ -3,7 +3,7 @@ import test from "node:test";
 import { stepBody } from "../public/js/physics.js";
 import { ZONE_BY_ID } from "./content.js";
 import { MAPS } from "./maps.js";
-import { choosePath, createPlayer, derive, upgradeSkill, viewCombatant } from "./sim.js";
+import { choosePath, createPlayer, derive, travel, upgradeSkill, viewCombatant } from "./sim.js";
 import { attackTargets, resetWorlds, stepZones, testingSetMobs } from "./world.js";
 
 test("nothing can fall off the map", () => {
@@ -286,6 +286,22 @@ test("each equipped skill has its own cooldown and the others still fire", () =>
   assert.ok(third.length >= 1, "slot 3 should land");
   assert.equal(player.pose.skillId, "quake");
   assert.ok(first.every((event) => event.skill === "Cleave"));
+});
+
+test("auto-battle rests inside the guild hall", () => {
+  resetWorlds();
+  const player = createPlayer("Host");
+  choosePath(player, "warrior");
+  assert.equal(upgradeSkill(player, "cleave").ok, true);
+  assert.equal(travel(player, "guild").ok, true);
+  player.autoHunt = true;
+  player.input = { attack: true, skill: true, skillSlot: 0 };
+  const x = player.body.x;
+  const events = [];
+  stepZones(new Map([["guild", [player]]]), 200, (_who, event) => events.push(event));
+  assert.equal(events.some((event) => event.type === "hit"), false);
+  assert.equal(player.body.x, x);
+  assert.equal(player.zoneId, "guild");
 });
 
 test("auto-hunt climbs every grove without leaving the map or sticking", () => {

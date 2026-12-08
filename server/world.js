@@ -60,7 +60,7 @@ function makeMob(zoneId, kind, x, feet, eliteForce = false) {
 
 function createWorld(zoneId) {
   const map = MAPS[zoneId];
-  const mobs = map.spawns.map((spawn) => makeMob(zoneId, spawn.kind, spawn.x, spawn.feet));
+  const mobs = (map.spawns || []).map((spawn) => makeMob(zoneId, spawn.kind, spawn.x, spawn.feet));
   return { zoneId, map, mobs, bossIn: 7000, time: 0 };
 }
 
@@ -688,9 +688,10 @@ function stepWorld(world, players, dt, emit) {
   const { map, zoneId } = world;
   const zone = ZONE_BY_ID.get(zoneId);
   world.time += dt;
+  const safe = !!zone?.safe;
   world.bossIn -= dt;
   const eliteAlive = world.mobs.some((mob) => mob.elite && mob.alive);
-  if (!eliteAlive && world.bossIn <= 0) {
+  if (!safe && !eliteAlive && world.bossIn <= 0 && map.boss) {
     const stats = (GROVE_MOBS[zoneId] || []).find((mob) => mob.elite);
     if (stats) {
       world.mobs.push(makeMob(zoneId, stats.kind, map.boss.x, map.boss.feet, true));
@@ -720,7 +721,7 @@ function stepWorld(world, players, dt, emit) {
       continue;
     }
     const manual = player.input || {};
-    const input = player.autoHunt === false ? manual : autoInput(player, world.mobs, map, zone);
+    const input = player.autoHunt === false || safe ? manual : autoInput(player, world.mobs, map, zone);
     if (player.autoHunt !== false && (manual.left || manual.right || manual.jump || manual.attack)) {
       input.left = manual.left || input.left;
       input.right = manual.right || input.right;
@@ -737,7 +738,7 @@ function stepWorld(world, players, dt, emit) {
       player.body.fell = false;
     }
     const derived = derive(player);
-    const kind = player.hp > 0 ? chooseAttack(player, world.mobs, manual) : null;
+    const kind = !safe && player.hp > 0 ? chooseAttack(player, world.mobs, manual) : null;
     if (kind === "skill") {
       const cast = player._cast || pickFlourish(player, null);
       player._cast = null;

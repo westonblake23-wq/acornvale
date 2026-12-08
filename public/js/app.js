@@ -378,7 +378,10 @@ function updateHud() {
   $("stage-wrap").dataset.auto = S.auto ? "1" : "";
   $("stage-wrap").dataset.here = String(S.here || 1);
   const autoBtn = $("btn-auto");
-  if (autoBtn) autoBtn.classList.toggle("on", !!S.auto);
+  if (autoBtn) {
+    autoBtn.classList.toggle("on", !!S.auto && !zone?.safe);
+    autoBtn.textContent = zone?.safe ? "Rest" : "Auto";
+  }
   const job = classOf(me.classId);
   $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
   $("skill-wrap").classList.add("hidden");
@@ -403,6 +406,7 @@ function updatePresence() {
 
 function mood(zone) {
   if (!S.me) return "";
+  if (zone.safe) return "Quiet";
   if (S.me.level < zone.minLevel) return "Locked";
   const power = S.me.derived?.power || 0;
   if (power >= zone.threat * 1.25) return "Comfortable";
@@ -725,7 +729,7 @@ function renderWorld() {
         el("span", { text: mood(zone) }),
       ),
       el("div", { text: zone.blurb }),
-      el("div", { class: "fine", text: `Lv ${zone.minLevel}+ · ${zone.monster}` }),
+      el("div", { class: "fine", text: zone.safe ? "No fighting" : `Lv ${zone.minLevel}+ · ${zone.monster}` }),
       el("button", {
         type: "button",
         class: "primary slim",
@@ -843,8 +847,24 @@ function signOut() {
   loginBtn.disabled = false;
 }
 
+function placePortal() {
+  const button = $("btn-portal");
+  const spot = renderState.portal;
+  if (!button) return;
+  if (!spot) {
+    button.classList.add("hidden");
+    return;
+  }
+  button.classList.remove("hidden");
+  button.textContent = spot.label;
+  button.dataset.to = spot.to;
+  button.style.left = `${Math.max(8, spot.x)}px`;
+  button.style.top = `${spot.y}px`;
+}
+
 function applyFull(player) {
   S.me = player;
+  S.map = S.catalog?.maps?.[player.zoneId] || S.map;
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
   S.me.weapon = clientWeapon(player.equipment?.weapon);
   updateHud();
@@ -1393,7 +1413,14 @@ $("btn-effects").addEventListener("click", () => {
   localStorage.setItem(EFFECTS_KEY, next);
   effectsMode();
 });
-setInterval(() => sendInput(false), 80);
+setInterval(() => {
+  placePortal();
+  sendInput(false);
+}, 80);
+$("btn-portal").addEventListener("click", () => {
+  const to = $("btn-portal").dataset.to;
+  if (to) send({ t: "zone", id: to });
+});
 
 $("combat-log").textContent = S.lines.join("\n");
 createStage($("stage"), snapshot);

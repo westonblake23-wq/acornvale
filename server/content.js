@@ -42,7 +42,7 @@ export const ZONE_WEAPON_TIER = {
 
 export const GOD_WEAPONS = {
   warrior: { id: "god-scythe", name: "God Scythe" },
-  thief: { id: "god-scythe", name: "God Scythe" },
+  thief: { id: "god-daggers", name: "Twin Blood Daggers" },
   mage: { id: "god-staff", name: "God Staff" },
   archer: { id: "heavenly-bow", name: "Heavenly Bow" },
 };
@@ -152,6 +152,28 @@ export const CLASS_SKILLS = {
 };
 
 export const ZONES = [
+  {
+    id: "guild",
+    name: "The Guild Hall",
+    minLevel: 1,
+    threat: 0,
+    safe: true,
+    blurb: "A low-beamed hall. The hearth is loud and nobody is here to fight.",
+    sky: ["#24160f", "#5c3424"],
+    hill: "#3a2418",
+    ground: "#6a4128",
+    accent: "#ffb15a",
+    monster: {
+      kind: "none",
+      name: "None",
+      hp: 1,
+      atk: 0,
+      def: 0,
+      xp: 0,
+      gold: 0,
+      interval: 99999,
+    },
+  },
   {
     id: "clover",
     name: "Clover Crossing",
@@ -392,6 +414,7 @@ export function catalog() {
       ground: z.ground,
       accent: z.accent,
       threat: z.threat,
+      safe: !!z.safe,
     })),
     slots: SLOTS,
     slotLabels: {
