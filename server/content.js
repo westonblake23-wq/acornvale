@@ -2,7 +2,8 @@
 
 import { publicMaps } from "./maps.js";
 
-export const MAX_LEVEL = 99;
+export const CLASS_MAX_LEVEL = 126;
+export const MAX_LEVEL = CLASS_MAX_LEVEL;
 export const MAX_INV = 24;
 export const OFFLINE_CAP_MS = 12 * 60 * 60 * 1000;
 export const SLOTS = ["weapon", "hat", "top", "shoes", "charm"];
@@ -368,7 +369,11 @@ export const ITEM_BY_ID = new Map(ITEMS.map((item) => [item.id, item]));
 export const ZONE_BY_ID = new Map(ZONES.map((zone) => [zone.id, zone]));
 
 export function xpToNext(level) {
-  return Math.floor(36 + level * 24 + level * level * 3.2);
+  const n = Math.max(1, Math.floor(level) || 1);
+  const base = Math.floor(36 + n * 24 + n * n * 3.2);
+  if (n < 40) return base;
+  // Past the early groves the curve steepens, so 126 stays a long chase.
+  return Math.floor(base * (1 + (n - 40) * 0.045));
 }
 
 export function statLine(item) {

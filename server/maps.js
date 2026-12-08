@@ -48,6 +48,7 @@ function hall() {
     spawn: { x: 86, y: 446 },
     spawns: [],
     portals: [{ id: "out", x: 16, y: 392, w: 58, h: 94, to: "clover", label: "Clover Crossing" }],
+    npcs: [{ id: "class-master", name: "Class Master", x: 448, y: 360, w: 176, h: 126 }],
   };
 }
 
@@ -145,6 +146,7 @@ export function publicMaps() {
       ladders: map.ladders,
       spawn: map.spawn,
       portals: map.portals || [],
+      npcs: map.npcs || [],
     };
   }
   return out;

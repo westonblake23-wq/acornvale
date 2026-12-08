@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLASSES, ITEM_BY_ID, TIER_DROP_RATES, rollWeaponTier } from "./content.js";
+import { CLASSES, ITEM_BY_ID, MAX_LEVEL, TIER_DROP_RATES, rollWeaponTier, xpToNext } from "./content.js";
 import {
   allocate,
   applyOffline,
@@ -10,10 +10,13 @@ import {
   toggleLoadout,
   choosePath,
   createPlayer,
+  freshCombat,
+  grantXp,
   heldWeapon,
   makeItem,
   markSwing,
   normalize,
+  overallLevel,
   derive,
   equip,
   retrain,
@@ -254,4 +257,90 @@ test("weapon tiers roll from one config and only an owned weapon equips", () => 
   const foreign = makeItem(ITEM_BY_ID.get("petal-wand"), "common", Math.random);
   player.inventory.push(foreign);
   assert.equal(equip(player, foreign.uid).ok, false);
+});
+
+test("class levels migrate once, xp stays on the active path, and a bad weapon is set aside", () => {
+  assert.equal(MAX_LEVEL, 126);
+  assert.ok(xpToNext(1) < 80);
+  assert.ok(xpToNext(100) > xpToNext(40) * 3);
+
+  const old = {
+    name: "Oak",
+    nameKey: "oak",
+    classId: "warrior",
+    level: 20,
+    xp: 40,
+    gold: 80,
+    stats: { str: 30, dex: 5, int: 4, luk: 4, points: 3 },
+    skills: { cleave: 2 },
+    skillPoints: 4,
+    equipment: { weapon: null, hat: null, top: null, shoes: null, charm: null },
+    inventory: [],
+    zoneId: "clover",
+    hp: 200,
+    combat: freshCombat(),
+    lifetime: { kills: 2 },
+  };
+  normalize(old);
+  assert.equal(old.paths.warrior.level, 20);
+  assert.equal(old.paths.warrior.xp, 40);
+  assert.equal(old.paths.warrior.stats.str, 30);
+  assert.equal(old.paths.warrior.skills.cleave, 2);
+  assert.equal(old.paths.mage.level, 1);
+  assert.equal(old.paths.archer.level, 1);
+  assert.equal(old.paths.thief.level, 1);
+  assert.equal(overallLevel(old), 23);
+  const again = JSON.parse(JSON.stringify(old));
+  normalize(again);
+  normalize(again);
+  assert.equal(again.paths.warrior.level, 20);
+  assert.equal(again.paths.mage.level, 1);
+  assert.equal(again.stats.str, 30);
+  assert.equal(again.gold, 80);
+
+  const before = old.paths.warrior.level;
+  assert.ok(grantXp(old, 5000) >= 1);
+  assert.ok(old.level > before);
+  assert.equal(old.paths.warrior.level, old.level);
+  assert.equal(old.paths.mage.level, 1);
+  assert.equal(old.paths.mage.xp, 0);
+
+  old.level = 126;
+  old.xp = 15;
+  assert.equal(grantXp(old, 50000), 0);
+  assert.equal(old.level, 126);
+  assert.equal(old.xp, 0);
+  assert.equal(old.paths.warrior.level, 126);
+  const seen = viewCombatant(old);
+  assert.equal(seen.classLevel, 126);
+  assert.equal(seen.className, "Warrior");
+  assert.equal(seen.level, overallLevel(old));
+  assert.equal(seen.maxed, true);
+  assert.equal(viewPlayer(old).paths.find((path) => path.id === "mage").level, 1);
+
+  old.equipment.weapon = {
+    uid: "w1",
+    templateId: "training-blade",
+    classId: "warrior",
+    slot: "weapon",
+    tier: "starter",
+    name: "Training Blade",
+  };
+  assert.equal(choosePath(old, "nope").ok, false);
+  assert.equal(choosePath(old, "mage").ok, true);
+  assert.equal(old.classId, "mage");
+  assert.equal(old.level, 1);
+  assert.equal(old.equipment.weapon, null);
+  assert.equal(old.inventory.some((item) => item.uid === "w1"), true);
+  assert.equal(old.paths.warrior.level, 126);
+  assert.equal(old.gold, 80);
+  assert.equal(choosePath(old, "warrior").ok, true);
+  assert.equal(old.level, 126);
+  assert.equal(old.stats.str, 30);
+  assert.equal(old.skills.cleave, 2);
+  assert.equal(travel(old, "orchard").ok, true);
+
+  old.level = 3;
+  assert.equal(travel(old, "hollow").ok, false);
+  assert.equal(old.zoneId, "orchard");
 });

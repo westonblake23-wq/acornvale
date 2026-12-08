@@ -26,6 +26,96 @@ import { MAPS } from "./maps.js";
 
 const ACTIVE = { warrior: "cleave", mage: "arc", archer: "volley", thief: "stab" };
 const STAT_KEYS = ["str", "dex", "int", "luk"];
+const CLASS_IDS = ["warrior", "mage", "archer", "thief"];
+
+function freshPath(classId) {
+  const cls = CLASSES[classId];
+  return {
+    level: 1,
+    xp: 0,
+    stats: { ...cls.base, points: 0 },
+    skills: {},
+    skillPoints: 1,
+    loadout: null,
+    effectId: null,
+  };
+}
+
+function ensurePaths(player) {
+  const first = player.pathsSeeded !== true || !player.paths || typeof player.paths !== "object" || Array.isArray(player.paths);
+  if (!player.paths || typeof player.paths !== "object" || Array.isArray(player.paths)) player.paths = {};
+  for (const id of CLASS_IDS) {
+    const cur = player.paths[id];
+    if (!cur || typeof cur !== "object" || Array.isArray(cur)) {
+      player.paths[id] = freshPath(id);
+      continue;
+    }
+    cur.level = Math.max(1, Math.floor(cur.level || 1));
+    cur.xp = Math.max(0, Math.floor(cur.xp || 0));
+    cur.stats = { ...CLASSES[id].base, points: 0, ...(cur.stats || {}) };
+    cur.skills = { ...(cur.skills || {}) };
+    cur.skillPoints = Math.max(0, Math.floor(cur.skillPoints || 0));
+    if (!Array.isArray(cur.loadout)) cur.loadout = null;
+  }
+  if (first && player.classId && CLASSES[player.classId]) {
+    const live = player.paths[player.classId];
+    live.level = Math.max(1, Math.floor(player.level || 1));
+    live.xp = Math.max(0, Math.floor(player.xp || 0));
+    live.stats = { ...(player.stats || live.stats) };
+    live.skills = { ...(player.skills || {}) };
+    live.skillPoints = Math.max(0, Math.floor(player.skillPoints || 0));
+    live.loadout = Array.isArray(player.loadout) ? player.loadout.slice() : null;
+    live.effectId = player.effectId || null;
+  }
+  player.pathsSeeded = true;
+}
+
+function saveActive(player) {
+  if (!player?.classId || !CLASSES[player.classId]) return;
+  ensurePaths(player);
+  player.paths[player.classId] = {
+    level: Math.max(1, Math.floor(player.level || 1)),
+    xp: Math.max(0, Math.floor(player.xp || 0)),
+    stats: { ...(player.stats || {}) },
+    skills: { ...(player.skills || {}) },
+    skillPoints: Math.max(0, Math.floor(player.skillPoints || 0)),
+    loadout: Array.isArray(player.loadout) ? player.loadout.slice() : null,
+    effectId: player.effectId || null,
+  };
+}
+
+export function overallLevel(player) {
+  if (!player?.paths) return Math.max(1, Math.floor(player?.level || 1));
+  let sum = 0;
+  for (const id of CLASS_IDS) {
+    const stored = Math.max(1, Math.floor(player.paths[id]?.level || 1));
+    if (id === player.classId) sum += Math.max(1, Math.floor(player.level || stored));
+    else sum += stored;
+  }
+  return sum || 1;
+}
+
+function classView(player) {
+  ensurePaths(player);
+  const active = player.classId;
+  return CLASS_IDS.map((id) => {
+    const path = player.paths[id];
+    const level = id === active
+      ? Math.max(1, Math.floor(player.level || path?.level || 1))
+      : Math.max(1, Math.floor(path?.level || 1));
+    const maxed = level >= MAX_LEVEL;
+    const xp = maxed ? 0 : Math.max(0, Math.floor((id === active ? player.xp : path?.xp) || 0));
+    return {
+      id,
+      name: CLASSES[id].name,
+      level,
+      xp,
+      xpNext: maxed ? 0 : xpToNext(level),
+      maxed,
+      active: id === active,
+    };
+  });
+}
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
 const fail = (error) => ({ ok: false, error });
@@ -121,8 +211,10 @@ export function normalize(player) {
   if (player.autoHunt == null) player.autoHunt = true;
   if (player.look) player.look = sanitizeLook(player.look);
   stampWeapons(player);
+  ensurePaths(player);
   if (player.classId) {
     migrateLoadout(player);
+    saveActive(player);
     ensureBody(player);
   }
   return player;
@@ -220,6 +312,7 @@ export function migrateLoadout(player) {
   }
   player.loadout = next;
   if (!known(player.effectId) || !next.includes(player.effectId)) player.effectId = next.find(Boolean) || null;
+  saveActive(player);
   return player.loadout;
 }
 
@@ -234,6 +327,7 @@ export function chooseEffect(player, effectId) {
     else player.loadout[2] = found.id;
   }
   player.effectId = found.id;
+  saveActive(player);
   return ok(found);
 }
 
@@ -251,6 +345,7 @@ export function toggleLoadout(player, effectId) {
     else slots[2] = found.id;
   }
   if (!slots.includes(player.effectId)) player.effectId = slots.find(Boolean) || null;
+  saveActive(player);
   return ok({ loadout: slots.slice() });
 }
 
@@ -535,7 +630,11 @@ function preserveHp(player, fn) {
 }
 
 export function grantXp(player, amount, emit) {
-  if (amount <= 0 || player.level >= MAX_LEVEL) return 0;
+  if (amount <= 0 || player.level >= MAX_LEVEL) {
+    if (player.level >= MAX_LEVEL) player.xp = 0;
+    saveActive(player);
+    return 0;
+  }
   player.xp += amount;
   let gained = 0;
   while (player.level < MAX_LEVEL && player.xp >= xpToNext(player.level)) {
@@ -544,10 +643,17 @@ export function grantXp(player, amount, emit) {
     player.stats.points += 5;
     player.skillPoints += 1;
     gained += 1;
-    emit?.({ type: "level", level: player.level });
+    emit?.({
+      type: "level",
+      level: player.level,
+      classId: player.classId,
+      className: CLASSES[player.classId]?.name || "",
+      overall: overallLevel(player),
+    });
   }
   if (player.level >= MAX_LEVEL) player.xp = 0;
   if (gained > 0) player.hp = derive(player).maxHp;
+  saveActive(player);
   return gained;
 }
 
@@ -807,13 +913,6 @@ export function applyOffline(player, now, rng = Math.random) {
   return summary;
 }
 
-function refundSkills(player) {
-  let spent = 0;
-  for (const rank of Object.values(player.skills)) spent += rank;
-  player.skillPoints += spent;
-  player.skills = {};
-}
-
 function parkWeapon(player) {
   const weapon = player.equipment.weapon;
   if (weapon?.classId && weapon.classId !== player.classId) {
@@ -825,26 +924,26 @@ function parkWeapon(player) {
 export function choosePath(player, classId) {
   const cls = CLASSES[classId];
   if (!cls) return fail("Unknown path.");
+  ensurePaths(player);
   if (player.classId === classId) return fail("You already walk that path.");
-  if (player.classId) {
-    const cost = 150 * player.level;
-    if (player.gold < cost) return fail(`Need ${cost} gleams to switch paths.`);
-    player.gold -= cost;
-    refundSkills(player);
-  }
-  const earned = (player.level - 1) * 5;
+  if (player.classId) saveActive(player);
+  const path = player.paths[classId] || freshPath(classId);
   player.classId = classId;
-  player.effectId = null;
-  player.loadout = null;
-  player.stats = { ...cls.base, points: earned };
+  player.level = Math.max(1, Math.floor(path.level || 1));
+  player.xp = player.level >= MAX_LEVEL ? 0 : Math.max(0, Math.floor(path.xp || 0));
+  player.stats = { ...cls.base, points: 0, ...(path.stats || {}) };
+  player.skills = { ...(path.skills || {}) };
+  player.skillPoints = Math.max(0, Math.floor(path.skillPoints ?? 1));
+  player.loadout = Array.isArray(path.loadout) ? path.loadout.slice() : null;
+  player.effectId = path.effectId || null;
   parkWeapon(player);
   player.hp = derive(player).maxHp;
   player.combat = freshCombat();
-  player.body = null;
   migrateLoadout(player);
   if (player.autoHunt == null) player.autoHunt = true;
   ensureBody(player);
   setPose(player, "idle");
+  saveActive(player);
   return ok();
 }
 
@@ -858,6 +957,7 @@ export function allocate(player, stat, amount) {
   return preserveHp(player, () => {
     player.stats[stat] += spend;
     player.stats.points -= spend;
+    saveActive(player);
     return ok();
   });
 }
@@ -872,6 +972,7 @@ export function upgradeSkill(player, skillId) {
   return preserveHp(player, () => {
     player.skills[skillId] = rank + 1;
     player.skillPoints -= 1;
+    saveActive(player);
     return ok();
   });
 }
@@ -885,6 +986,7 @@ export function retrain(player) {
   const earned = (player.level - 1) * 5;
   player.stats = { ...cls.base, points: earned };
   player.hp = derive(player).maxHp;
+  saveActive(player);
   return ok();
 }
 
@@ -980,9 +1082,13 @@ export function viewPlayer(player) {
   return {
     name: player.name,
     classId: player.classId,
-    level: player.level,
-    xp: player.xp,
-    xpNext: xpToNext(player.level),
+    level: overallLevel(player),
+    classLevel: player.level,
+    className: player.classId ? CLASSES[player.classId].name : "",
+    maxed: player.level >= MAX_LEVEL,
+    paths: player.classId ? classView(player) : [],
+    xp: player.level >= MAX_LEVEL ? 0 : player.xp,
+    xpNext: player.level >= MAX_LEVEL ? 0 : xpToNext(player.level),
     gold: player.gold,
     zoneId: player.zoneId,
     hp: Math.max(0, Math.round(player.hp)),
@@ -1006,7 +1112,7 @@ export function viewPlayer(player) {
     lifetimeKills: player.lifetime.kills || 0,
     shop: player.classId ? shopFor(player) : [],
     mainStat: player.classId ? CLASSES[player.classId].main : null,
-    switchCost: player.classId ? 150 * player.level : 0,
+    switchCost: 0,
     retrainCost: player.classId ? 50 * player.level : 0,
     tip: player.classId ? CLASSES[player.classId].tip : "",
     autoHunt: player.autoHunt !== false,
@@ -1050,14 +1156,17 @@ export function viewCombatant(player) {
   return {
     id: player.nameKey,
     name: player.name,
-    level: player.level,
+    level: overallLevel(player),
+    classLevel: player.level,
+    className: CLASSES[player.classId]?.name || "",
+    maxed: player.level >= MAX_LEVEL,
     classId: player.classId,
     zoneId: player.zoneId,
     hp: Math.max(0, Math.round(player.hp)),
     maxHp: derived.maxHp,
     gold: player.gold,
-    xp: player.xp,
-    xpNext: xpToNext(player.level),
+    xp: player.level >= MAX_LEVEL ? 0 : player.xp,
+    xpNext: player.level >= MAX_LEVEL ? 0 : xpToNext(player.level),
     pose: player.pose,
     weaponRarity: player.equipment.weapon?.rarity || null,
     weapon: heldWeapon(player),
@@ -1098,16 +1207,17 @@ export function leaderboard(players, onlineKeys, youKey) {
     rows.push({
       name: player.name,
       nameKey: player.nameKey,
-      level: player.level,
+      level: overallLevel(player),
+      classLevel: player.level,
       xp: player.xp,
       classId: player.classId,
       online: onlineKeys.has(player.nameKey),
     });
   }
-  rows.sort((a, b) => b.level - a.level || b.xp - a.xp || a.name.localeCompare(b.name));
+  rows.sort((a, b) => b.level - a.level || b.classLevel - a.classLevel || b.xp - a.xp || a.name.localeCompare(b.name));
   const top = rows.slice(0, 20).map((row, index) => ({ ...row, rank: index + 1 }));
   const youIndex = rows.findIndex((row) => row.nameKey === youKey);
-  const you = youIndex >= 0 ? { rank: youIndex + 1, level: rows[youIndex].level, xp: rows[youIndex].xp } : null;
+  const you = youIndex >= 0 ? { rank: youIndex + 1, level: rows[youIndex].level, classLevel: rows[youIndex].classLevel, xp: rows[youIndex].xp } : null;
   return {
     top: top.map(({ nameKey, ...rest }) => rest),
     you,

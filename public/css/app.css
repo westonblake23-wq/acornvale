@@ -275,7 +275,7 @@ header {
 .zone-name { font-weight: 800; font-size: 16px; }
 .who { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .head-right { text-align: right; }
-.level { font-weight: 800; color: var(--gold); }
+.level { font-weight: 800; color: var(--gold); font-size: 12px; line-height: 1.15; max-width: 168px; }
 .gold { font-weight: 800; margin-top: 2px; }
 .gold::before {
   content: "";
@@ -464,6 +464,45 @@ header {
   text-shadow: 0 1px 2px #121820;
   pointer-events: none;
 }
+.class-panel {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: calc(112px + env(safe-area-inset-top));
+  z-index: 8;
+  max-height: 48%;
+}
+.class-panel.hidden { display: none; }
+.class-card {
+  background: #2a1c18;
+  color: #fff8f2;
+  border: 3px solid #e7c48a;
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: 0 8px 0 rgba(0, 0, 0, .35);
+  max-height: 100%;
+  overflow: auto;
+}
+.class-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.class-head h2 { margin: 0; font-size: 18px; }
+.class-head button, .class-row button { min-height: 44px; min-width: 88px; }
+.class-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
+.class-row.on b { color: #ffd56a; }
+.class-xp {
+  height: 8px;
+  border-radius: 99px;
+  background: #1a120e;
+  overflow: hidden;
+  margin-top: 4px;
+}
+.class-xp > span { display: block; height: 100%; background: #ffd56a; width: 0; }
 .portal-tap {
   position: absolute;
   z-index: 4;

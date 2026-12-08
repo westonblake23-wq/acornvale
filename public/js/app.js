@@ -348,7 +348,7 @@ function pushEvent(event) {
   } else if (event.type === "overflow") {
     pushLine(`${event.name} sold for ${event.gold} gleams`);
   } else if (event.type === "level") {
-    pushLine(`Level ${event.level}!`);
+    pushLine(event.className ? `${event.className} ${event.level}!` : `Level ${event.level}!`);
     S.levelFx = { level: event.level, until: performance.now() + 1500 };
     if (!S.reduce && navigator.vibrate) navigator.vibrate(30);
   } else if (event.type === "down") {
@@ -362,10 +362,12 @@ function updateHud() {
   const hpPct = me.maxHp ? Math.max(0, Math.min(100, (me.hp / me.maxHp) * 100)) : 0;
   const xpPct = me.xpNext ? Math.max(0, Math.min(100, (me.xp / me.xpNext) * 100)) : 0;
   $("hp-bar").style.width = `${hpPct}%`;
-  $("xp-bar").style.width = `${xpPct}%`;
   $("hp-label").textContent = `${fmt(me.hp)} / ${fmt(me.maxHp)} HP`;
-  $("xp-label").textContent = `${fmt(me.xp)} / ${fmt(me.xpNext)} XP`;
-  $("level").textContent = `Lv ${me.level}`;
+  const classLevel = me.classLevel || me.level;
+  const className = me.className || classOf(me.classId)?.name || "Hero";
+  $("xp-label").textContent = me.maxed ? "MAX" : `${fmt(me.xp)} / ${fmt(me.xpNext)} XP`;
+  $("xp-bar").style.width = me.maxed ? "100%" : `${xpPct}%`;
+  $("level").textContent = `Lv ${me.level} · ${className} ${classLevel}`;
   $("gold").textContent = fmt(me.gold);
   const zone = zoneOf(me.zoneId);
   $("zone-name").textContent = zone?.name || "Acornvale";
@@ -384,6 +386,7 @@ function updateHud() {
   }
   const job = classOf(me.classId);
   $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
+  renderClassPanel();
   $("skill-wrap").classList.add("hidden");
   paintSkillButtons();
   for (const button of document.querySelectorAll("[data-price]")) {
@@ -407,7 +410,7 @@ function updatePresence() {
 function mood(zone) {
   if (!S.me) return "";
   if (zone.safe) return "Quiet";
-  if (S.me.level < zone.minLevel) return "Locked";
+  if (gateLevel(S.me) < zone.minLevel) return "Locked";
   const power = S.me.derived?.power || 0;
   if (power >= zone.threat * 1.25) return "Comfortable";
   if (power >= zone.threat * 0.8) return "Fair fight";
@@ -492,15 +495,13 @@ function renderHero() {
       el("button", { type: "button", class: "ghost", text: "Log out", onclick: signOut }),
     ),
     el("div", { class: "switch" },
-      el("div", { class: "fine", text: `Switch path · ${fmt(me.switchCost)} gleams, points refunded` }),
+      el("div", { class: "fine", text: "Each path keeps its own level. The Class Master in the Guild Hall can switch you too." }),
       el("div", { class: "switch-row" },
-        ...S.catalog.classes.filter((job) => job.id !== me.classId).map((job) => el("button", {
+        ...(me.paths || []).filter((path) => !path.active).map((path) => el("button", {
           type: "button",
           class: "ghost",
-          text: job.name,
-          onclick: () => {
-            if (confirm(`Walk the ${job.name} path for ${fmt(me.switchCost)} gleams?`)) send({ t: "classchange", id: job.id });
-          },
+          text: `${path.name} ${path.level}`,
+          onclick: () => send({ t: "classchange", id: path.id }),
         })),
       ),
     ),
@@ -722,7 +723,7 @@ function renderWorld() {
   if (!me || !S.catalog) return;
   fill($("zone-list"), S.catalog.zones.map((zone) => {
     const here = zone.id === me.zoneId;
-    const locked = me.level < zone.minLevel;
+    const locked = gateLevel(me) < zone.minLevel;
     return el("article", { class: `card zone-card${here ? " here" : ""}` },
       el("div", { class: "card-top" },
         el("b", { text: zone.name }),
@@ -751,7 +752,7 @@ function renderBoard(board) {
       el("span", { class: `pip${row.online ? " on" : ""}` }),
       el("span", { class: "board-name", text: row.name }),
       el("span", { class: "board-job", text: classOf(row.classId)?.name || "" }),
-      el("b", { text: `Lv ${row.level}` }),
+      el("b", { text: row.classLevel ? `Lv ${row.level} · ${classOf(row.classId)?.name || ""} ${row.classLevel}` : `Lv ${row.level}` }),
     ))
     : [el("li", { class: "fine", text: "No ranked heroes yet." })]);
   $("board-you").textContent = board.you ? `You are #${board.you.rank}` : "";
@@ -847,6 +848,54 @@ function signOut() {
   loginBtn.disabled = false;
 }
 
+function renderClassPanel() {
+  const panel = $("class-panel");
+  const list = $("class-list");
+  if (!panel || !list || panel.classList.contains("hidden")) return;
+  const me = S.me;
+  const rows = me?.paths || [];
+  fill(list, rows.map((path) => {
+    const pct = path.maxed ? 100 : path.xpNext ? Math.max(0, Math.min(100, (path.xp / path.xpNext) * 100)) : 0;
+    return el("div", { class: `class-row${path.active ? " on" : ""}` },
+      el("div", {},
+        el("b", { text: path.name }),
+        el("div", { class: "fine", text: path.maxed ? `Lv ${path.level} · MAX` : `Lv ${path.level} · ${fmt(path.xp)} / ${fmt(path.xpNext)} XP` }),
+        el("div", { class: "class-xp" }, el("span", { style: `width:${pct}%` })),
+      ),
+      path.active
+        ? el("button", { type: "button", class: "ghost", disabled: true, text: "Active" })
+        : el("button", { type: "button", class: "primary", text: "Switch", onclick: () => send({ t: "classchange", id: path.id }) }),
+    );
+  }));
+}
+
+function openClassPanel() {
+  const panel = $("class-panel");
+  if (!panel) return;
+  const sheet = $("sheet");
+  if (sheet && !sheet.classList.contains("hidden")) closeSheet();
+  panel.classList.remove("hidden");
+  renderClassPanel();
+}
+
+function closeClassPanel() {
+  $("class-panel")?.classList.add("hidden");
+}
+
+function placeNpc() {
+  const button = $("btn-npc");
+  const spot = renderState.npc;
+  if (!button) return;
+  if (!spot || !$("class-panel")?.classList.contains("hidden")) {
+    button.classList.add("hidden");
+    return;
+  }
+  button.classList.remove("hidden");
+  button.textContent = spot.name || "Class Master";
+  button.style.left = `${Math.max(8, spot.x)}px`;
+  button.style.top = `${spot.y}px`;
+}
+
 function placePortal() {
   const button = $("btn-portal");
   const spot = renderState.portal;
@@ -883,6 +932,19 @@ function applyTick(msg) {
   S.me.xp = self.xp;
   S.me.xpNext = self.xpNext;
   S.me.level = self.level;
+  if (self.classLevel != null) S.me.classLevel = self.classLevel;
+  if (self.className) S.me.className = self.className;
+  S.me.maxed = !!self.maxed;
+  if (self.classId) S.me.classId = self.classId;
+  if (Array.isArray(S.me.paths) && self.classId) {
+    const row = S.me.paths.find((path) => path.id === self.classId);
+    if (row) {
+      row.level = self.classLevel ?? row.level;
+      row.xp = self.xp;
+      row.xpNext = self.xpNext;
+      row.maxed = !!self.maxed;
+    }
+  }
   S.me.zoneId = self.zoneId;
   S.monster = self.monster;
   S.weaponRarity = self.weaponRarity;
@@ -1110,11 +1172,17 @@ function groveMates() {
   return (S.others || []).filter((hero) => hero.zoneId === zone && hero.id !== mine);
 }
 
+function gateLevel(me) {
+  return me?.classLevel || me?.level || 1;
+}
+
 function heroView(hero, pose, pos) {
   const job = classOf(hero.classId);
   return {
     name: hero.name,
     level: hero.level,
+    classLevel: hero.classLevel,
+    className: hero.className || job?.name || "",
     color: job?.color || "#ff8fb3",
     hair: job?.hair || "#3a2418",
     classId: hero.classId,
@@ -1415,8 +1483,14 @@ $("btn-effects").addEventListener("click", () => {
 });
 setInterval(() => {
   placePortal();
+  placeNpc();
   sendInput(false);
 }, 80);
+$("btn-npc").addEventListener("click", () => openClassPanel());
+$("class-close").addEventListener("click", () => closeClassPanel());
+$("class-panel").addEventListener("click", (event) => {
+  if (event.target.id === "class-panel") closeClassPanel();
+});
 $("btn-portal").addEventListener("click", () => {
   const to = $("btn-portal").dataset.to;
   if (to) send({ t: "zone", id: to });

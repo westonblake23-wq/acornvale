@@ -74,7 +74,7 @@ function eye(ctx, x, y, iris, big = false) {
 
 const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" };
 
-export const renderState = { autoLow: false, effects: "high", viewW: 390, portal: null };
+export const renderState = { autoLow: false, effects: "high", viewW: 390, portal: null, npc: null };
 
 // Spirit Piercer reaches 499px to one side at 3x and scale 1. On a narrow phone
 // that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
@@ -244,12 +244,21 @@ function heroTagY(hero) {
   return heroTopY(hero) - 36;
 }
 
+function rankLabel(hero) {
+  if (hero?.className && hero.classLevel) return `${hero.level} · ${hero.className} ${hero.classLevel}`;
+  return hero?.level ?? "";
+}
+
 function plate(ctx, x, y, name, level, elite) {
   ctx.save();
   ctx.font = `700 11px ${FONT}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const w = Math.min(132, ctx.measureText(name).width + 16);
+  const nameW = ctx.measureText(name).width + 16;
+  ctx.font = `700 9px ${FONT}`;
+  const levelW = level === "" ? 0 : ctx.measureText(`Lv ${level}`).width + 16;
+  ctx.font = `700 11px ${FONT}`;
+  const w = Math.min(176, Math.max(nameW, levelW));
   roundRect(ctx, x - w / 2, y, w, elite ? 26 : 22, 8);
   ctx.fillStyle = "rgba(28,18,36,.82)";
   ctx.fill();
@@ -334,7 +343,63 @@ function drawDoor(ctx, portal, sign) {
   ctx.fillText(sign, x + w / 2, y - 23);
 }
 
-function drawHall(ctx, now, low) {
+function drawClassCounter(ctx, npc, now, low) {
+  const x = npc.x;
+  const deskY = 428;
+  const bob = low ? 0 : Math.sin(now / 520) * 1;
+  ctx.fillStyle = "#e7c48a";
+  roundRect(ctx, x + 36, 292, 104, 24, 6);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#2a1c14";
+  ctx.font = "700 12px Fredoka, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("Classes", x + 88, 304);
+  ctx.strokeStyle = "#1a120e";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 88, 316);
+  ctx.lineTo(x + 88, 338);
+  ctx.stroke();
+  const kx = x + 88;
+  ctx.fillStyle = "#f4efe6";
+  roundRect(ctx, kx - 16, 358 + bob, 32, 30, 8);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#8d4a3a";
+  ctx.fillRect(kx - 16, 374 + bob, 32, 16);
+  ctx.fillStyle = "#f0c9a0";
+  ctx.beginPath();
+  ctx.arc(kx, 346 + bob, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#4a3428";
+  ctx.beginPath();
+  ctx.arc(kx, 342 + bob, 13, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#1a1410";
+  ctx.fillRect(kx - 5, 346 + bob, 2, 2);
+  ctx.fillRect(kx + 3, 346 + bob, 2, 2);
+  ctx.fillStyle = "#d7c39a";
+  roundRect(ctx, kx - 11, 396, 22, 12, 2);
+  ctx.fill();
+  ink(ctx, 1.5);
+  ctx.fillStyle = "#6b3e24";
+  roundRect(ctx, x + 10, deskY, npc.w - 20, 58, 8);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#8a5a32";
+  ctx.fillRect(x + 10, deskY, npc.w - 20, 8);
+  ctx.fillStyle = "#f6e7c1";
+  ctx.fillRect(x + npc.w - 40, deskY - 16, 6, 16);
+  ctx.fillStyle = "#ffb15a";
+  ctx.beginPath();
+  ctx.arc(x + npc.w - 37, deskY - 18 + (low ? 0 : Math.sin(now / 140)), 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawHall(ctx, now, low, npcs) {
   ctx.fillStyle = "#3a2a24";
   ctx.fillRect(0, 168, 720, 318);
   ctx.fillStyle = "#6d5a4a";
@@ -437,12 +502,13 @@ function drawHall(ctx, now, low) {
       ctx.fillRect(280 + (i * 13) % 60, y, 2, 2);
     }
   }
+  for (const npc of npcs || []) drawClassCounter(ctx, npc, now, low);
 }
 
 function drawScenery(ctx, zone, map, now, low) {
   const id = zone?.id;
   if (id === "guild") {
-    drawHall(ctx, now, low);
+    drawHall(ctx, now, low, map.npcs);
     for (const portal of map.portals || []) drawDoor(ctx, portal, "Way out");
     return;
   }
@@ -640,6 +706,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   drawSky(ctx, zone, view);
   if (!map || !snap.self) {
     renderState.portal = null;
+    renderState.npc = null;
     petals(ctx, zone, view, now);
     return;
   }
@@ -654,6 +721,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   drawScenery(ctx, zone, map, now, low);
   const heroX = (self.x || 0) + 13;
   let portal = null;
+  let npcSpot = null;
   for (const door of map.portals || []) {
     if (Math.abs(heroX - (door.x + door.w / 2)) > 170) continue;
     portal = {
@@ -664,6 +732,16 @@ function draw(ctx, snap, now, view, cam, dt) {
     };
   }
   renderState.portal = portal;
+  for (const npc of map.npcs || []) {
+    if (Math.abs(heroX - (npc.x + npc.w / 2)) > 190) continue;
+    npcSpot = {
+      id: npc.id,
+      name: npc.name,
+      x: npc.x - shot.x,
+      y: Math.max(96, npc.y - shot.y + drop - 36),
+    };
+  }
+  renderState.npc = npcSpot;
   drawPlatforms(ctx, map, zone);
   for (const mob of snap.mobs || []) {
     drawMonster(ctx, mob, now);
@@ -672,7 +750,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   }
   for (const hero of snap.others || []) {
     paintHero(ctx, hero, now, snap.effects);
-    plate(ctx, hero.x + 13, heroTagY(hero), hero.name, hero.level, false);
+    plate(ctx, hero.x + 13, heroTagY(hero), hero.name, rankLabel(hero), false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
       ctx.textAlign = "center";
@@ -686,7 +764,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     }
   }
   paintHero(ctx, self, now, snap.effects);
-  plate(ctx, self.x + 13, heroTagY(self), self.name, self.level, false);
+  plate(ctx, self.x + 13, heroTagY(self), self.name, rankLabel(self), false);
   bar(ctx, self.x, heroTagY(self) + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
   for (const hit of snap.bursts || []) burst(ctx, hit.x, hit.y, (hit.until - now) / 280);
   drawFloaters(ctx, snap.floaters || [], now);
