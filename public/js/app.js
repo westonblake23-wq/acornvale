@@ -1,5 +1,5 @@
 import { SKILLS } from "./hero-anim.js";
-import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, randomLook, sanitizeLook } from "./look.js";
+import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { createStage, renderState } from "./render.js";
 import { stepBody } from "./physics.js";
 
@@ -37,7 +37,15 @@ const S = {
 
 const lookUi = { look: null, tab: null, frame: 0 };
 
+const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "outfit", "outfitColor"];
+
+function lookKeys() {
+  const known = LOOK_ORDER.filter((key) => Object.prototype.hasOwnProperty.call(LOOK_OPTIONS, key));
+  return [...known, ...Object.keys(LOOK_OPTIONS).filter((key) => !known.includes(key))];
+}
+
 function lookChoices(key, look) {
+  if (key === "outfit") return outfitsFor(look?.body);
   const spec = LOOK_OPTIONS[key];
   if (Array.isArray(spec)) return spec;
   if (spec && typeof spec === "object") {
@@ -62,7 +70,7 @@ function readCachedLook() {
 }
 
 function renderLookUi() {
-  const keys = Object.keys(LOOK_OPTIONS);
+  const keys = lookKeys();
   if (!keys.includes(lookUi.tab)) lookUi.tab = keys[0];
   lookUi.look = sanitizeLook(lookUi.look);
   fill($("look-tabs"), keys.map((key) => el("button", {
@@ -106,7 +114,7 @@ function startLookLoop() {
     ctx.beginPath();
     ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawChibiLook(ctx, 110, 206, lookUi.look, 2.4, ts / 1000);
+    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000);
   };
   lookUi.frame = requestAnimationFrame(loop);
 }
@@ -115,7 +123,7 @@ function openLook() {
   const cached = readCachedLook();
   const starting = S.me?.lookChosen ? S.me.look : (cached || S.me?.look || DEFAULT_LOOK);
   lookUi.look = sanitizeLook(starting);
-  lookUi.tab = Object.keys(LOOK_OPTIONS)[0] || null;
+  lookUi.tab = lookKeys()[0] || null;
   show("look");
   renderLookUi();
 }

@@ -1629,7 +1629,7 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
   function renderBody(c, pp) {
     c.save(); applyBodyTransform(c, pp);
-    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec); else drawBuiltinBody(c, look, cls, pp);
+    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, { bob: 0, lean: 0, squash: 1, flash: 0, headTilt: hp.headTilt, armFront: hp.armFront, armBack: hp.armBack, legSpread: hp.legSpread, blink: hp.blink }); else drawBuiltinBody(c, look, cls, pp);
     c.restore();
   }
   var res = Math.max(2, s), LW = 270, LH = 125, OX = 130, OY = 100;

@@ -315,7 +315,7 @@ test("a hero look is checked, saved, and shown in the grove", async () => {
         hair: "not-a-color",
         hairStyle: "buns",
         eyes: "#4a7bd0",
-        outfit: "cloak",
+        outfit: "blouse",
         outfitColor: "#8e44ad",
         extra: "nope",
       },
@@ -324,11 +324,11 @@ test("a hero look is checked, saved, and shown in the grove", async () => {
     assert.equal(saved.player.look.body, "female");
     assert.equal(saved.player.look.skin, "#8d5a3b");
     assert.equal(saved.player.look.hairStyle, "buns");
-    assert.equal(saved.player.look.outfit, "cloak");
+    assert.equal(saved.player.look.outfit, "blouse");
     assert.equal(saved.player.look.outfitColor, "#8e44ad");
     assert.notEqual(saved.player.look.hair, "not-a-color");
     assert.equal(saved.player.look.extra, undefined);
-    const seen = await pip.next((m) => m.t === "tick" && m.others?.some((hero) => hero.look?.outfit === "cloak" && hero.look?.body === "female"));
+    const seen = await pip.next((m) => m.t === "tick" && m.others?.some((hero) => hero.look?.outfit === "blouse" && hero.look?.body === "female"));
     const other = seen.others.find((hero) => hero.name === "Lakai");
     assert.equal(other.look.skin, "#8d5a3b");
     assert.equal(other.look.hairStyle, "buns");
@@ -345,7 +345,7 @@ test("a hero look is checked, saved, and shown in the grove", async () => {
     const welcome = await back.next((m) => m.t === "welcome");
     assert.equal(welcome.player.lookChosen, true);
     assert.equal(welcome.player.look.body, "female");
-    assert.equal(welcome.player.look.outfit, "cloak");
+    assert.equal(welcome.player.look.outfit, "blouse");
     assert.equal(welcome.player.look.skin, "#8d5a3b");
     back.ws.close();
   } finally {

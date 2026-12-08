@@ -1,36 +1,46 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DEFAULT_LOOK, LOOK_OPTIONS, choicesFor, sanitizeLook } from "./look.js";
+import { DEFAULT_LOOK, outfitsFor, sanitizeLook } from "./look.js";
 
-test("sanitizeLook keeps allowed values and defaults a missing body to male", () => {
+test("sanitizeLook validates v2 bodies and outfits and keeps v1 saves", () => {
   const clean = sanitizeLook({
-    skin: "#ffe0c4",
+    body: "male",
+    skin: "#3f2619",
     hair: "nope",
     hairStyle: "buns",
     eyes: "#4a7bd0",
-    outfit: "robe",
+    outfit: "vest",
     outfitColor: "#27ae60",
     extra: "drop me",
   });
   assert.equal(clean.body, "male");
-  assert.equal(clean.skin, "#ffe0c4");
+  assert.equal(clean.skin, "#3f2619");
   assert.equal(clean.hair, DEFAULT_LOOK.hair);
   assert.equal(clean.hairStyle, "buns");
-  assert.equal(clean.eyes, "#4a7bd0");
-  assert.equal(clean.outfit, "robe");
+  assert.equal(clean.outfit, "vest");
   assert.equal(clean.outfitColor, "#27ae60");
   assert.equal(clean.extra, undefined);
 
   assert.equal(sanitizeLook(null).body, "male");
-  assert.equal(sanitizeLook(undefined).skin, DEFAULT_LOOK.skin);
+  assert.equal(sanitizeLook(null).outfit, "tunic");
   assert.equal(sanitizeLook({ body: "nope" }).body, "male");
-  assert.equal(sanitizeLook({ body: "female", outfit: "cloak" }).body, "female");
-  assert.equal(sanitizeLook({ body: "female", outfit: "cloak" }).outfit, "cloak");
-  assert.equal(sanitizeLook({ body: "female", outfit: "not-an-outfit" }).outfit, DEFAULT_LOOK.outfit);
 
-  const femaleChoices = choicesFor("outfit", { body: "female" });
-  assert.ok(Array.isArray(femaleChoices));
-  assert.ok(femaleChoices.includes("cloak"));
-  assert.deepEqual(femaleChoices, LOOK_OPTIONS.outfit.female);
-  assert.ok(choicesFor("skin", { body: "female" }).includes("#5e3a26"));
+  const v1Tunic = sanitizeLook({ skin: "#ffe0c4", hair: "#5a3a22", hairStyle: "short", eyes: "#2b1d16", outfit: "tunic", outfitColor: "#2980b9" });
+  assert.equal(v1Tunic.body, "male");
+  assert.equal(v1Tunic.outfit, "tunic");
+  assert.equal(v1Tunic.skin, "#ffe0c4");
+
+  const v1Robe = sanitizeLook({ outfit: "robe", skin: "#e0a878", hairStyle: "long" });
+  assert.equal(v1Robe.body, "female");
+  assert.equal(v1Robe.outfit, "robe");
+  assert.equal(v1Robe.skin, "#e0a878");
+
+  assert.equal(sanitizeLook({ body: "male", outfit: "dress" }).outfit, "tunic");
+  assert.equal(sanitizeLook({ body: "male", outfit: "blouse" }).outfit, "tunic");
+  assert.equal(sanitizeLook({ body: "female", outfit: "tunic" }).outfit, "dress");
+  assert.equal(sanitizeLook({ body: "female", outfit: "cloak" }).outfit, "dress");
+  assert.equal(sanitizeLook({ body: "female", outfit: "blouse" }).outfit, "blouse");
+  assert.deepEqual(outfitsFor("male"), ["tunic", "vest", "cloak"]);
+  assert.deepEqual(outfitsFor("female"), ["dress", "robe", "blouse"]);
+  assert.deepEqual(outfitsFor("nope"), ["tunic", "vest", "cloak"]);
 });

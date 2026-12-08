@@ -76,9 +76,8 @@ const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: 
 
 export const renderState = { autoLow: false, effects: "high" };
 
-function drawClassMark(ctx, classId, color, tSec, scale) {
-  const bob = Math.sin((tSec || 0) * 3) * 0.8 * scale;
-  const hy = -48 * scale + bob;
+function drawClassMark(ctx, classId, color, scale) {
+  const hy = -66 * scale;
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
@@ -143,10 +142,9 @@ function paintHero(ctx, hero, now, effects) {
     skillId: pose === "skill" ? hero.skillId : undefined,
     skillName: pose === "skill" ? hero.skillName : undefined,
     effects,
-    drawBody(c, x, y, look, scale, tSec) {
-      drawChibiLook(c, x, y, look, scale, tSec);
-      drawClassMark(c, hero.classId, hero.color, tSec, scale || 1);
-      drawWeapon(c, hero);
+    drawBody(c, x, y, look, scale, tSec, pose) {
+      drawChibiLook(c, x, y, look, scale, tSec, pose);
+      drawClassMark(c, hero.classId, hero.color, scale || 1);
     },
   }, pose, hero.poseAge || 0, hero.look);
   ctx.restore();
@@ -302,6 +300,14 @@ function bar(ctx, x, y, w, pct, color) {
   ctx.strokeStyle = "#fff";
   roundRect(ctx, x, y, w, 7, 3);
   ctx.stroke();
+}
+
+function heroSpikeY(hero) {
+  return hero.y + 40 - 79 * LOOK_SCALE;
+}
+
+function heroTagY(hero) {
+  return heroSpikeY(hero) - 42;
 }
 
 function plate(ctx, x, y, name, level, elite) {
@@ -573,21 +579,22 @@ function draw(ctx, snap, now, view, cam, dt) {
   }
   for (const hero of snap.others || []) {
     paintHero(ctx, hero, now, snap.effects);
-    plate(ctx, hero.x + 13, hero.y - 36, hero.name, hero.level, false);
+    plate(ctx, hero.x + 13, heroTagY(hero), hero.name, hero.level, false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
       ctx.textAlign = "center";
-      roundRect(ctx, hero.x - 20, hero.y - 58, 70, 18, 8);
+      const bubbleY = heroTagY(hero) - 22;
+      roundRect(ctx, hero.x - 20, bubbleY, 70, 18, 8);
       ctx.fillStyle = "#fff";
       ctx.fill();
       ink(ctx, 2);
       ctx.fillStyle = "#241824";
-      ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, hero.y - 49);
+      ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, bubbleY + 9);
     }
   }
   paintHero(ctx, self, now, snap.effects);
-  plate(ctx, self.x + 13, self.y - 36, self.name, self.level, false);
-  bar(ctx, self.x, self.y - 8, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
+  plate(ctx, self.x + 13, heroTagY(self), self.name, self.level, false);
+  bar(ctx, self.x, heroTagY(self) + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
   for (const hit of snap.bursts || []) burst(ctx, hit.x, hit.y, (hit.until - now) / 280);
   drawFloaters(ctx, snap.floaters || [], now);
   ctx.restore();
