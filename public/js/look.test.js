@@ -40,6 +40,15 @@ test("sanitizeLook validates v2 bodies and outfits and keeps v1 saves", () => {
   assert.equal(sanitizeLook({ body: "female", outfit: "tunic" }).outfit, "dress");
   assert.equal(sanitizeLook({ body: "female", outfit: "cloak" }).outfit, "dress");
   assert.equal(sanitizeLook({ body: "female", outfit: "blouse" }).outfit, "blouse");
+  assert.equal(sanitizeLook({ hairStyle: "short" }).eyeStyle, "round");
+  assert.equal(sanitizeLook({ eyeStyle: "fierce" }).eyeStyle, "fierce");
+  assert.equal(sanitizeLook({ eyeStyle: "nope" }).eyeStyle, "round");
+  assert.equal(sanitizeLook({ hairStyle: "topknot" }).hairStyle, "topknot");
+  assert.equal(sanitizeLook({ hair: "#B79BE0" }).hair, "#b79be0");
+  assert.equal(sanitizeLook({ eyes: "#E86FA0" }).eyes, "#e86fa0");
+  assert.equal(sanitizeLook({ outfitColor: "#112233" }).outfitColor, "#112233");
+  assert.equal(sanitizeLook({ hair: "auburn" }).hair, DEFAULT_LOOK.hair);
+  assert.equal(sanitizeLook({ skin: "#112233" }).skin, DEFAULT_LOOK.skin);
   assert.deepEqual(outfitsFor("male"), ["tunic", "vest", "cloak"]);
   assert.deepEqual(outfitsFor("female"), ["dress", "robe", "blouse"]);
   assert.deepEqual(outfitsFor("nope"), ["tunic", "vest", "cloak"]);

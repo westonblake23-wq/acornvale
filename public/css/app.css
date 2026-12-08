@@ -180,20 +180,18 @@ input {
   border-radius: 18px;
 }
 .look-tabs {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
-  overflow-x: auto;
   padding-bottom: 8px;
-  scrollbar-width: none;
 }
-.look-tabs::-webkit-scrollbar { display: none; }
 .look-tabs button {
-  flex: 0 0 auto;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 4px;
   border-radius: 12px;
   border: 3px solid var(--line);
   background: var(--card);
+  font-size: 12px;
   font-weight: 800;
 }
 .look-tabs button.on { background: var(--gold); color: #2a2112; }
@@ -207,6 +205,7 @@ input {
   align-content: start;
   padding-bottom: 8px;
 }
+.look-opts.three { grid-template-columns: repeat(3, 1fr); }
 .look-opt {
   min-height: 52px;
   border-radius: 12px;
@@ -216,6 +215,23 @@ input {
   text-transform: capitalize;
 }
 .look-opt.on { outline: 3px solid var(--gold); outline-offset: 1px; }
+.look-opt.custom {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(#f66, #fd6, #6f6, #6df, #96f, #f6c, #f66);
+  color: #1a1416;
+  text-shadow: 0 0 3px #fff;
+}
+.look-opt.custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  min-height: 0;
+  border: 0;
+}
 .look-bar { display: flex; gap: 8px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
 .look-bar .ghost, .look-bar .primary { flex: 1; }
 .job {

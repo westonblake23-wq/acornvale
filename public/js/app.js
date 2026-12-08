@@ -37,7 +37,18 @@ const S = {
 
 const lookUi = { look: null, tab: null, frame: 0 };
 
-const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "outfit", "outfitColor"];
+const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "eyeStyle", "outfit", "outfitColor"];
+const LOOK_LABELS = {
+  body: "Body",
+  skin: "Skin",
+  hairStyle: "Hair",
+  hair: "Hair Color",
+  eyes: "Eyes",
+  eyeStyle: "Eye Shape",
+  outfit: "Outfit",
+  outfitColor: "Outfit Color",
+};
+const CUSTOM_COLOR = new Set(["hair", "eyes", "outfitColor"]);
 
 function lookKeys() {
   const known = LOOK_ORDER.filter((key) => Object.prototype.hasOwnProperty.call(LOOK_OPTIONS, key));
@@ -58,7 +69,7 @@ function lookChoices(key, look) {
 }
 
 function lookLabel(key) {
-  return String(key).replace(/([A-Z])/g, " $1").replace(/^./, (letter) => letter.toUpperCase());
+  return LOOK_LABELS[key] || String(key).replace(/([A-Z])/g, " $1").replace(/^./, (letter) => letter.toUpperCase());
 }
 
 function readCachedLook() {
@@ -79,7 +90,8 @@ function renderLookUi() {
     "data-look-key": key,
     text: lookLabel(key),
   })));
-  fill($("look-opts"), lookChoices(lookUi.tab, lookUi.look).map((value) => {
+  const options = lookChoices(lookUi.tab, lookUi.look);
+  const swatches = options.map((value) => {
     const swatch = typeof value === "string" && value.startsWith("#");
     return el("button", {
       type: "button",
@@ -89,7 +101,25 @@ function renderLookUi() {
       "aria-label": String(value),
       text: swatch ? "" : String(value),
     });
-  }));
+  });
+  if (CUSTOM_COLOR.has(lookUi.tab)) {
+    const current = String(lookUi.look[lookUi.tab] || "#000000");
+    const custom = !options.includes(current);
+    const picker = el("input", { type: "color", value: /^#[0-9a-fA-F]{6}$/.test(current) ? current : "#000000" });
+    picker.addEventListener("input", (event) => {
+      lookUi.look = sanitizeLook({ ...lookUi.look, [lookUi.tab]: event.target.value });
+      localStorage.setItem(LOOK_KEY, JSON.stringify(lookUi.look));
+    });
+    picker.addEventListener("change", () => renderLookUi());
+    swatches.push(el("label", {
+      class: custom ? "look-opt custom on" : "look-opt custom",
+      style: custom ? `background:${current}` : "",
+      text: "Custom",
+    }, picker));
+  }
+  const opts = $("look-opts");
+  opts.classList.toggle("three", options.length === 5);
+  fill(opts, swatches);
   localStorage.setItem(LOOK_KEY, JSON.stringify(lookUi.look));
 }
 

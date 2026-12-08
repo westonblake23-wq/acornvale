@@ -1,5 +1,5 @@
-import { drawHeroAnim } from "./hero-anim.js";
-import { drawChibiLook } from "./look.js";
+import * as HeroAnim from "./hero-anim.js";
+import { heroBody } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
 const LOOK_SCALE = 0.9;
@@ -76,48 +76,6 @@ const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: 
 
 export const renderState = { autoLow: false, effects: "high" };
 
-function drawClassMark(ctx, classId, color, scale) {
-  const hy = -66 * scale;
-  ctx.save();
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  if (classId === "mage") {
-    ctx.fillStyle = color || "#5b7cfa";
-    ctx.beginPath();
-    ctx.moveTo(-9 * scale, hy - 2);
-    ctx.lineTo(0, hy - 22 * scale);
-    ctx.lineTo(9 * scale, hy - 2);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 2);
-    ctx.fillStyle = "#ffd56a";
-    ctx.beginPath();
-    ctx.arc(0, hy - 4, 2.2, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (classId === "archer") {
-    ctx.fillStyle = "#ff6d8a";
-    ctx.beginPath();
-    ctx.moveTo(5 * scale, hy - 6);
-    ctx.lineTo(16 * scale, hy - 20);
-    ctx.lineTo(7 * scale, hy);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 1.6);
-  } else if (classId === "thief") {
-    ctx.fillStyle = "#241824";
-    ctx.fillRect(-9 * scale, hy + 1, 18 * scale, 4.5 * scale);
-    ctx.fillStyle = color || "#9b59d0";
-    ctx.fillRect(-9 * scale, hy + 2.4, 18 * scale, 1.6 * scale);
-  } else if (classId === "warrior") {
-    ctx.strokeStyle = color || "#e25b45";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, hy, 11 * scale, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 function paintHero(ctx, hero, now, effects) {
   const pose = hero.pose || "idle";
   const climbing = !!hero.onLadder && pose === "idle";
@@ -131,7 +89,7 @@ function paintHero(ctx, hero, now, effects) {
     ctx.rotate(hero.vy < -80 ? -0.15 : 0.08);
     ctx.translate(-feetX, -feetY);
   }
-  drawHeroAnim(ctx, {
+  const animHero = {
     x: feetX,
     feetY,
     facing: hero.facing < 0 ? -1 : 1,
@@ -142,68 +100,10 @@ function paintHero(ctx, hero, now, effects) {
     skillId: pose === "skill" ? hero.skillId : undefined,
     skillName: pose === "skill" ? hero.skillName : undefined,
     effects,
-    drawBody(c, x, y, look, scale, tSec, pose) {
-      drawChibiLook(c, x, y, look, scale, tSec, pose);
-      drawClassMark(c, hero.classId, hero.color, scale || 1);
-    },
-  }, pose, hero.poseAge || 0, hero.look);
+  };
+  animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
+  HeroAnim.drawHeroAnim(ctx, animHero, pose, hero.poseAge || 0, hero.look);
   ctx.restore();
-}
-
-function drawWeapon(ctx, hero) {
-  const swinging = hero.pose === "attack" || hero.pose === "skill";
-  if (swinging) ctx.rotate(hero.pose === "skill" ? -1.05 : -0.7);
-  const metal = hero.weaponRarity === "rare" ? "#e4c6ff" : hero.weaponRarity === "fine" ? "#b7e0ff" : "#f4f7fb";
-  if (hero.classId === "mage") {
-    ctx.strokeStyle = "#6b442c";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(12, -16);
-    ctx.lineTo(22, -48);
-    ctx.stroke();
-    ctx.fillStyle = hero.pose === "skill" ? "#fff6c8" : "#9eb6ff";
-    ctx.beginPath();
-    ctx.arc(22, -52, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ink(ctx, 2);
-    return;
-  }
-  if (hero.classId === "archer") {
-    ctx.strokeStyle = "#6b442c";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(16, -24, 12, -1.2, 1.2);
-    ctx.stroke();
-    ctx.strokeStyle = "#ffd0e0";
-    ctx.beginPath();
-    ctx.moveTo(16, -36);
-    ctx.lineTo(16, -12);
-    ctx.stroke();
-    return;
-  }
-  if (hero.classId === "thief") {
-    ctx.fillStyle = metal;
-    ctx.beginPath();
-    ctx.moveTo(10, -18);
-    ctx.lineTo(26, -36);
-    ctx.lineTo(29, -32);
-    ctx.lineTo(14, -14);
-    ctx.closePath();
-    ctx.fill();
-    ink(ctx, 2);
-    return;
-  }
-  ctx.fillStyle = metal;
-  ctx.beginPath();
-  ctx.moveTo(8, -20);
-  ctx.lineTo(14, -46);
-  ctx.lineTo(20, -42);
-  ctx.lineTo(14, -16);
-  ctx.closePath();
-  ctx.fill();
-  ink(ctx, 2);
-  ctx.fillStyle = "#ffd56a";
-  ctx.fillRect(8, -20, 10, 4);
 }
 
 function drawMonster(ctx, mob, now) {
@@ -302,12 +202,12 @@ function bar(ctx, x, y, w, pct, color) {
   ctx.stroke();
 }
 
-function heroSpikeY(hero) {
-  return hero.y + 40 - 79 * LOOK_SCALE;
+function heroTopY(hero) {
+  return hero.y + 40 - 66 * LOOK_SCALE;
 }
 
 function heroTagY(hero) {
-  return heroSpikeY(hero) - 42;
+  return heroTopY(hero) - 36;
 }
 
 function plate(ctx, x, y, name, level, elite) {

@@ -202,6 +202,16 @@ function sampleTrack(keys, u) {
   var last = keys[keys.length - 1].v; for (k in last) out[k] = last[k]; return out;
 }
 
+// Re-tune pose amplitudes for a different body size (M.dyK hop heights, M.leanK lean, M.lie lying height in the down pose).
+function applyAmp(p, M, pose) {
+  if (!M) return;
+  M = M._full ? M : buildMetrics(M);
+  var ly = pose === 'down' ? clamp01(-p.lean / 1.4) : 0, B = BODY_METRICS.builtin;
+  if (M.dyK !== 1 && p.dy) p.dy *= 1 + (M.dyK - 1) * (1 - ly);
+  if (ly > 0 && M.lie !== B.lie) p.dy -= (M.lie - B.lie) * ly;
+  if (M.leanK !== 1 && p.lean) p.lean *= 1 + (M.leanK - 1) * clamp01(1 - Math.abs(p.lean));
+}
+
 /**
  * getPose(poseName, ageMs, opts) -> parts object (see PART KEYS) plus
  *   { pose, u (0..1 progress), cls, eye, skill:boolean, K (effect size multiplier) }
@@ -215,6 +225,7 @@ function getPose(poseName, ageMs, opts) {
   var u = pose === 'idle' ? 0 : clamp01(age / DURATIONS[pose]);
   var p;
   if (pose === 'idle') p = mk(cls, {}); else p = sampleTrack(track(cls, pose, pose === 'skill' ? sk.id : ''), u);
+  if (opts.metrics) applyAmp(p, opts.metrics, pose);   // optional: re-tuned amplitudes for another body size
   // time-driven ambient motion (runs in every pose so hair/cape never freeze)
   var seed = (opts.seed | 0), ts = (opts.timeMs != null ? opts.timeMs : nowMs()) / 1000 + seed * 0.37;
   var TAU = Math.PI * 2, breath = Math.sin(ts * TAU / 1.7), amb = pose === 'idle' ? 1 : 0.35;
@@ -266,13 +277,17 @@ function toHeroPose(p) {
     flash: clamp01(p.flash)
   };
 }
-function getHeroPose(poseName, poseAgeMs, heroClass, timeMs, skillId) {
-  return toHeroPose(getPose(poseName, poseAgeMs, { cls: heroClass, timeMs: timeMs, skillId: skillId }));
+function getHeroPose(poseName, poseAgeMs, heroClass, timeMs, skillId, metrics) {
+  return toHeroPose(getPose(poseName, poseAgeMs, { cls: heroClass, timeMs: timeMs, skillId: skillId, metrics: metrics }));
 }
 // Fallback-body parameters = the full internal pose with the 9 public values written back from `hp`.
-function fallbackParams(p, hp) {
+function fallbackParams(p, hp, M) {
   var f = {}, k; for (k in p) f[k] = p[k];
-  f.dy = hp.bob; f.upDy = 0; f.lean = hp.lean; f.head = hp.headTilt; f.armF = hp.armFront; f.armB = hp.armBack;
+  M = M || BODY_METRICS.builtin;
+  f.M = M._full ? M : buildMetrics(M);
+  f.dy = hp.bob; f.upDy = 0;
+  if (f.M.upperBob) { var lift = Math.min(0, p.upDy); f.dy = hp.bob - lift; f.upDy = lift; }   // breathing moves only the upper body
+  if (!f.M.twist) { f.torsoRaw = p.torso; f.torso = 0; f.upDx = 0; }                              // body ignores torso twist -> effects too f.lean = hp.lean; f.head = hp.headTilt; f.armF = hp.armFront; f.armB = hp.armBack;
   f.legF = hp.legSpread * 6; f.legB = -hp.legSpread * 6; f.squash = hp.squash; f.blink = hp.blink; f.flash = hp.flash;
   return f;
 }
@@ -282,25 +297,104 @@ function applyBodyTransform(ctx, p) {
   if (p.lean) ctx.rotate(p.lean);
   if (p.squash != null && p.squash !== 1) ctx.scale(1, p.squash);
 }
+// ---------------------------------------------------------------- BODY METRICS
+// ONE table that positions every effect anchor on the body (shoulder, hand, weapon tip, muzzle, chest, head, ...).
+// Coordinates are hero-local at scale 1: feet = (0,0), +x forward, -y up.  Arm convention (angle a, 0 = down, + = forward):
+//   hand = shoulder + arm * (sin(a + off), cos(a + off))   (off = the resting outward hand offset of that arm)
+// `builtin` matches the code-drawn fallback body; `samurai` matches AcornLook v3 (chibi samurai, ~48 px tall + hair).
+// Pick one with hero.bodyMetrics = 'samurai' | 'builtin' | { ...partial overrides }, or let it be implied
+// (hero.drawBody present -> window.AcornLook.BODY_METRICS if the look module exports one, else 'samurai'; no drawBody -> 'builtin').
+var BODY_METRICS = {
+  builtin: {
+    vs: 1,                                   // vertical scale of the body relative to the builtin one (derives defaults below)
+    shF: [4, -33], shB: [-3.5, -33], arm: 10, offF: 0, offB: 0,
+    hip: [0, -14], twist: true, upperBob: false,
+    tip: { Warrior: 26, Mage: 25, Archer: 0, Thief: 9 },   // weapon length from the hand along the weapon angle
+    muz: 3, thr: 4,                          // bow muzzle / throw origin: forward offset from the hand
+    mid: -30, hit: -34, orb: -34, orbitR: 22, // chest centre (whirl/flash), hit-burst centre, spirit-orbit centre + radius
+    auraY: -22, auraR: 28,                   // aura centre (before its 1.55 y-stretch) + radius
+    stars: -64,                              // dizzy-star circle centre (above the head top)
+    slashX: 18, slashY: -30, xX: 26, xY: -22, // thief slash-cluster centre, finisher X centre
+    shield: [24, -32], dashY: -28,           // aegis shield centre, chain-dash / shadow-step body height
+    slashR: 31,                              // warrior crescent radius around the front shoulder
+    whirlOut: 1.42,                          // whirlwind outer-arc radius factor
+    followTip: false,                        // warrior crescent head follows the real blade tip (true when tip lengths are exact)
+    cutY: 90,                                // skill cut-in banner height above the feet
+    lie: 6.5, len: 1,                        // down pose: body-centre lift while lying, body-length factor (dust / shadow)
+    dyK: 1, leanK: 1,                        // pose amplitude: hop heights, lean (1 = unchanged)
+    ghostMs: 9,                              // afterimage spacing (ms of pose time)
+    shadowW: 11
+  },
+  samurai: {
+    vs: 0.7,
+    shF: [6.2, -23.2], shB: [-6.2, -23.2], arm: 7.62, offF: 0.405, offB: -0.405,   // pivot (sw-1.4, T+1.2), hand (sw+1.6, T+8.2)
+    hip: [0, -12], twist: false, upperBob: true,
+    tip: { Warrior: 24, Mage: 22, Archer: 0, Thief: 11 },
+    muz: 7, thr: 3,
+    mid: -21, hit: -22, orb: -27, orbitR: 19,
+    auraY: -15.5, auraR: 21,
+    stars: -63,
+    slashX: 15, slashY: -21, xX: 24, xY: -16,
+    shield: [22, -24], dashY: -20,
+    slashR: 31,
+    whirlOut: 1.28,
+    followTip: true,
+    cutY: 86,
+    lie: 11, len: 0.78,
+    dyK: 0.85, leanK: 1.15,
+    ghostMs: 7,
+    shadowW: 12
+  }
+};
+var DERIVED_Y = ['mid', 'hit', 'orb', 'auraY', 'stars', 'slashY', 'xY', 'dashY'];
+var lastMIn = null, lastMOut = null;
+// Fill a (partial) metrics object up to a full one. Missing vertical anchors are derived from `vs` (relative to builtin).
+function buildMetrics(m) {
+  if (m === lastMIn && lastMOut) return lastMOut;
+  var B = BODY_METRICS.builtin, out = {}, k, vs = (m && isFinite(m.vs) && m.vs > 0) ? +m.vs : 1;
+  for (k in B) out[k] = B[k];
+  out.vs = vs;
+  for (var i = 0; i < DERIVED_Y.length; i++) out[DERIVED_Y[i]] = B[DERIVED_Y[i]] * vs;
+  out.shield = [B.shield[0], B.shield[1] * vs];
+  for (k in m) if (m[k] != null && k !== 'vs') {
+    if (k === 'tip') { out.tip = {}; for (var c in B.tip) out.tip[c] = (m.tip && isFinite(m.tip[c])) ? +m.tip[c] : B.tip[c]; }
+    else if (Array.isArray(B[k])) { if (Array.isArray(m[k]) && isFinite(m[k][0]) && isFinite(m[k][1])) out[k] = [+m[k][0], +m[k][1]]; }
+    else if (typeof B[k] === 'number') { if (isFinite(m[k])) out[k] = +m[k]; }
+    else if (typeof B[k] === 'boolean') out[k] = !!m[k];
+  }
+  out._full = true; lastMIn = m; lastMOut = out;
+  return out;
+}
+var CUR = buildMetrics(BODY_METRICS.builtin);   // metrics of the hero being drawn (set per drawHeroAnim / drawEffects call)
+function lookMetrics() { var g = (typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : null); return g && g.AcornLook && g.AcornLook.BODY_METRICS; }
+function resolveBodyMetrics(hero) {
+  hero = hero || {};
+  var m = hero.bodyMetrics;
+  if (typeof m === 'string') return buildMetrics(BODY_METRICS[m] || BODY_METRICS.builtin);
+  if (m && typeof m === 'object') return buildMetrics(m);
+  if (hero.drawBody || hero.bodyRenderer) return buildMetrics(lookMetrics() || BODY_METRICS.samurai);
+  return buildMetrics(BODY_METRICS.builtin);
+}
+
 // body-local point -> hero-local point (feet origin), mirrors the transforms used when drawing
 function bodyPoint(p, x, y, upper) {
-  var c, s;
+  var c, s, hp = CUR.hip;
   if (upper) {
-    x -= HIP[0]; y -= HIP[1];
+    x -= hp[0]; y -= hp[1];
     c = Math.cos(p.torso); s = Math.sin(p.torso);
     var nx = x * c - y * s, ny = x * s + y * c;
-    x = nx + HIP[0] + p.upDx; y = ny + HIP[1] + p.upDy;
+    x = nx + hp[0] + p.upDx; y = ny + hp[1] + p.upDy;
   }
+  if (p.squash != null) y *= p.squash;
   c = Math.cos(p.lean); s = Math.sin(p.lean);
   return [x * c - y * s + p.dx, x * s + y * c + p.dy];
 }
 function handPos(p, back) {
-  var sh = back ? SHOULDER_B : SHOULDER_F, a = back ? p.armB : p.armF;
-  return [sh[0] + ARM * Math.sin(a), sh[1] + ARM * Math.cos(a)];
+  var sh = back ? CUR.shB : CUR.shF, a = (back ? p.armB : p.armF) + (back ? CUR.offB : CUR.offF);
+  return [sh[0] + CUR.arm * Math.sin(a), sh[1] + CUR.arm * Math.cos(a)];
 }
-var TIP = { Warrior: 26, Mage: 25, Archer: 0, Thief: 9 };
 function tipPos(p, cls) {
-  var h = handPos(p, false), L = TIP[cls];
+  var h = handPos(p, false), L = CUR.tip[cls];
   return bodyPoint(p, h[0] + L * Math.sin(p.wA), h[1] + L * Math.cos(p.wA), true);
 }
 
@@ -407,6 +501,7 @@ function impact(ctx, pal, x, y, u, u0, size, fy) {
 // ---------------------------------------------------------------- EFFECTS
 // layer: 'back' (drawn before the body) or 'front' (after).  ctx is in hero-local space.
 function drawEffects(ctx, layer, p, seed) {
+  CUR = p.M || buildMetrics(BODY_METRICS.builtin);
   var cls = p.cls, pal = PAL[cls], u = p.u, Kk = p.K, pose = p.pose;
   ctx.save();
   if (pose === 'attack' || pose === 'skill') {
@@ -414,7 +509,7 @@ function drawEffects(ctx, layer, p, seed) {
     if (custom) pal = skillPal(cls, p.sid);
     if (layer === 'back' && p.skill) { // aura
       var ga = seg(u, 0, 0.2) * (1 - seg(u, 0.75, 1)) * (0.75 + 0.25 * Math.sin(u * 40));
-      glow(ctx, function () { ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(1, 1.55); radial(ctx, 0, -22, 28, pal.mid, ga * 0.6); ctx.restore(); });
+      glow(ctx, function () { ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(1, 1.55); radial(ctx, 0, CUR.auraY, CUR.auraR, pal.mid, ga * 0.6); ctx.restore(); });
       glow(ctx, function () { ring(ctx, p.dx * 0.6, -1, 10 + 24 * EASE.out(seg(u, 0, 0.5)), 1.4, pal.core, ga, 0.28); });
     }
     if (custom) fxCustom(ctx, layer, p, pal, u, seed);
@@ -423,7 +518,7 @@ function drawEffects(ctx, layer, p, seed) {
     else if (cls === 'Archer' && layer === 'front') archerFx(ctx, p, pal, u, Kk, fadeOut, seed);
     else if (cls === 'Thief' && layer === 'front') thiefFx(ctx, p, pal, u, Kk, fadeOut, seed);
   } else if (pose === 'hit' && layer === 'front') {
-    var c = bodyPoint(p, 1, -34, true);
+    var c = bodyPoint(p, 1, CUR.hit, true);
     glow(ctx, function () {
       var e = EASE.out(u);
       burst(ctx, c[0] + 3, c[1] - 2, 5 + 11 * e, 8, 0.3, '#fff3b0', (1 - u) * 0.95);
@@ -433,12 +528,12 @@ function drawEffects(ctx, layer, p, seed) {
     sparks(ctx, { spark: '#ffe27a', core: '#fff' }, c[0] + 3, c[1] - 2, u, 0, 7, seed + 3, { a0: -2.6, a1: -0.4, s0: 40, s1: 110, life: 0.18, size: 2.4 });
   } else if (pose === 'down') {
     if (layer === 'front') {
-      if (u < 0.35) { var c2 = bodyPoint(p, 1, -34, true); var e2 = EASE.out(u / 0.35);
+      if (u < 0.35) { var c2 = bodyPoint(p, 1, CUR.hit, true); var e2 = EASE.out(u / 0.35);
         glow(ctx, function () { burst(ctx, c2[0] + 3, c2[1], 4 + 12 * e2, 8, 0.3, '#fff3b0', (1 - u / 0.35)); ring(ctx, c2[0] + 3, c2[1], 4 + 18 * e2, 1.5, '#fff', 1 - u / 0.35); }); }
       // landing dust
       var du = seg(u, 0.42, 0.78);
       if (du > 0 && du < 1) {
-        var xs = [-4, -22, -42, 8], de = EASE.out(du);
+        var xs = [-4, -22 * CUR.len, -42 * CUR.len, 8], de = EASE.out(du);
         for (var i = 0; i < xs.length; i++) {
           ctx.globalAlpha = (1 - du) * 0.55; ctx.fillStyle = '#e9d9bb';
           ctx.beginPath(); ctx.arc(xs[i] + (xs[i] < 0 ? -6 : 6) * de, -2 - 4 * de - i % 2 * 2, 2.5 + 4 * de, 0, Math.PI * 2); ctx.fill();
@@ -447,10 +542,10 @@ function drawEffects(ctx, layer, p, seed) {
       }
       // dizzy stars circling above head
       if (u > 0.4 && u < 0.78) {
-        var hc = bodyPoint(p, 0, -50, true), sa = 1 - seg(u, 0.7, 0.78);
+        var hc = bodyPoint(p, 0, CUR.stars, true), sa = 1 - seg(u, 0.7, 0.78);
         for (var j = 0; j < 3; j++) {
           var an = u * 22 + j * 2.094;
-          star4(ctx, hc[0] + Math.cos(an) * 11 + (Math.abs(p.lean) > 1 ? 0 : 0), hc[1] - 14 + Math.sin(an) * 3, 2.6, an, '#ffe66b', sa);
+          star4(ctx, hc[0] + Math.cos(an) * 11 + (Math.abs(p.lean) > 1 ? 0 : 0), hc[1] + Math.sin(an) * 3, 2.6, an, '#ffe66b', sa);
         }
       }
     }
@@ -459,10 +554,15 @@ function drawEffects(ctx, layer, p, seed) {
 }
 
 function warriorFx(ctx, p, pal, u, Kk, fade, seed) {
-  var cx = SHOULDER_F[0] + p.dx, cy = SHOULDER_F[1] + p.dy + p.upDy * 0.5, R = 31 * (Kk > 1 ? 1.3 : 1);
+  var cx = CUR.shF[0] + p.dx, cy = CUR.shF[1] + p.dy + p.upDy * 0.5, R = CUR.slashR * (Kk > 1 ? 1.3 : 1);
   var a0 = 3.9, a1 = 0.95;
   var aHead = lerp(a0, a1, EASE.out(seg(u, 0.22, 0.42)));
   var aTail = lerp(a0, a1, EASE.io(seg(u, 0.28, 0.80)));
+  if (CUR.followTip && u > 0.2 && u < 0.42) {   // crescent head rides the real blade tip (needs a body whose arm / blade geometry is in CUR)
+    var hh = handPos(p, false), ex = hh[0] + CUR.tip.Warrior * Math.sin(p.wA) - CUR.shF[0], ey = hh[1] + CUR.tip.Warrior * Math.cos(p.wA) - CUR.shF[1], ta = Math.atan2(ex, ey);
+    if (ta < 0) ta += Math.PI * 2;
+    aHead = Math.max(a1, Math.min(a0, ta));
+  }
   if (u > 0.22 && aTail - aHead > 0.02) crescent(ctx, cx, cy, R, aHead, aTail, 9 * Kk, pal, fade);
   if (Kk > 1 && u > 0.3) { // skill: second, wider echo arc
     var h2 = lerp(a0 + 0.2, a1 - 0.1, EASE.out(seg(u, 0.3, 0.52))), t2 = lerp(a0 + 0.2, a1 - 0.1, EASE.io(seg(u, 0.35, 0.86)));
@@ -529,7 +629,7 @@ function mageFx(ctx, layer, p, pal, u, Kk, fade, seed) {
 }
 
 function archerFx(ctx, p, pal, u, Kk, fade, seed) {
-  var hp = handPos(p, false), B = bodyPoint(p, hp[0] + 3, hp[1], true), dist = (Kk > 1 ? 100 : 66);
+  var hp = handPos(p, false), B = bodyPoint(p, hp[0] + CUR.muz, hp[1], true), dist = (Kk > 1 ? 100 : 66);
   var n = Kk > 1 ? 3 : 1, spread = Kk > 1 ? 0.2 : 0;
   var relU = 0.36;
   if (u >= relU - 0.02) {
@@ -570,12 +670,12 @@ var THIEF_SLASHES = [ // [u0, aHead, aTail, dyOffset, dxOffset, radius]
 ];
 var THIEF_SLASHES_SKILL = THIEF_SLASHES.concat([[0.16, 2.0, 0.2, 7, 6, 18], [0.27, 0.3, 2.8, -10, 4, 18], [0.36, 2.4, 0.5, 8, 8, 20]]);
 function thiefFx(ctx, p, pal, u, Kk, fade, seed) {
-  var list = Kk > 1 ? THIEF_SLASHES_SKILL : THIEF_SLASHES, cx = 18 + p.dx, cy = -30 + p.dy, k;
+  var list = Kk > 1 ? THIEF_SLASHES_SKILL : THIEF_SLASHES, cx = CUR.slashX + p.dx, cy = CUR.slashY + p.dy, k;
   // speed lines behind the lunge
   var sl = seg(u, 0.08, 0.5) * (1 - seg(u, 0.5, 0.8));
   if (sl > 0) glow(ctx, function () {
     for (var i = 0; i < 6; i++) {
-      var rg = rng(seed * 7 + i), y = -8 - rg() * 44, len = 10 + rg() * 16, x0 = p.dx - 8 - rg() * 8 - seg(u, 0.08, 0.5) * 6;
+      var rg = rng(seed * 7 + i), y = (-8 - rg() * 44) * CUR.vs, len = 10 + rg() * 16, x0 = p.dx - 8 - rg() * 8 - seg(u, 0.08, 0.5) * 6;
       ctx.globalAlpha = sl * 0.7; ctx.strokeStyle = pal.mid; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 - len, y); ctx.stroke();
     }
   });
@@ -592,7 +692,7 @@ function thiefFx(ctx, p, pal, u, Kk, fade, seed) {
   var ft = seg(u, 0.5, 0.78);
   if (ft > 0 && ft < 1) {
     var big2 = Kk > 1 ? 1.4 : 1, L = 22 * big2 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft;
-    var fx = 26 + p.dx, fyy = -22;
+    var fx = CUR.xX + p.dx, fyy = CUR.xY;
     glow(ctx, function () {
       radial(ctx, fx, fyy, 16 * big2, pal.core, fa * 0.8);
       ctx.strokeStyle = pal.core; ctx.lineWidth = 2.2; ctx.globalAlpha = fa; ctx.lineCap = 'round';
@@ -618,7 +718,7 @@ var SKILL_PAL = {
 };
 function skillPal(cls, sid) { return SKILL_PAL[cls + ':' + sid] || PAL[cls]; }
 // pose (public 9 values + extras) frozen at progress u, for effects that need a stable anchor
-function fz(cls, sid, u) { var q = sampleTrack(track(cls, 'skill', sid), u); return fallbackParams(q, toHeroPose(q)); }
+function fz(cls, sid, u) { var q = sampleTrack(track(cls, 'skill', sid), u); applyAmp(q, CUR, 'skill'); return fallbackParams(q, toHeroPose(q), CUR); }
 
 function skillTrack(cls, sid, R, M) {
   var w = R.wA, TAU = Math.PI * 2, k = cls + ':' + sid;
@@ -724,17 +824,17 @@ function groundCircle(ctx, cx, cy, r, rot, pal, a, fy) { // magic-circle telegra
 
 // ---- Warrior: Autumn Whirlwind
 function fxWhirlwind(ctx, layer, p, pal, u, seed) {
-  var fade = seg(u, 0.12, 0.2) * (1 - seg(u, 0.84, 1)), head = p.wA, bc = bodyPoint(p, 0, -30, true), i;
-  var hnd = handPos(p, false), c = bodyPoint(p, hnd[0], hnd[1], true), R = 27;
+  var fade = seg(u, 0.12, 0.2) * (1 - seg(u, 0.84, 1)), head = p.wA, bc = bodyPoint(p, 0, CUR.mid, true), i;
+  var hnd = handPos(p, false), c = bodyPoint(p, hnd[0], hnd[1], true), R = CUR.tip.Warrior + 1;
   if (fade > 0) {
     if (layer === 'front') {
       crescent(ctx, c[0], c[1], R, head, head - 3.6, 9, pal, fade);
-      crescent(ctx, c[0], c[1], R * 1.42, head - 0.7, head - 3.3, 5, pal, fade * 0.75);
+      crescent(ctx, c[0], c[1], R * CUR.whirlOut, head - 0.7, head - 3.3, 5, pal, fade * 0.75);
       crescent(ctx, c[0], c[1], R * 0.62, head - 1.4, head - 4.4, 4, pal, fade * 0.6);
     } else {
       glow(ctx, function () {
         for (var j = 0; j < 3; j++) {
-          ctx.save(); ctx.translate(bc[0], -10 - j * 17 + p.dy); ctx.scale(1, 0.28); ctx.globalAlpha = fade * 0.55; ctx.strokeStyle = j === 1 ? pal.core : pal.mid; ctx.lineWidth = 3;
+          ctx.save(); ctx.translate(bc[0], (-10 - j * 17) * CUR.vs + p.dy); ctx.scale(1, 0.28); ctx.globalAlpha = fade * 0.55; ctx.strokeStyle = j === 1 ? pal.core : pal.mid; ctx.lineWidth = 3;
           ctx.beginPath(); ctx.arc(0, 0, 30 + j * 4, head * 0.8 + j, head * 0.8 + j + 2.4); ctx.stroke(); ctx.restore();
         }
       });
@@ -845,7 +945,7 @@ function fxMeteor(ctx, layer, p, pal, u, seed) {
 var SPIRIT_T = [[58, -22], [82, -50], [70, -6], [98, -32], [88, -62]];
 function fxSpirits(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var bc = bodyPoint(p, 6, -34, true), orbitR = 22 * EASE.out(seg(u, 0.06, 0.22)), i, N = 5;
+  var bc = bodyPoint(p, 6, CUR.orb, true), orbitR = CUR.orbitR * EASE.out(seg(u, 0.06, 0.22)), i, N = 5;
   function orbitPos(uu, ii) { var a = ii * Math.PI * 2 / N + uu * 9; return [bc[0] + Math.cos(a) * orbitR, bc[1] + Math.sin(a) * orbitR * 0.6 - 4]; }
   function spirit(x, y, ang, a, big) {
     glow(ctx, function () { radial(ctx, x, y, 9 * big, pal.outer, 0.5 * a); radial(ctx, x, y, 5.5 * big, pal.mid, 0.9 * a); radial(ctx, x, y, 2.6 * big, pal.core, a); });
@@ -875,7 +975,7 @@ function fxSpirits(ctx, layer, p, pal, u, seed) {
 
 // ---- Archer: Autumn Arrow Rain
 function fxRain(ctx, layer, p, pal, u, seed) {
-  var fzp = fz('Archer', 'rain', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + 3, hp[1], true), th = -fzp.wA + fzp.lean, dir = [Math.cos(th), Math.sin(th)];
+  var fzp = fz('Archer', 'rain', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), th = -fzp.wA + fzp.lean, dir = [Math.cos(th), Math.sin(th)];
   var tx = 60, fadeAll = 1 - seg(u, 0.88, 1), i, N = 16;
   if (layer === 'back') {
     groundCircle(ctx, tx, -2, 14 + 24 * EASE.out(seg(u, 0.3, 0.5)), u * 2.4, pal, seg(u, 0.3, 0.42) * fadeAll * (0.8 + 0.2 * Math.sin(u * 40)), 0.3);
@@ -911,7 +1011,7 @@ function fxRain(ctx, layer, p, pal, u, seed) {
 // ---- Archer: Spirit Piercer (charged beam)
 function fxPierce(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Archer', 'pierce', 0.46), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + 3, hp[1], true), i;
+  var fzp = fz('Archer', 'pierce', 0.46), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), i;
   var ch = seg(u, 0.08, 0.44), bx = B[0], by = B[1], LEN = 130;
   if (ch > 0 && u < 0.5) {
     var orbA = (1 - seg(u, 0.44, 0.5));
@@ -947,7 +1047,7 @@ function fxShadowStep(ctx, layer, p, pal, u, seed) {
   var fadeA = 1 - seg(u, 0.5, 0.7), i, tx = 58 + 26;
   if (layer === 'back') {
     var ds = seg(u, 0.2, 0.34) * (1 - seg(u, 0.34, 0.52));
-    if (ds > 0) for (i = 0; i < 6; i++) { var rg = rng(seed * 5 + i), y = -6 - rg() * 46, x1 = Math.max(p.dx - 6, -6);
+    if (ds > 0) for (i = 0; i < 6; i++) { var rg = rng(seed * 5 + i), y = (-6 - rg() * 46) * CUR.vs, x1 = Math.max(p.dx - 6, -6);
       beam(ctx, -6 - rg() * 4, y, x1, y, 1.8 + rg() * 1.4, pal, ds); }
     puff(ctx, -2, -2, u, 0.18, seed, pal); puff(ctx, 58, -2, u, 0.66, seed + 1, pal); puff(ctx, 0, -2, u, 0.82, seed + 2, pal);
     return;
@@ -955,17 +1055,17 @@ function fxShadowStep(ctx, layer, p, pal, u, seed) {
   var st = seg(u, 0.34, 0.74);
   if (st > 0 && st < 1) {
     var big = 1 - st;
-    glow(ctx, function () { radial(ctx, tx - 8, -28, 22 * (1 + st), pal.mid, 0.55 * big); });
+    glow(ctx, function () { radial(ctx, tx - 8, CUR.dashY, 22 * (1 + st), pal.mid, 0.55 * big); });
     var hk = seg(u, 0.34, 0.45); // dark/white anime flash
-    if (hk > 0 && hk < 1) { ctx.globalAlpha = (1 - hk) * 0.55; ctx.fillStyle = '#12052b'; ctx.beginPath(); ctx.arc(tx - 8, -28, 8 + 22 * EASE.out(hk), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
+    if (hk > 0 && hk < 1) { ctx.globalAlpha = (1 - hk) * 0.55; ctx.fillStyle = '#12052b'; ctx.beginPath(); ctx.arc(tx - 8, CUR.dashY, 8 + 22 * EASE.out(hk), 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
     var list = [[0.36, 2.5, 0.6, -2, 0, 17], [0.41, 0.4, 2.5, -8, 3, 17], [0.45, 2.9, 0.8, 4, -2, 19]];
     list.forEach(function (s, j) {
       var t = seg(u, s[0], s[0] + 0.15); if (t <= 0 || t >= 1) return;
-      crescent(ctx, tx - 8 + s[4], -30 + s[3], s[5], lerp(s[1], s[2], EASE.out(clamp01(t * 1.6))), lerp(s[1], s[2], EASE.io(clamp01((t - 0.15) * 1.3))), 5.5, pal, 1 - t * 0.6, 1);
+      crescent(ctx, tx - 8 + s[4], CUR.slashY + s[3], s[5], lerp(s[1], s[2], EASE.out(clamp01(t * 1.6))), lerp(s[1], s[2], EASE.io(clamp01((t - 0.15) * 1.3))), 5.5, pal, 1 - t * 0.6, 1);
     });
     var ft = seg(u, 0.4, 0.72);
     if (ft > 0 && ft < 1) {
-      var L = 24 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft, fx = tx - 6, fy2 = -26;
+      var L = 24 * EASE.out(Math.min(1, ft * 3)), fa = 1 - ft, fx = tx - 6, fy2 = CUR.dashY * 0.93;
       glow(ctx, function () {
         ctx.lineCap = 'round'; ctx.strokeStyle = pal.core; ctx.lineWidth = 2.4; ctx.globalAlpha = fa;
         ctx.beginPath(); ctx.moveTo(fx - L, fy2 - L * 0.5); ctx.lineTo(fx + L, fy2 + L * 0.5); ctx.moveTo(fx + L, fy2 - L * 0.5); ctx.lineTo(fx - L, fy2 + L * 0.5); ctx.moveTo(fx - L * 0.2, fy2 - L); ctx.lineTo(fx + L * 0.2, fy2 + L); ctx.stroke();
@@ -982,7 +1082,7 @@ function fxShadowStep(ctx, layer, p, pal, u, seed) {
 // ---- Thief: Whirling Kunai (7-blade fan)
 function fxKunai(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Thief', 'kunai', 0.3), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + 4, hp[1], true), i, N = 7, fadeAll = 1 - seg(u, 0.88, 1);
+  var fzp = fz('Thief', 'kunai', 0.3), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + CUR.thr, hp[1], true), i, N = 7, fadeAll = 1 - seg(u, 0.88, 1);
   var sw = seg(u, 0.24, 0.42);
   if (sw > 0 && sw < 1) { crescent(ctx, O[0] - 4, O[1] + 1, 15, lerp(3.0, 0.4, EASE.out(sw)), lerp(3.0, 0.4, EASE.io(clamp01((sw - 0.2) * 1.25))), 5, pal, 1 - sw * 0.5, 1);
     crescent(ctx, O[0] - 8, O[1] + 7, 12, lerp(0.2, 2.8, EASE.out(sw)), lerp(0.2, 2.8, EASE.io(clamp01((sw - 0.2) * 1.25))), 4, pal, 1 - sw * 0.6, 1); }
@@ -1128,9 +1228,9 @@ function fxUppercut(ctx, layer, p, pal, u, seed) {
     if (rk > 0 && rk < 1) glow(ctx, function () { ring(ctx, cx, -1, 6 + 36 * EASE.out(rk), 4 * (1 - rk) + 0.5, pal.mid, 1 - rk, 0.28); radial(ctx, cx, -2, 24, pal.mid, (1 - rk) * 0.8); });
     return;
   }
-  var sh = [SHOULDER_F[0] + p.dx, SHOULDER_F[1] + p.dy];
+  var sh = [CUR.shF[0] + p.dx, CUR.shF[1] + p.dy];
   var head = lerp(-0.4, 3.1, EASE.out(seg(u, 0.2, 0.4))), tail = lerp(-0.4, 3.1, EASE.io(seg(u, 0.26, 0.66)));
-  if (head - tail > 0.02 && u > 0.2) crescent(ctx, sh[0], sh[1] + 2, 31, head, tail, 10, pal, 1 - seg(u, 0.64, 0.9));
+  if (head - tail > 0.02 && u > 0.2) crescent(ctx, sh[0], sh[1] + 2, CUR.slashR, head, tail, 10, pal, 1 - seg(u, 0.64, 0.9));
   if (e > 0) {
     var H = 84 * e * (0.92 + 0.08 * Math.sin(u * 70)), ph = u * 40;
     glow(ctx, function () {
@@ -1145,7 +1245,7 @@ function fxUppercut(ctx, layer, p, pal, u, seed) {
 
 // ---- Warrior: Acorn Aegis
 function fxAegis(ctx, layer, p, pal, u, seed) {
-  var S = [24 + p.dx * 0.3, -32], g = EASE.out(seg(u, 0.1, 0.26)), i, bk = seg(u, 0.46, 1), fadeAll = 1 - seg(u, 0.86, 1);
+  var S = [CUR.shield[0] + p.dx * 0.3, CUR.shield[1]], g = EASE.out(seg(u, 0.1, 0.26)), i, bk = seg(u, 0.46, 1), fadeAll = 1 - seg(u, 0.86, 1);
   if (layer === 'back') {
     if (bk > 0 && bk < 1) glow(ctx, function () { ring(ctx, S[0] - 4, -1, 6 + 52 * EASE.out(bk), 4 * (1 - bk) + 0.5, pal.mid, 1 - bk, 0.28); radial(ctx, S[0], -2, 30, pal.mid, (1 - bk) * 0.6); });
     return;
@@ -1258,7 +1358,7 @@ function fxVortex(ctx, layer, p, pal, u, seed) {
 // ---- Archer: Maple Ricochet
 function fxRicochet(ctx, layer, p, pal, u, seed) {
   if (layer === 'back') return;
-  var fzp = fz('Archer', 'ricochet', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + 3, hp[1], true), i;
+  var fzp = fz('Archer', 'ricochet', 0.34), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true), i;
   var pts = [[B[0], B[1]], [B[0] + 56, -4], [B[0] + 26, -52], [B[0] + 90, -34], [B[0] + 62, -6]], cum = [0], total = 0;
   for (i = 1; i < pts.length; i++) { total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); cum.push(total); }
   function at(s) { s = Math.max(0, Math.min(total, s)); for (var k = 1; k < pts.length; k++) if (s <= cum[k] + 1e-6) { var f = (s - cum[k - 1]) / (cum[k] - cum[k - 1] || 1); return [lerp(pts[k - 1][0], pts[k][0], f), lerp(pts[k - 1][1], pts[k][1], f), Math.atan2(pts[k][1] - pts[k - 1][1], pts[k][0] - pts[k - 1][0])]; } return [pts[4][0], pts[4][1], 0]; }
@@ -1292,7 +1392,7 @@ function vineGeom(i, g, tx) {
   return pts;
 }
 function fxThorns(ctx, layer, p, pal, u, seed) {
-  var tx = 58, i, fadeAll = 1 - seg(u, 0.88, 1), fzp = fz('Archer', 'thornvines', 0.3), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + 3, hp[1], true);
+  var tx = 58, i, fadeAll = 1 - seg(u, 0.88, 1), fzp = fz('Archer', 'thornvines', 0.3), hp = handPos(fzp), B = bodyPoint(fzp, hp[0] + CUR.muz, hp[1], true);
   if (layer === 'back') groundCircle(ctx, tx, -1, 12 + 24 * EASE.out(seg(u, 0.3, 0.5)), -u * 2, pal, seg(u, 0.3, 0.42) * fadeAll, 0.3);
   if (layer === 'front') {
     var sh = seg(u, 0.32, 0.4);
@@ -1320,7 +1420,7 @@ function fxThorns(ctx, layer, p, pal, u, seed) {
 
 // ---- Thief: Venom Smoke Bomb
 function fxSmoke(ctx, layer, p, pal, u, seed) {
-  var fzp = fz('Thief', 'smokebomb', 0.28), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + 3, hp[1], true), T = [46, -4], i, N = 16, fadeAll = 1 - seg(u, 0.82, 1);
+  var fzp = fz('Thief', 'smokebomb', 0.28), hp = handPos(fzp), O = bodyPoint(fzp, hp[0] + CUR.thr - 1, hp[1], true), T = [46, -4], i, N = 16, fadeAll = 1 - seg(u, 0.82, 1);
   if (layer === 'front') {
     var k = seg(u, 0.26, 0.40);
     if (k > 0 && k < 1) { var bx = lerp(O[0], T[0], k), by = lerp(O[1], T[1], k) - 26 * Math.sin(Math.PI * k);
@@ -1356,8 +1456,8 @@ function fxChain(ctx, layer, p, pal, u, seed) {
   }
   for (i = 1; i < CHAIN_C.length; i++) {
     var a = CHAIN_C[i - 1], b = CHAIN_C[i], t = seg(u, b[2] - 0.07, b[2] + 0.02) * (1 - seg(u, b[2] + 0.02, b[2] + 0.2));
-    if (t > 0) beam(ctx, a[0] + 8, -28 + a[1], b[0] + 14, -28 + b[1], 3.4, pal, t);
-    var sx = b[0] + 14, sy = -28 + b[1], k = seg(u, b[2], b[2] + 0.2);
+    if (t > 0) beam(ctx, a[0] + 8, CUR.dashY + a[1], b[0] + 14, CUR.dashY + b[1], 3.4, pal, t);
+    var sx = b[0] + 14, sy = CUR.dashY + b[1], k = seg(u, b[2], b[2] + 0.2);
     if (k > 0 && k < 1) { var L = 12 * EASE.out(Math.min(1, k * 3)); glow(ctx, function () { ctx.lineCap = 'round'; ctx.globalAlpha = 1 - k; ctx.strokeStyle = pal.core; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(sx - L, sy - L * 0.6); ctx.lineTo(sx + L, sy + L * 0.6); ctx.moveTo(sx + L, sy - L * 0.6); ctx.lineTo(sx - L, sy + L * 0.6); ctx.stroke(); }); impact(ctx, pal, sx, sy, u, b[2], 6); }
   }
   var fk = seg(u, FL - 0.02, FL + 0.03), hold = 1 - seg(u, FL + 0.04, 0.74);
@@ -1385,7 +1485,7 @@ function drawCutIn(ctx, hero, cls, u, s, palIn) {
   ctx.font = '700 ' + fs + 'px Fredoka, "Fredoka One", "Trebuchet MS", sans-serif';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   var tw = ctx.measureText(name).width, w = tw + fs * 1.8, sk = h * 0.3;
-  var cx = hero.x + lerp(-26 * s, 0, inE), cy = hero.feetY - 90 * s;
+  var cx = hero.x + lerp(-26 * s, 0, inE), cy = hero.feetY - (hero.cutY || 90) * s;
   ctx.globalAlpha = a;
   ctx.beginPath(); ctx.moveTo(cx - w / 2 + sk, cy - h / 2); ctx.lineTo(cx + w / 2 + sk, cy - h / 2); ctx.lineTo(cx + w / 2 - sk, cy + h / 2); ctx.lineTo(cx - w / 2 - sk, cy + h / 2); ctx.closePath();
   var gr = ctx.createLinearGradient(cx - w / 2, 0, cx + w / 2, 0); gr.addColorStop(0, '#1b1030'); gr.addColorStop(1, '#3a1f5e');
@@ -1393,8 +1493,8 @@ function drawCutIn(ctx, hero, cls, u, s, palIn) {
   ctx.beginPath(); ctx.moveTo(cx - w / 2 - sk, cy + h / 2); ctx.lineTo(cx + w / 2 - sk, cy + h / 2); ctx.strokeStyle = pal.core; ctx.lineWidth = Math.max(1, s * 0.6); ctx.stroke();
   ctx.lineJoin = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = fs * 0.28; ctx.strokeText(name, cx, cy + fs * 0.05);
   ctx.fillStyle = '#fff'; ctx.fillText(name, cx, cy + fs * 0.05);
-  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6;
-  star4(ctx, cx + w / 2 + sk + fs * 0.3, cy - h / 2, fs * 0.8, u * 4, pal.core, a);
+  if (effectsHigh) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6;
+  star4(ctx, cx + w / 2 + sk + fs * 0.3, cy - h / 2, fs * 0.8, u * 4, pal.core, a); }
   ctx.restore();
 }
 
@@ -1615,21 +1715,28 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   effectsHigh = hero.effects !== 'low';
   var cls = normClass(hero.class || hero.cls), s = hero.scale || 1, f = hero.facing < 0 ? -1 : 1;
   var seed = hero.seed != null ? hero.seed | 0 : (hero.id != null || hero.name != null) ? hashStr(hero.id != null ? hero.id : hero.name) % 1000 : 0;
-  var popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId };
+  var M = resolveBodyMetrics(hero), popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M };
+  CUR = M;
   var p0 = getPose(poseName, poseAgeMs, popts);
-  var hp = toHeroPose(p0), p = fallbackParams(p0, hp); // everything below is driven by the public pose object (+ weapon/cape extras)
+  var hp = toHeroPose(p0), p = fallbackParams(p0, hp, M); // everything below is driven by the public pose object (+ weapon/cape extras)
   var x = hero.x || 0, fy = hero.feetY || 0;
   ctx.save();
   ctx.translate(x, fy); ctx.scale(s * f, s);
   if (hero.shadow) {
-    var lift = clamp01(-p.dy / 20), sw = 11 * (1 - lift * 0.3);
-    ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * (1 - lift * 0.4) * (p.alpha == null ? 1 : p.alpha)) + ')'; ctx.beginPath(); ctx.ellipse(p.dx * 0.5, 0.5, sw + (p.pose === 'down' ? 18 * clamp01((-p.lean) / 1.5) : 0), 3, 0, 0, Math.PI * 2); ctx.fill();
+    var lift = clamp01(-p.dy / 20), sw = M.shadowW * (1 - lift * 0.3);
+    ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * (1 - lift * 0.4) * (p.alpha == null ? 1 : p.alpha)) + ')'; ctx.beginPath(); ctx.ellipse(p.dx * 0.5 - (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 0.5, sw + (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 3, 0, 0, Math.PI * 2); ctx.fill();
   }
   drawEffects(ctx, 'back', p, seed);
   var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
   function renderBody(c, pp) {
     c.save(); applyBodyTransform(c, pp);
-    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, { bob: 0, lean: 0, squash: 1, flash: 0, headTilt: hp.headTilt, armFront: hp.armFront, armBack: hp.armBack, legSpread: hp.legSpread, blink: hp.blink }); else drawBuiltinBody(c, look, cls, pp);
+    if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, {
+      bob: M.upperBob ? Math.min(0, pp.upDy) : 0, lean: 0, squash: 1, flash: 0,           // lean / squash / flash / whole-body bob are applied by this module
+      headTilt: hp.headTilt, armFront: hp.armFront, armBack: hp.armBack, legSpread: hp.legSpread, blink: hp.blink,
+      // optional extras (a body may ignore them): torso twist about the hip, eye state, mouth, hair / cape swing
+      torso: pp.torsoRaw != null ? pp.torsoRaw : pp.torso, eye: pp.eye, mouth: pp.mouth || 0,
+      hairSway: pp.hairSway || 0, hairFly: pp.hairFly || 0, capeSway: pp.capeSway || 0, capeFly: pp.capeFly || 0
+    }); else drawBuiltinBody(c, look, cls, pp);
     c.restore();
   }
   var res = Math.max(2, s), LW = 270, LH = 125, OX = 130, OY = 100;
@@ -1646,8 +1753,8 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
   if (effectsHigh && p.ghosts) {
     var age0 = Math.max(0, +poseAgeMs || 0);
     for (var gk = p.ghosts; gk >= 1; gk--) {
-      if (age0 - gk * 9 < 0) continue;
-      var q0 = getPose(poseName, age0 - gk * 9, popts), qp = fallbackParams(q0, toHeroPose(q0));
+      if (age0 - gk * M.ghostMs < 0) continue;
+      var q0 = getPose(poseName, age0 - gk * M.ghostMs, popts), qp = fallbackParams(q0, toHeroPose(q0), M);
       if (qp.alpha < 0.05 || Math.abs(qp.dx - p.dx) < 2.5) continue;
       tinted(qp, '130,90,255', 0.85, 0.5 * (1 - gk / (p.ghosts + 1)) * qp.alpha);
     }
@@ -1657,14 +1764,14 @@ function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
     if (p.flash > 0.03) {
       if (!tinted(p, '255,255,255', p.flash * 0.85, bodyA)) {
         ctx.save(); ctx.globalAlpha = bodyA; renderBody(ctx, p); ctx.restore();
-        glow(ctx, function () { radial(ctx, p.dx, -34, 30, '#ffffff', p.flash * 0.6); });
+        glow(ctx, function () { radial(ctx, p.dx, M.hit, 30, '#ffffff', p.flash * 0.6); });
       }
     } else if (bodyA < 0.999) { ctx.save(); ctx.globalAlpha = bodyA; renderBody(ctx, p); ctx.restore(); }
     else renderBody(ctx, p);
   }
   drawEffects(ctx, 'front', p, seed);
   ctx.restore();
-  if (p.pose === 'skill') drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName }, cls, p.u, s, skillPal(cls, p.sid));
+  if (p.pose === 'skill') drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName, cutY: M.cutY }, cls, p.u, s, skillPal(cls, p.sid));
 }
 
 
@@ -1679,4 +1786,6 @@ export {
   CLASSES,
   SKILL_NAMES,
   SKILLS,
+  BODY_METRICS,
+  resolveBodyMetrics,
 };
