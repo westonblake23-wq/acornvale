@@ -312,6 +312,54 @@ header {
   z-index: 3;
 }
 .pad, .acts { display: flex; gap: 6px; align-items: flex-end; pointer-events: auto; }
+.acts { flex-direction: column; align-items: flex-end; }
+.move-row, .skill-row { display: flex; gap: 6px; align-items: flex-end; }
+#controls .skill-btn {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  flex: none;
+  font-size: 18px;
+}
+.skill-glyph { position: relative; z-index: 1; line-height: 1; }
+.skill-sweep {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(rgba(8, 10, 16, .72) calc((1 - var(--charge, 1)) * 1turn), transparent 0);
+}
+.skill-btn.ready .skill-sweep { opacity: 0; }
+.skill-btn:disabled { opacity: .4; }
+.slot-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.slot-chip {
+  min-height: 52px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.slot-chip b { color: var(--gold); }
+.slot-chip span { font-size: 12px; color: var(--muted); font-weight: 700; }
+.effect-pick { position: relative; }
+.slot-no {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 99px;
+  background: var(--gold);
+  color: #2a2112;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
 #controls button, .auto-toggle {
   width: 54px;
   height: 54px;
@@ -675,6 +723,7 @@ nav button.active { color: var(--gold); }
   .zone-name { font-size: 16px; }
   #controls { bottom: calc(44px + env(safe-area-inset-bottom)); }
   #controls button, .auto-toggle { width: 46px; height: 46px; }
+  #controls .skill-btn { width: 44px; height: 44px; }
   #btn-attack { width: 54px; height: 54px; }
   nav button { min-height: 44px; font-size: 12px; }
   .chat-peek {

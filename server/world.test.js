@@ -247,6 +247,47 @@ test("auto-hunt fires the skill, then basic attacks, and both splash every mob i
   assert.equal(player.pose.kind, "attack");
 });
 
+test("each equipped skill has its own cooldown and the others still fire", () => {
+  resetWorlds();
+  const player = createPlayer("Lakai");
+  choosePath(player, "warrior");
+  assert.equal(upgradeSkill(player, "cleave").ok, true);
+  player.autoHunt = false;
+  player.loadout = ["crescent", "whirlwind", "quake"];
+  player.cool = { swing: 0, skill: 0, slots: {} };
+  player.body.x = 90;
+  player.body.y = 400;
+  player.body.facing = 1;
+  player.body.onGround = true;
+  const ahead = dummyMob({ name: "Ahead", x: 150, y: 400 });
+  testingSetMobs("clover", [ahead]);
+  const grouped = new Map([["clover", [player]]]);
+  const fire = (slot) => {
+    ahead.hp = 500;
+    player.input = { skillSlot: slot };
+    const hits = [];
+    stepZones(grouped, 32, (who, event) => {
+      if (who === player && event.type === "hit" && event.who === "foe") hits.push(event);
+    });
+    return hits;
+  };
+  const first = fire(0);
+  assert.ok(first.length >= 1, "slot 1 should land");
+  assert.equal(player.pose.skillId, "crescent");
+  assert.ok(player.cool.slots.crescent > 0);
+  const second = fire(1);
+  assert.ok(second.length >= 1, "slot 2 should land while slot 1 is cooling");
+  assert.equal(player.pose.skillId, "whirlwind");
+  assert.ok(player.cool.slots.whirlwind > 0);
+  const blocked = fire(0);
+  assert.equal(blocked.length, 0);
+  assert.equal(player.pose.skillId, "whirlwind");
+  const third = fire(2);
+  assert.ok(third.length >= 1, "slot 3 should land");
+  assert.equal(player.pose.skillId, "quake");
+  assert.ok(first.every((event) => event.skill === "Cleave"));
+});
+
 test("auto-hunt climbs every grove without leaving the map or sticking", () => {
   const zones = ["clover", "orchard", "hollow", "glass", "spire"];
   const classes = ["warrior", "mage", "archer", "thief"];

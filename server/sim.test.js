@@ -6,6 +6,8 @@ import {
   applyOffline,
   buy,
   chooseEffect,
+  migrateLoadout,
+  toggleLoadout,
   choosePath,
   createPlayer,
   markSwing,
@@ -130,6 +132,28 @@ test("offline progress is capped, repeatable, and worth coming back for", () => 
   assert.equal(over.summary.ms, cap.summary.ms);
   assert.equal(over.summary.xp, cap.summary.xp);
   assert.equal(over.player.level, cap.player.level);
+});
+
+test("old flourishes migrate into three slots and only class skills stay", () => {
+  const player = hero("mage", "Wisp");
+  player.loadout = null;
+  player.effectId = "meteor";
+  migrateLoadout(player);
+  assert.deepEqual(player.loadout, ["meteor", "spirits", "frost"]);
+  assert.equal(player.effectId, "meteor");
+
+  assert.equal(toggleLoadout(player, "crescent").ok, false);
+  assert.equal(toggleLoadout(player, "meteor").ok, true);
+  assert.deepEqual(player.loadout, [null, "spirits", "frost"]);
+  assert.equal(toggleLoadout(player, "meteor").ok, true);
+  assert.deepEqual(player.loadout, ["meteor", "spirits", "frost"]);
+  assert.equal(toggleLoadout(player, "vortex").ok, true);
+  assert.deepEqual(player.loadout, ["meteor", "spirits", "vortex"]);
+  assert.equal(player.loadout.length, 3);
+
+  player.loadout = ["meteor", "meteor", "bloom", "nope", "spirits"];
+  migrateLoadout(player);
+  assert.deepEqual(player.loadout, ["meteor", "bloom", "spirits"]);
 });
 
 test("the skill flourish is saved on the pose and does not change the path", () => {

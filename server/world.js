@@ -4,8 +4,10 @@ import { floorAhead, stepBody } from "../public/js/physics.js";
 import {
   activeSkill,
   derive,
+  effectChoices,
   ensureBody,
   markSwing,
+  migrateLoadout,
   monsterDamage,
   playerDamage,
   rewardKill,
@@ -574,13 +576,36 @@ function swing(player, mobs, shape, spec, rng, emit, skillName) {
   }
 }
 
-function chooseAttack(player, mobs, manual) {
-  if (player.body?.onLadder && player.autoHunt !== false && !manual.skill && !manual.attack) return null;
+function pickFlourish(player, slot) {
   const skill = activeSkill(player);
-  if (manual.skill && skill && player.cool.skill <= 0) return "skill";
+  if (!skill || (player.cool?.skill || 0) > 0) return null;
+  const loadout = migrateLoadout(player);
+  player.cool.slots ||= {};
+  const ids = slot == null ? loadout.filter(Boolean) : [loadout[slot]].filter(Boolean);
+  for (const id of ids) {
+    if ((player.cool.slots[id] || 0) <= 0) return { gameplay: skill, id };
+  }
+  return null;
+}
+
+function chooseAttack(player, mobs, manual) {
+  const pressed = manual.skillSlot != null || manual.skill === true;
+  const slot = manual.skillSlot != null ? manual.skillSlot : (manual.skill === true ? 0 : null);
+  if (player.body?.onLadder && player.autoHunt !== false && !pressed && !manual.attack) return null;
+  if (slot != null) {
+    const cast = pickFlourish(player, slot);
+    if (cast) {
+      player._cast = cast;
+      return "skill";
+    }
+  }
   if (manual.attack && player.cool.swing <= 0) return "basic";
   if (player.autoHunt === false) return null;
-  if (skill && player.cool.skill <= 0 && aimAt(player.body, mobs, attackShape(player.classId, true))) return "skill";
+  const cast = pickFlourish(player, null);
+  if (cast && aimAt(player.body, mobs, attackShape(player.classId, true))) {
+    player._cast = cast;
+    return "skill";
+  }
   if (player.cool.swing <= 0 && aimAt(player.body, mobs, attackShape(player.classId, false))) return "basic";
   return null;
 }
@@ -676,9 +701,13 @@ function stepWorld(world, players, dt, emit) {
   for (const player of players) {
     ensureBody(player);
     if (player.hp > derive(player).maxHp) player.hp = derive(player).maxHp;
-    player.cool ||= { swing: 0, skill: 0 };
+    player.cool ||= { swing: 0, skill: 0, slots: {} };
+    player.cool.slots ||= {};
     player.cool.swing = Math.max(0, player.cool.swing - dt);
     player.cool.skill = Math.max(0, player.cool.skill - dt);
+    for (const id of Object.keys(player.cool.slots)) {
+      player.cool.slots[id] = Math.max(0, player.cool.slots[id] - dt);
+    }
     if (player.combat?.down > 0) {
       player.combat.down -= dt;
       if (player.combat.down <= 0) {
@@ -710,13 +739,19 @@ function stepWorld(world, players, dt, emit) {
     const derived = derive(player);
     const kind = player.hp > 0 ? chooseAttack(player, world.mobs, manual) : null;
     if (kind === "skill") {
-      const skill = activeSkill(player);
-      const shape = attackShape(player.classId, true);
-      if (player.autoHunt !== false && !manual.skill) aimAt(player.body, world.mobs, shape);
-      player.cool.skill = skill.cd;
-      swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
-      markSwing(player, skill.name);
-      for (const hit of skill.hits) swing(player, world.mobs, shape, hit, Math.random, emit, skill.name);
+      const cast = player._cast || pickFlourish(player, null);
+      player._cast = null;
+      const skill = cast?.gameplay;
+      const flourish = effectChoices(player.classId).find((row) => row.id === cast?.id);
+      if (skill && flourish) {
+        const shape = attackShape(player.classId, true);
+        if (player.autoHunt !== false && manual.skillSlot == null && manual.skill !== true) aimAt(player.body, world.mobs, shape);
+        player.cool.slots ||= {};
+        player.cool.slots[flourish.id] = skill.cd;
+        swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
+        markSwing(player, skill.name, flourish.id);
+        for (const hit of skill.hits) swing(player, world.mobs, shape, hit, Math.random, emit, skill.name);
+      }
     } else if (kind === "basic") {
       const shape = attackShape(player.classId, false);
       if (player.autoHunt !== false && !manual.attack) aimAt(player.body, world.mobs, shape);
@@ -728,6 +763,7 @@ function stepWorld(world, players, dt, emit) {
     }
     manual.jump = false;
     manual.skill = false;
+    manual.skillSlot = null;
   }
   separate(players);
 

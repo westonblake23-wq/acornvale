@@ -14,7 +14,7 @@ import {
   applyOffline,
   buy,
   catalog,
-  chooseEffect,
+  toggleLoadout,
   choosePath,
   createPlayer,
   equip,
@@ -318,7 +318,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     }
     if (msg.t === "stat") return act(ws, (player) => allocate(player, msg.stat, Number(msg.n)));
     if (msg.t === "skill") return act(ws, (player) => upgradeSkill(player, cleanId(msg.id) || ""));
-    if (msg.t === "effect") return act(ws, (player) => chooseEffect(player, cleanId(msg.id) || ""));
+    if (msg.t === "effect") return act(ws, (player) => toggleLoadout(player, cleanId(msg.id) || ""));
     if (msg.t === "buy") return act(ws, (player) => buy(player, cleanId(msg.id) || ""));
     if (msg.t === "sell") return act(ws, (player) => sell(player, cleanId(msg.uid) || ""));
     if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));
@@ -346,7 +346,8 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
         down: !!msg.down,
         jump: !!msg.jump,
         attack: !!msg.attack,
-        skill: !!msg.skill,
+        skill: msg.skill === true || msg.skill === 0 || msg.skill === 1 || msg.skill === 2,
+        skillSlot: msg.skill === true ? 0 : (msg.skill === 0 || msg.skill === 1 || msg.skill === 2 ? msg.skill : null),
       };
       if (typeof msg.auto === "boolean") player.autoHunt = msg.auto;
     }

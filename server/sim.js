@@ -87,6 +87,7 @@ export function ensureBody(player) {
     };
   }
   player.cool ||= { swing: 0, skill: 0 };
+  player.cool.slots ||= {};
   player.input ||= {};
   if (player.autoHunt == null) player.autoHunt = true;
 }
@@ -110,9 +111,13 @@ export function normalize(player) {
   if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
   player.input ||= {};
   player.cool ||= { swing: 0, skill: 0 };
+  player.cool.slots ||= {};
   if (player.autoHunt == null) player.autoHunt = true;
   if (player.look) player.look = sanitizeLook(player.look);
-  if (player.classId) ensureBody(player);
+  if (player.classId) {
+    migrateLoadout(player);
+    ensureBody(player);
+  }
   return player;
 }
 
@@ -174,23 +179,81 @@ export function effectChoices(classId) {
 
 export function resolveEffect(player) {
   const list = effectChoices(player?.classId);
-  return list.find((skill) => skill.id === player?.effectId) || list[0] || null;
+  return list.find((skill) => skill.id === player?.effectId) || list.find((skill) => player.loadout?.includes(skill.id)) || list[0] || null;
+}
+
+export function migrateLoadout(player) {
+  if (!player.classId) {
+    player.loadout = [null, null, null];
+    return player.loadout;
+  }
+  const list = effectChoices(player.classId).map((skill) => skill.id);
+  const known = (id) => typeof id === "string" && list.includes(id);
+  const unset = !Array.isArray(player.loadout) || player.loadout.length === 0;
+  let next;
+  if (unset) {
+    const first = known(player.effectId) ? player.effectId : list[0];
+    const start = Math.max(0, list.indexOf(first));
+    next = [];
+    for (let i = 0; i < list.length && next.length < 3; i += 1) next.push(list[(start + i) % list.length]);
+  } else {
+    const seen = new Set();
+    next = [];
+    for (const id of player.loadout) {
+      if (id == null) {
+        next.push(null);
+        continue;
+      }
+      if (!known(id) || seen.has(id)) continue;
+      seen.add(id);
+      next.push(id);
+    }
+    while (next.length < 3) next.push(null);
+    next = next.slice(0, 3);
+  }
+  player.loadout = next;
+  if (!known(player.effectId) || !next.includes(player.effectId)) player.effectId = next.find(Boolean) || null;
+  return player.loadout;
 }
 
 export function chooseEffect(player, effectId) {
   if (!player.classId) return fail("Pick a path first.");
   const found = effectChoices(player.classId).find((skill) => skill.id === effectId);
   if (!found) return fail("That flourish isn't for your path.");
+  migrateLoadout(player);
+  if (!player.loadout.includes(found.id)) {
+    const hole = player.loadout.findIndex((id) => !id);
+    if (hole >= 0) player.loadout[hole] = found.id;
+    else player.loadout[2] = found.id;
+  }
   player.effectId = found.id;
   return ok(found);
 }
 
-function setPose(player, kind) {
+export function toggleLoadout(player, effectId) {
+  if (!player.classId) return fail("Pick a path first.");
+  const found = effectChoices(player.classId).find((skill) => skill.id === effectId);
+  if (!found) return fail("That flourish isn't for your path.");
+  migrateLoadout(player);
+  const slots = player.loadout;
+  const at = slots.indexOf(found.id);
+  if (at >= 0) slots[at] = null;
+  else {
+    const hole = slots.findIndex((id) => !id);
+    if (hole >= 0) slots[hole] = found.id;
+    else slots[2] = found.id;
+  }
+  if (!slots.includes(player.effectId)) player.effectId = slots.find(Boolean) || null;
+  return ok({ loadout: slots.slice() });
+}
+
+function setPose(player, kind, skillId) {
   const current = player.pose;
   const age = current?.at ? Date.now() - current.at : Infinity;
   const swinging = current && (current.kind === "skill" || current.kind === "attack") && age < 280;
   if (kind === "hit" && swinging) return;
-  const effect = kind === "skill" ? resolveEffect(player) : null;
+  const list = effectChoices(player?.classId);
+  const effect = kind === "skill" ? (list.find((skill) => skill.id === skillId) || resolveEffect(player)) : null;
   player.pose = {
     kind,
     seq: (player.pose?.seq || 0) + 1,
@@ -200,8 +263,8 @@ function setPose(player, kind) {
   };
 }
 
-export function markSwing(player, skillName) {
-  setPose(player, skillName ? "skill" : "attack");
+export function markSwing(player, skillName, skillId) {
+  setPose(player, skillName ? "skill" : "attack", skillId);
 }
 
 function equipBonuses(player) {
@@ -591,14 +654,19 @@ export function tick(player, dt, rng = Math.random, emit = null) {
   }
 
   const skill = activeSkill(player);
-  if (skill && combat.monster) {
-    combat.skillAcc += dt;
-    while (combat.monster && combat.skillAcc >= skill.cd) {
-      combat.skillAcc -= skill.cd;
+  const loadout = player.classId ? migrateLoadout(player).filter(Boolean) : [];
+  if (skill && combat.monster && loadout.length && (player.cool?.skill || 0) <= 0) {
+    combat.skillCds ||= {};
+    for (const id of loadout) combat.skillCds[id] = Math.max(0, (combat.skillCds[id] || 0) - dt);
+    for (const id of loadout) {
+      if (!combat.monster || (combat.skillCds[id] || 0) > 0) continue;
+      combat.skillCds[id] = skill.cd;
       for (const hit of skill.hits) {
         if (!combat.monster) break;
         strike(player, derived, hit, rng, emit, skill.name);
       }
+      setPose(player, "skill", id);
+      break;
     }
   } else if (!skill) {
     combat.skillAcc = 0;
@@ -692,11 +760,13 @@ export function choosePath(player, classId) {
   const earned = (player.level - 1) * 5;
   player.classId = classId;
   player.effectId = null;
+  player.loadout = null;
   player.stats = { ...cls.base, points: earned };
   parkWeapon(player);
   player.hp = derive(player).maxHp;
   player.combat = freshCombat();
   player.body = null;
+  migrateLoadout(player);
   if (player.autoHunt == null) player.autoHunt = true;
   ensureBody(player);
   setPose(player, "idle");
@@ -867,7 +937,28 @@ export function viewPlayer(player) {
     look: player.classId ? resolveLook(player) : null,
     lookChosen: !!player.look,
     effectId: resolveEffect(player)?.id || null,
+    loadout: player.classId ? loadoutView(player) : [],
   };
+}
+
+function loadoutView(player, withCool) {
+  const list = effectChoices(player.classId);
+  const slots = migrateLoadout(player);
+  const stats = activeSkill(player);
+  const cd = stats?.cd || 1;
+  return slots.map((id, index) => {
+    const skill = list.find((row) => row.id === id);
+    const left = id ? Math.max(0, player.cool?.slots?.[id] || 0) : 0;
+    return {
+      slot: index + 1,
+      id: id || null,
+      name: skill?.name || "",
+      cd,
+      left: withCool ? left : 0,
+      charge: id ? Math.max(0, Math.min(1, 1 - left / cd)) : 1,
+      ready: !!id && left <= 0 && !!stats,
+    };
+  });
 }
 
 export function viewCombatant(player) {
@@ -878,6 +969,8 @@ export function viewCombatant(player) {
   const body = player.body;
   const skillLeft = player.cool?.skill || 0;
   const swingLeft = player.cool?.swing || 0;
+  const loadout = player.classId ? loadoutView(player, true) : [];
+  const shown = loadout.find((row) => row.id) || null;
   return {
     id: player.nameKey,
     name: player.name,
@@ -901,11 +994,12 @@ export function viewCombatant(player) {
     onLadder: !!body?.onLadder,
     look: resolveLook(player),
     auto: player.autoHunt !== false,
-    skill: skill
+    loadout,
+    skill: skill && shown
       ? {
-          name: skill.name,
-          charge: Math.max(0, Math.min(1, 1 - skillLeft / skill.cd)),
-          ready: skillLeft <= 0,
+          name: shown.name,
+          charge: (player.cool?.skill || 0) > 0 ? Math.max(0, Math.min(1, 1 - skillLeft / skill.cd)) : shown.charge,
+          ready: shown.ready && skillLeft <= 0,
         }
       : null,
     swinging: swingLeft > Math.max(0, (skill ? 0 : derived.interval) - 180),

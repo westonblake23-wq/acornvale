@@ -380,8 +380,8 @@ function updateHud() {
   if (autoBtn) autoBtn.classList.toggle("on", !!S.auto);
   const job = classOf(me.classId);
   $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
-  $("skill-wrap").classList.toggle("hidden", !S.skill);
-  if (S.skill) $("skill-bar").style.width = `${Math.round(S.skill.charge * 100)}%`;
+  $("skill-wrap").classList.add("hidden");
+  paintSkillButtons();
   for (const button of document.querySelectorAll("[data-price]")) {
     button.disabled = me.gold < Number(button.dataset.price);
   }
@@ -515,12 +515,19 @@ function rankPips(rank, max) {
   );
 }
 
+const SKILL_GLYPH = {
+  crescent: "☾", whirlwind: "✺", quake: "⛰", uppercut: "⬆", aegis: "⬡",
+  bloom: "✿", meteor: "☄", spirits: "🍃", frost: "❄", vortex: "🌀",
+  gale: "➳", rain: "☂", pierce: "➤", ricochet: "↯", thornvines: "☘",
+  flurry: "⚔", shadowstep: "☾", kunai: "✦", smokebomb: "☁", chaindash: "⇉",
+};
+
 function renderSkills() {
   const me = S.me;
   const root = $("skill-list");
   if (!me) return;
   const flourishes = SKILLS[animClass(me.classId)] || [];
-  const picked = me.effectId || flourishes[0]?.id;
+  const equipped = new Map((me.loadout || []).filter((row) => row?.id).map((row) => [row.id, row.slot]));
   fill(root, [
     el("div", { class: "points" }, el("b", { text: `${me.skillPoints} skill points` })),
     ...(me.skills || []).map((skill) => el("article", { class: "card" },
@@ -539,22 +546,48 @@ function renderSkills() {
         onclick: () => send({ t: "skill", id: skill.id }),
       }),
     )),
-    el("h3", { text: "How it looks" }),
-    el("p", { class: "fine", text: "Pick a flourish. The hit itself stays the same." }),
+    el("h3", { text: "Equipped skills" }),
+    el("p", { class: "fine", text: "Three slots. Tap a flourish to fill the next empty one, or tap it again to take it off." }),
+    el("div", { class: "slot-row" },
+      ...[1, 2, 3].map((slot) => {
+        const row = (me.loadout || []).find((item) => item.slot === slot && item.id);
+        return el("div", { class: "slot-chip" },
+          el("b", { text: String(slot) }),
+          el("span", { text: row?.name || "Empty" }),
+        );
+      }),
+    ),
     el("div", { class: "effect-grid" },
       ...flourishes.map((flourish) => el("button", {
         type: "button",
-        class: flourish.id === picked ? "effect-pick on" : "effect-pick",
+        class: equipped.has(flourish.id) ? "effect-pick on" : "effect-pick",
         onclick: (event) => {
           send({ t: "effect", id: flourish.id });
           window.AcornUI?.skillSlotFlash(event.currentTarget);
         },
       },
       el("b", { text: flourish.name }),
+      equipped.has(flourish.id) ? el("span", { class: "slot-no", text: String(equipped.get(flourish.id)) }) : null,
       el("span", { class: "fine", text: flourish.desc }),
       )),
     ),
   ]);
+}
+
+function paintSkillButtons() {
+  const rows = S.me?.loadout || [];
+  for (let i = 0; i < 3; i += 1) {
+    const button = $(`btn-skill-${i}`);
+    if (!button) continue;
+    const skill = rows[i] && rows[i].slot === i + 1 ? rows[i] : rows.find((row) => row.slot === i + 1);
+    const glyph = button.querySelector(".skill-glyph");
+    const sweep = button.querySelector(".skill-sweep");
+    button.disabled = !skill?.id;
+    button.classList.toggle("ready", !!(skill?.id && skill.ready));
+    if (glyph) glyph.textContent = skill?.id ? (SKILL_GLYPH[skill.id] || skill.name.slice(0, 1)) : "·";
+    if (sweep) sweep.style.setProperty("--charge", String(skill?.id ? skill.charge ?? 1 : 1));
+    button.setAttribute("aria-label", skill?.name ? `${skill.name}, slot ${i + 1}` : `Skill slot ${i + 1} empty`);
+  }
 }
 
 let bagFocus = null;
@@ -820,6 +853,7 @@ function applyTick(msg) {
   S.monster = self.monster;
   S.weaponRarity = self.weaponRarity;
   S.skill = self.skill;
+  if (self.loadout) S.me.loadout = self.loadout;
   S.others = msg.others || [];
   S.mobs = msg.mobs || [];
   S.map = S.catalog?.maps?.[self.zoneId] || null;
@@ -947,7 +981,7 @@ function activate(tab) {
 let lastFrame = performance.now();
 const held = { left: false, right: false, up: false, attack: false };
 let jumpQueued = false;
-let skillQueued = false;
+let skillQueued = null;
 
 function currentInput() {
   return {
@@ -969,7 +1003,7 @@ function sendInput(force) {
   S.inputAt = now;
   const packet = currentInput();
   jumpQueued = false;
-  skillQueued = false;
+  skillQueued = null;
   send({ t: "input", ...packet });
 }
 
@@ -1325,11 +1359,14 @@ $("btn-jump").addEventListener("pointerdown", (event) => {
   jumpQueued = true;
   sendInput(true);
 });
-$("btn-skill").addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  skillQueued = true;
-  sendInput(true);
-});
+for (let slot = 0; slot < 3; slot += 1) {
+  $(`btn-skill-${slot}`).addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    if (event.currentTarget.disabled) return;
+    skillQueued = slot;
+    sendInput(true);
+  });
+}
 $("btn-auto").addEventListener("click", () => {
   S.auto = !S.auto;
   $("btn-auto").classList.toggle("on", S.auto);
