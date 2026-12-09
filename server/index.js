@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { createStore } from "./store.js";
 import { migrateToNewDatabase } from "./db-migrate.js";
+import { logDbUsing } from "./pg-config.js";
 import { cleanChat, cleanId, cleanName } from "./validate.js";
 import { cleanPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
 import { banText, cleanReason, isDevAccount, parseDuration, spawnItem } from "./dev.js";
@@ -727,10 +728,11 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const dataDir = process.env.DATA_DIR || path.join(ROOT, "data");
   const port = Number(process.env.PORT) || 8787;
-  const chosen = await migrateToNewDatabase({
-    sourceUrl: process.env.DATABASE_URL || "",
-    targetUrl: process.env.NEW_DATABASE_URL || "",
-  });
+  const sourceUrl = process.env.DATABASE_URL || "";
+  const targetUrl = process.env.NEW_DATABASE_URL || "";
+  if (sourceUrl) logDbUsing(sourceUrl);
+  else if (targetUrl) logDbUsing(targetUrl);
+  const chosen = await migrateToNewDatabase({ sourceUrl, targetUrl });
   if (chosen.failed && !process.env.DATABASE_URL) {
     console.error("[db-migrate] FAILED: not starting without a database");
     process.exit(1);

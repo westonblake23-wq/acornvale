@@ -22,6 +22,7 @@ function createMemDb(seed = {}) {
     async query(sql, params = []) {
       const text = String(sql).trim().toLowerCase();
       if (!isReadOnlySql(sql)) db.writes.push(text.slice(0, 40));
+      if (text.startsWith("set local")) return { rows: [] };
       if (text.startsWith("begin")) {
         tx = structuredClone(committed);
         return { rows: [] };
@@ -150,6 +151,24 @@ test("a mismatch rolls back and the server keeps the old database", async () => 
   assert.equal(source.writes.length, 0);
 });
 
+test("the same database does not open a connection", async () => {
+  let opened = 0;
+  const logs = [];
+  const result = await migrateToNewDatabase({
+    sourceUrl: targetUrl,
+    targetUrl,
+    openDatabase: async () => {
+      opened += 1;
+      throw new Error("should not connect");
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(opened, 0);
+  assert.equal(result.skipped, true);
+  assert.equal(result.url, targetUrl);
+  assert.match(logs[0], /same database/);
+});
+
 test("errors and pooled urls stay out of the decision", () => {
   const leaked = publicDbError(new Error(`connect failed ${sourceUrl}`));
   assert.equal(leaked.includes("old-secret"), false);
@@ -160,6 +179,11 @@ test("errors and pooled urls stay out of the decision", () => {
     "postgres://u:pw@ep-abc.us-east-1.aws.neon.tech/app",
     "postgres://u:other@ep-abc-pooler.us-east-1.aws.neon.tech/app?sslmode=require",
   ), true);
+  assert.equal(sameDatabase(
+    "postgres://u:pw@ep-abc-pooler.us-east-1.aws.neon.tech/app?sslmode=require",
+    "postgres://u:pw@ep-abc-pooler.us-east-1.aws.neon.tech:5432/app?sslmode=require",
+  ), true);
+  assert.equal(sameDatabase(targetUrl, `  ${targetUrl}  `), true);
   assert.equal(sameDatabase(sourceUrl, targetUrl), false);
   assert.equal(sequenceValue([null, "1004", 1001]), 1004);
   assert.equal(sequenceValue([]), 1000);

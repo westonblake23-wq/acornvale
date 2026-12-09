@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { postgresSsl } from "./accounts.js";
 import { PLAYER_NUMBER_START } from "./numbers.js";
+import { BOOT_DB_TIMEOUT_MS, openPool } from "./pg-config.js";
 import { PG_SCHEMA_STATEMENTS } from "./store.js";
 
 export const MIGRATION_ID = "neon-copy";
@@ -44,10 +44,12 @@ export function publicDbError(error) {
 
 export function sameDatabase(left, right) {
   if (!left || !right) return false;
+  if (String(left).trim() === String(right).trim()) return true;
   const identity = (value) => {
-    const url = new URL(value);
+    const url = new URL(String(value).trim());
     const host = url.hostname.toLowerCase().replace(/-pooler(?=\.)/, "");
-    return `${host}|${url.port}|${url.pathname}|${decodeURIComponent(url.username || "")}`;
+    const port = url.port || "5432";
+    return `${host}|${port}|${url.pathname}|${decodeURIComponent(url.username || "")}`;
   };
   try {
     return identity(left) === identity(right);
@@ -118,20 +120,14 @@ function guard(client, readOnly) {
 }
 
 async function openPg(connectionString, { readOnly = false } = {}) {
-  const pg = await import("pg");
-  const Pool = pg.default?.Pool ?? pg.Pool;
-  const pool = new Pool({
-    connectionString,
-    ssl: postgresSsl(connectionString),
-    max: 1,
-  });
+  const opened = await openPool(connectionString, { max: 1, timeoutMs: BOOT_DB_TIMEOUT_MS });
   return {
     async query(sql, params) {
       if (readOnly) assertReadOnly(sql);
-      return pool.query(sql, params);
+      return opened.query(sql, params);
     },
     async close() {
-      await pool.end();
+      await opened.pool.end();
     },
   };
 }
@@ -235,6 +231,8 @@ export async function migrateToNewDatabase({
       throw error;
     }
     await target.query("BEGIN");
+    await target.query(`SET LOCAL statement_timeout = ${BOOT_DB_TIMEOUT_MS}`);
+    await target.query(`SET LOCAL lock_timeout = ${BOOT_DB_TIMEOUT_MS}`);
     try {
       for (const statement of PG_SCHEMA_STATEMENTS) await target.query(statement);
       await target.query(MIGRATION_TABLE);

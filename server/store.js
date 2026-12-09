@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { normalize } from "./sim.js";
-import { postgresSsl } from "./accounts.js";
 import { PLAYER_NUMBER_START, assignMissingPlayerNumbers, readPlayerNumber } from "./numbers.js";
+import { BOOT_DB_TIMEOUT_MS, isDbTimeout, logDbTimeout, openPool } from "./pg-config.js";
 
 export const SAVE_NAME = "players.json";
 
@@ -336,16 +336,31 @@ export const PG_SCHEMA_STATEMENTS = [
 ];
 
 async function createPgStore(connectionString) {
-  const pg = await import("pg");
-  const Pool = pg.default?.Pool ?? pg.Pool;
-  const pool = new Pool({
-    connectionString,
-    ssl: postgresSsl(connectionString),
-    max: 3,
-  });
-  for (const statement of PG_SCHEMA_STATEMENTS) await pool.query(statement);
+  const { pool, query } = await openPool(connectionString, { max: 3 });
+  let schema;
+  try {
+    schema = await pool.connect();
+  } catch (error) {
+    if (isDbTimeout(error)) logDbTimeout(error, connectionString, BOOT_DB_TIMEOUT_MS);
+    await pool.end().catch(() => {});
+    throw error;
+  }
+  try {
+    await schema.query("BEGIN");
+    await schema.query(`SET LOCAL statement_timeout = ${BOOT_DB_TIMEOUT_MS}`);
+    await schema.query(`SET LOCAL lock_timeout = ${BOOT_DB_TIMEOUT_MS}`);
+    for (const statement of PG_SCHEMA_STATEMENTS) await schema.query(statement);
+    await schema.query("COMMIT");
+  } catch (error) {
+    try { await schema.query("ROLLBACK"); } catch { /* already closed */ }
+    if (isDbTimeout(error)) logDbTimeout(error, connectionString, BOOT_DB_TIMEOUT_MS);
+    schema.release();
+    await pool.end().catch(() => {});
+    throw error;
+  }
+  schema.release();
   const state = blank();
-  const accounts = await pool.query("SELECT username_key, username, pass_salt, pass_hash, created_at, player, id, role, player_number FROM accounts");
+  const accounts = await query("SELECT username_key, username, pass_salt, pass_hash, created_at, player, id, role, player_number FROM accounts");
   let minted = false;
   for (const row of accounts.rows) {
     minted = rememberAccount(state, {
@@ -361,7 +376,7 @@ async function createPgStore(connectionString) {
     }) || minted;
   }
   const numbered = sealPlayerNumbers(state);
-  const sessions = await pool.query("SELECT token_hash, username_key, expires_at FROM sessions WHERE expires_at > $1", [Date.now()]);
+  const sessions = await query("SELECT token_hash, username_key, expires_at FROM sessions WHERE expires_at > $1", [Date.now()]);
   for (const row of sessions.rows) {
     rememberSession(state, {
       hash: row.token_hash,
@@ -369,9 +384,9 @@ async function createPgStore(connectionString) {
       expiresAt: Number(row.expires_at),
     });
   }
-  const chat = await pool.query("SELECT messages FROM chat_log WHERE id = 1");
+  const chat = await query("SELECT messages FROM chat_log WHERE id = 1");
   if (Array.isArray(chat.rows[0]?.messages)) state.chat = chat.rows[0].messages.slice(-40);
-  const bans = await pool.query("SELECT name_key, name, reason, until_at, by_id, by_name, at FROM bans");
+  const bans = await query("SELECT name_key, name, reason, until_at, by_id, by_name, at FROM bans");
   for (const row of bans.rows) {
     state.bans.set(row.name_key, {
       nameKey: row.name_key,
@@ -383,13 +398,15 @@ async function createPgStore(connectionString) {
       at: Number(row.at) || 0,
     });
   }
-  const audit = await pool.query("SELECT entries FROM audit_log WHERE id = 1");
+  const audit = await query("SELECT entries FROM audit_log WHERE id = 1");
   if (Array.isArray(audit.rows[0]?.entries)) state.audit = audit.rows[0].entries.slice(-400);
 
   const api = bindApi(state, async (snapshot) => {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query(`SET LOCAL statement_timeout = ${BOOT_DB_TIMEOUT_MS}`);
+      await client.query(`SET LOCAL lock_timeout = ${BOOT_DB_TIMEOUT_MS}`);
       await client.query("SELECT pg_advisory_xact_lock(872341)");
       const current = await client.query("SELECT username_key, player_number FROM accounts");
       const saved = new Map(current.rows.map((row) => [row.username_key, readPlayerNumber(row.player_number)]));
@@ -464,7 +481,8 @@ async function createPgStore(connectionString) {
       );
       await client.query("COMMIT");
     } catch (error) {
-      await client.query("ROLLBACK");
+      if (isDbTimeout(error)) logDbTimeout(error, connectionString, BOOT_DB_TIMEOUT_MS);
+      try { await client.query("ROLLBACK"); } catch { /* the connection may already be dead */ }
       throw error;
     } finally {
       client.release();
