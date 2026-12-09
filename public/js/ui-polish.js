@@ -13,6 +13,10 @@
  *   AcornUI.skillReadyPop(slotOrButton)  one-shot ready pop on a skill-bar button (0-2, "#btn-skill-1" or the element)
  *   AcornUI.wireSkillReadyGlow(opts?)    auto-wire ready pop to acorn:skill-ready + .ready class (called on load)
  *   AcornUI.unwireSkillReadyGlow()       undo the auto-wire
+ *   AcornUI.coinBurst({count, gold, source, from})  coin burst + "+gold" pop for auto-sell ("auto" | "button")
+ *   AcornUI.wireCoinBurst()             auto-wire coin burst to window "acorn:auto-sold" (called on load)
+ *   AcornUI.unwireCoinBurst()           undo the auto-wire
+ *   AcornUI.isCoinBurstWired()          true while the coin burst listens for "acorn:auto-sold"
  */
 (function (root) {
   "use strict";
@@ -653,8 +657,317 @@
     return true;
   }
 
+
+  /* ------------------------------------------------------- coin burst */
+
+  var COIN_MERGE_MS = 1500;     // auto sales within this window merge into one pop
+  var COIN_MAX = 28;            // hard cap on coins alive at once (all bursts together)
+  var COIN_BUTTON_MAX = 16;     // coins in one button burst
+  var COIN_AUTO_MAX = 4;        // coins in one auto pop
+  var GOLD_TARGET_SELECTORS = ["#gold"];
+  var SELL_BUTTON_SELECTORS = [".sell-bar button:not(.autosell-toggle)", "#btn-sell-lower", "[data-sell-lower]"];
+  var coinFx = {
+    wired: false,
+    onEvent: null,
+    live: 0,               // coins currently in the DOM
+    pending: null,         // merged auto batch waiting for its pop { count, gold, timer }
+    lastAutoPop: -1e9,
+    autoToast: null,       // visible auto toast { el, amount, count, gold, until }
+  };
+
+  function nowMs() { return (root.performance && performance.now) ? performance.now() : Date.now(); }
+
+  function fmtNum(n) {
+    n = Math.round(Number(n) || 0);
+    try { return n.toLocaleString("en-US"); } catch (e) { return String(n); }
+  }
+
+  function visibleRect(el) {
+    if (!el || el.nodeType !== 1) return null;
+    if (el.closest && el.closest(".hidden")) return null;
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    var cs = root.getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none") return null;
+    return r;
+  }
+
+  function coinLayer() {
+    var layer = doc.querySelector("body > .aui-coin-layer");
+    if (!layer) {
+      layer = doc.createElement("div");
+      layer.className = "aui-coin-layer";
+      layer.setAttribute("aria-hidden", "true");
+      doc.body.appendChild(layer);
+    }
+    var lr = layer.getBoundingClientRect();
+    layer.__ox = lr.left;
+    layer.__oy = lr.top;
+    return layer;
+  }
+
+  function goldTargetRect() {
+    for (var i = 0; i < GOLD_TARGET_SELECTORS.length; i++) {
+      var r = visibleRect(doc.querySelector(GOLD_TARGET_SELECTORS[i]));
+      if (r) return r;
+    }
+    return null;   // caller falls back to the top-right of the screen
+  }
+
+  function resolveFrom(from) {
+    if (!from) return null;
+    if (typeof from === "string") { try { return doc.querySelector(from); } catch (e) { return null; } }
+    return from.nodeType === 1 ? from : null;
+  }
+
+  function coinSourceRect(source, from) {
+    var r = visibleRect(resolveFrom(from));
+    if (r) return r;
+    if (source === "button") {
+      for (var i = 0; i < SELL_BUTTON_SELECTORS.length; i++) {
+        r = visibleRect(doc.querySelector(SELL_BUTTON_SELECTORS[i]));
+        if (r) return r;
+      }
+    }
+    var bag = $("panel-bag");
+    r = visibleRect(bag);
+    if (r) return r;
+    r = visibleRect($("bag-gear"));
+    if (r) return r;
+    return null;
+  }
+
+  function removeLater(node, ms) {
+    root.setTimeout(function () { if (node.parentNode) node.parentNode.removeChild(node); }, ms);
+  }
+
+  function spawnCoins(layer, sx, sy, tx, ty, n, small) {
+    n = Math.max(0, Math.min(n, COIN_MAX - coinFx.live));
+    for (var i = 0; i < n; i++) {
+      var c = doc.createElement("span");
+      c.className = "aui-coin" + (small ? " sm" : "");
+      var ang = -Math.PI / 2 + (Math.random() - 0.5) * (small ? 1.2 : 2.4);
+      var spread = small ? 14 + Math.random() * 18 : 30 + Math.random() * 70;
+      var px = Math.cos(ang) * spread;
+      var py = Math.sin(ang) * spread - (small ? 6 : 10);
+      // a slight sideways arc on the way up
+      var qx = px + (tx - sx - px) * 0.25 + (Math.random() - 0.5) * (small ? 16 : 60);
+      var qy = py + (ty - sy - py) * 0.3;
+      var dur = small ? 650 + Math.random() * 150 : 800 + Math.random() * 300;
+      var dly = i * (small ? 50 : 45) + Math.random() * 30;
+      c.style.cssText = "left:" + (sx - layer.__ox) + "px;top:" + (sy - layer.__oy) + "px;" +
+        "--px:" + px.toFixed(1) + "px;--py:" + py.toFixed(1) + "px;" +
+        "--qx:" + qx.toFixed(1) + "px;--qy:" + qy.toFixed(1) + "px;" +
+        "--tx:" + (tx - sx).toFixed(1) + "px;--ty:" + (ty - sy).toFixed(1) + "px;" +
+        "--dur:" + Math.round(dur) + "ms;--dly:" + Math.round(dly) + "ms;" +
+        "--spin:" + Math.round(500 + Math.random() * 400) + "ms;";
+      c.appendChild(doc.createElement("i"));
+      layer.appendChild(c);
+      coinFx.live++;
+      (function (node, total) {
+        var done = false;
+        var finish = function () {
+          if (done) return;
+          done = true;
+          if (node.parentNode) node.parentNode.removeChild(node);
+          coinFx.live = Math.max(0, coinFx.live - 1);
+        };
+        node.addEventListener("animationend", function (ev) { if (ev.target === node) finish(); });
+        root.setTimeout(finish, total + 400);
+      })(c, dur + dly);
+    }
+    return n;
+  }
+
+  function landRing(layer, tx, ty, delay) {
+    root.setTimeout(function () {
+      var ring = doc.createElement("span");
+      ring.className = "aui-coin-land";
+      ring.style.cssText = "left:" + (tx - layer.__ox) + "px;top:" + (ty - layer.__oy) + "px;";
+      layer.appendChild(ring);
+      removeLater(ring, 600);
+      var gold = doc.querySelector(GOLD_TARGET_SELECTORS[0]);
+      if (gold && visibleRect(gold)) restartClass(gold, "aui-gold-bump");
+    }, delay);
+  }
+
+  function countUp(node, fromVal, toVal, ms, suffix) {
+    if (reducedMotion() || !root.requestAnimationFrame || ms <= 0) {
+      node.textContent = "+" + fmtNum(toVal) + suffix;
+      return;
+    }
+    var t0 = nowMs();
+    var step = function () {
+      var u = Math.min(1, (nowMs() - t0) / ms);
+      var e = 1 - Math.pow(1 - u, 3);
+      node.textContent = "+" + fmtNum(fromVal + (toVal - fromVal) * e) + suffix;
+      if (u < 1 && node.parentNode) root.requestAnimationFrame(step);
+    };
+    root.requestAnimationFrame(step);
+  }
+
+  function soldText(count) {
+    return "Sold " + fmtNum(count) + (count === 1 ? " item" : " items");
+  }
+
+  function placeToast(toast, layer, gx, gy, gr) {
+    // right-aligned just under the gold display (or top-right fallback). Anchored by `right`
+    // so the count-up text can grow without running off the screen edge.
+    var top = gr ? gr.bottom + 6 : 44;
+    var vw = root.innerWidth || doc.documentElement.clientWidth || 390;
+    var anchorRight = gr ? Math.min(vw - 8, gr.right) : vw - 12;
+    anchorRight = Math.max(anchorRight, 80);
+    toast.style.left = "auto";
+    toast.style.right = ((layer.__ox + layer.getBoundingClientRect().width) - anchorRight) + "px";
+    toast.style.top = (top - layer.__oy) + "px";
+  }
+
+  /**
+   * Coin burst for auto-sell.
+   * opts: { count, gold, source: "auto" | "button", from?: element | selector }
+   *  - "button": bigger burst from `from` / the sell button / the Bag panel, coins fly to #gold,
+   *              "+1,234 gold" count-up + "Sold N items".
+   *  - "auto":   a few small coins + a small "+gold" toast near #gold. Auto calls within ~1.5s
+   *              merge into one pop with summed count and gold.
+   * Reduced motion: text toast only, no coins.
+   * Returns true if a pop played now (false if an auto batch was queued to merge).
+   */
+  function coinBurst(opts) {
+    opts = opts || {};
+    if (!doc) return false;
+    var source = opts.source === "auto" ? "auto" : "button";
+    var count = Math.max(0, Math.round(Number(opts.count) || 0));
+    var gold = Math.max(0, Number(opts.gold) || 0);
+    if (!count && !gold) return false;
+
+    if (source === "auto" && !opts.__merged) {
+      var t = nowMs();
+      if (coinFx.pending) {                       // already waiting: just add to the batch
+        coinFx.pending.count += count;
+        coinFx.pending.gold += gold;
+        return false;
+      }
+      var since = t - coinFx.lastAutoPop;
+      if (since < COIN_MERGE_MS) {                // inside the window: merge, pop when it ends
+        coinFx.pending = { count: count, gold: gold, timer: 0 };
+        coinFx.pending.timer = root.setTimeout(flushAutoCoins, COIN_MERGE_MS - since);
+        return false;
+      }
+    }
+    playCoinBurst(source, count, gold, opts.from);
+    return true;
+  }
+
+  function flushAutoCoins() {
+    var p = coinFx.pending;
+    coinFx.pending = null;
+    if (p) playCoinBurst("auto", p.count, p.gold);
+  }
+
+  function playCoinBurst(source, count, gold, from) {
+    var layer = coinLayer();
+    var gr = goldTargetRect();
+    var vw = root.innerWidth || doc.documentElement.clientWidth || 390;
+    var gx = gr ? (gr.left + gr.right) / 2 : vw - 36;
+    var gy = gr ? (gr.top + gr.bottom) / 2 : 32;
+    var reduced = reducedMotion();
+    var isAuto = source === "auto";
+
+    if (isAuto) coinFx.lastAutoPop = nowMs();
+
+    // origin
+    var sx, sy;
+    if (isAuto) {
+      sx = gx - 26; sy = gy + 34;                 // just under/left of the gold display
+    } else {
+      var sr = coinSourceRect(source, from);
+      if (sr) {
+        sx = (sr.left + sr.right) / 2;
+        sy = sr.top + Math.min(sr.height / 2, 120);  // upper part of a tall bag panel
+      } else {
+        sx = vw / 2;
+        sy = (root.innerHeight || 844) * 0.72;
+      }
+    }
+
+    if (!reduced) {
+      var n = isAuto ? Math.min(COIN_AUTO_MAX, Math.max(2, count || 2)) : Math.min(COIN_BUTTON_MAX, 8 + Math.max(0, count) * 2);
+      var made = spawnCoins(layer, sx, sy, gx, gy, n, isAuto);
+      if (made) landRing(layer, gx, gy, isAuto ? 620 : 820);
+    }
+
+    // toast (every auto pop is its own batch, so it gets its own fresh toast)
+    var prevAuto = coinFx.autoToast;
+    if (isAuto && prevAuto && prevAuto.el.parentNode) {
+      prevAuto.el.parentNode.removeChild(prevAuto.el);
+      coinFx.autoToast = null;
+    }
+
+    var toast = doc.createElement("div");
+    toast.className = "aui-coin-toast " + (isAuto ? "auto" : "button");
+    var amount = doc.createElement("b");
+    amount.className = "aui-coin-amount";
+    toast.appendChild(amount);
+    var sold = null;
+    if (!isAuto && count) {
+      sold = doc.createElement("span");
+      sold.className = "aui-coin-sold";
+      sold.textContent = soldText(count);
+      toast.appendChild(sold);
+    }
+    layer.appendChild(toast);
+    placeToast(toast, layer, gx, gy, gr);
+    countUp(amount, 0, gold, isAuto ? 400 : 800, " gold");
+
+    if (isAuto) {
+      coinFx.autoToast = { el: toast, amount: amount, count: count, gold: gold, until: nowMs() + 1700 };
+    }
+    scheduleToastRemoval(toast, isAuto, 1700);
+  }
+
+  function clearToastTimers(el) {
+    if (el.__auiRemove) { root.clearTimeout(el.__auiRemove); el.__auiRemove = 0; }
+  }
+
+  // Remove a toast after `ms`. An auto toast that got merged re-schedules, so check its own deadline.
+  function scheduleToastRemoval(el, isAuto, ms) {
+    clearToastTimers(el);
+    el.__auiRemove = root.setTimeout(function () {
+      el.__auiRemove = 0;
+      if (isAuto && coinFx.autoToast && coinFx.autoToast.el === el) {
+        var left = coinFx.autoToast.until - nowMs();
+        if (left > 30) { scheduleToastRemoval(el, true, left); return; }
+        coinFx.autoToast = null;
+      }
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, ms + 60);
+  }
+
+  function onAutoSoldEvent(ev) {
+    var d = (ev && ev.detail) || {};
+    coinBurst({ count: d.count, gold: d.gold, source: d.source, from: d.from });
+  }
+
+  /** Listen for window "acorn:auto-sold" ({ detail: { count, gold, source } }). Idempotent. */
+  function wireCoinBurst() {
+    if (coinFx.wired) return false;
+    coinFx.wired = true;
+    coinFx.onEvent = onAutoSoldEvent;
+    root.addEventListener("acorn:auto-sold", coinFx.onEvent);
+    return true;
+  }
+
+  function unwireCoinBurst() {
+    if (!coinFx.wired) return false;
+    coinFx.wired = false;
+    if (coinFx.onEvent) root.removeEventListener("acorn:auto-sold", coinFx.onEvent);
+    coinFx.onEvent = null;
+    if (coinFx.pending) { root.clearTimeout(coinFx.pending.timer); coinFx.pending = null; }
+    return true;
+  }
+
   var api = {
-    version: "1.2.0",
+    version: "1.3.0",
     onSheetOpen: onSheetOpen,
     onSheetClose: onSheetClose,
     sparkleItem: sparkleItem,
@@ -667,6 +980,10 @@
     wireSkillReadyGlow: wireSkillReadyGlow,
     unwireSkillReadyGlow: unwireSkillReadyGlow,
     isSkillReadyGlowWired: function () { return readyGlow.wired; },
+    coinBurst: coinBurst,
+    wireCoinBurst: wireCoinBurst,
+    unwireCoinBurst: unwireCoinBurst,
+    isCoinBurstWired: function () { return coinFx.wired; },
     isClosing: function () { return state.closing; },
     reducedMotion: reducedMotion,
   };
@@ -675,7 +992,7 @@
   // Auto-wire on load (idempotent). Buttons are static in index.html and this script
   // sits at the end of <body>; if it's ever moved to <head>, wait for the DOM.
   if (doc) {
-    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { wireSkillReadyGlow(); });
-    else wireSkillReadyGlow();
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { wireSkillReadyGlow(); wireCoinBurst(); });
+    else { wireSkillReadyGlow(); wireCoinBurst(); }
   }
 })(typeof window !== "undefined" ? window : globalThis);

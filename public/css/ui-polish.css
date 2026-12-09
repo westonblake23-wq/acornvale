@@ -472,6 +472,136 @@ nav button.aui-bounce {
 }
 
 /* --------------------------------------------------------------------------
+   10. Coin burst for auto-sell (v1.3.0). Event: window "acorn:auto-sold"
+   { detail: { count, gold, source: "auto" | "button" } }.
+   Overlay .aui-coin-layer on <body>, z-index 31: above .aui-sparkle-layer (30) and #sheet (8),
+   so coins can fly from the Bag (inside the sheet) up to the HUD gold display (#gold),
+   which the sheet backdrop only dims. Only transform + opacity animate.
+   -------------------------------------------------------------------------- */
+.aui-coin-layer {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;          /* coins leaving the screen never add scrollbars */
+  pointer-events: none;
+  z-index: 31;
+}
+.aui-coin {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: aui-coin-fly var(--dur, 900ms) linear both;
+  animation-delay: var(--dly, 0ms);
+}
+.aui-coin > i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 32%, #fff6cf 0%, #ffd861 38%, #f0b429 68%, #b9781a 100%);
+  border: 2px solid #8a5410;
+  box-sizing: border-box;
+  box-shadow: inset 0 0 0 2px rgba(255, 236, 170, .55);
+  position: relative;
+  animation: aui-coin-spin var(--spin, 700ms) linear infinite;
+}
+.aui-coin > i::after {           /* little gleam stripe */
+  content: "";
+  position: absolute;
+  left: 28%;
+  top: 18%;
+  width: 18%;
+  height: 40%;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .75);
+  transform: rotate(25deg);
+}
+.aui-coin.sm { width: 16px; height: 16px; margin: -8px 0 0 -8px; }
+@keyframes aui-coin-fly {
+  0%   { opacity: 0; transform: translate3d(0, 0, 0) scale(.3); animation-timing-function: cubic-bezier(.2, .8, .3, 1); }
+  12%  { opacity: 1; transform: translate3d(var(--px, 0px), var(--py, -30px), 0) scale(1.15); animation-timing-function: cubic-bezier(.45, 0, .7, .5); }
+  26%  { opacity: 1; transform: translate3d(var(--qx, 0px), var(--qy, -40px), 0) scale(1); animation-timing-function: cubic-bezier(.4, 0, .6, 1); }
+  88%  { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(var(--tx, 0px), var(--ty, -300px), 0) scale(.55); }
+}
+@keyframes aui-coin-spin {
+  0%   { transform: scaleX(1); }
+  25%  { transform: scaleX(.35); }
+  50%  { transform: scaleX(1); }
+  75%  { transform: scaleX(.35); }
+  100% { transform: scaleX(1); }
+}
+/* small pop ring where the coins land on #gold */
+.aui-coin-land {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 34px;
+  margin: -17px 0 0 -17px;
+  border-radius: 50%;
+  border: 3px solid #ffe9a0;
+  box-shadow: 0 0 10px 2px rgba(255, 205, 80, .8);
+  pointer-events: none;
+  opacity: 0;
+  animation: aui-coin-land 380ms ease-out both;
+}
+@keyframes aui-coin-land {
+  0%   { opacity: .95; transform: scale(.4); }
+  100% { opacity: 0; transform: scale(1.5); }
+}
+#gold.aui-gold-bump { animation: aui-gold-bump 320ms var(--aui-ease-out) both; display: inline-block; }
+@keyframes aui-gold-bump {
+  0%   { transform: scale(1); }
+  40%  { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+/* text pop: "+1,234 gold" + "Sold N items" (button) / small "+gold" (auto) */
+.aui-coin-toast {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 100% 0;     /* grows from the gold-display corner (right-aligned) */
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  white-space: nowrap;
+  font-family: Fredoka, Inter, "Trebuchet MS", sans-serif;
+  font-weight: 800;
+  color: #fff3c4;
+  text-shadow: 0 2px 0 #5a3408, 0 0 10px rgba(255, 190, 60, .7);
+  opacity: 0;
+  animation: aui-coin-toast 1700ms var(--aui-ease-out) both;
+}
+.aui-coin-toast .aui-coin-amount { font-size: 26px; line-height: 1.05; letter-spacing: .2px; }
+.aui-coin-toast .aui-coin-sold { font-size: 14px; line-height: 1.1; color: #ffe9a0; }
+.aui-coin-toast.auto .aui-coin-amount { font-size: 17px; }
+@keyframes aui-coin-toast {
+  0%   { opacity: 0; transform: translate3d(0, 8px, 0) scale(.6); }
+  12%  { opacity: 1; transform: translate3d(0, 0, 0) scale(1.12); }
+  22%  { transform: translate3d(0, 0, 0) scale(1); }
+  78%  { opacity: 1; transform: translate3d(0, -4px, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(0, -16px, 0) scale(.98); }
+}
+@keyframes aui-coin-toast-fade {
+  0%   { opacity: 0; }
+  10%  { opacity: 1; }
+  80%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* --------------------------------------------------------------------------
    9. Reduced motion: keep the UI usable, drop all movement.
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
@@ -505,4 +635,8 @@ nav button.aui-bounce {
   .skill-btn.ready::after { animation: none; opacity: 0; }
   .skill-btn.aui-ready-pop { animation: none !important; }
   .aui-ready-layer { display: none; }
+  /* coin burst: no coins, no bumps; text toast fades only */
+  .aui-coin, .aui-coin-land { display: none; }
+  #gold.aui-gold-bump { animation: none; }
+  .aui-coin-toast { animation-name: aui-coin-toast-fade; }
 }

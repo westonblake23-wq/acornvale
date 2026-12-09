@@ -210,8 +210,6 @@ function noteAutoSold(count, gold, source) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
   const paid = Math.max(0, Math.floor(Number(gold) || 0));
   if (!n || paid < 0) return;
-  const noun = n === 1 ? "item" : "items";
-  toast(`Auto-sold ${n} ${noun} +${paid} gold`);
   window.dispatchEvent(new CustomEvent("acorn:auto-sold", {
     detail: { count: n, gold: paid, source: source === "button" ? "button" : "auto" },
   }));
