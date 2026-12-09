@@ -7,15 +7,30 @@ const fail = (error) => ({ ok: false, error });
 export const BAN_MAX_MINUTES = 30 * 24 * 60;
 
 export function devAccountIds(raw = process.env.DEV_ACCOUNT_IDS || "") {
-  if (typeof raw !== "string" || !raw.trim()) return new Set();
-  return new Set(raw.split(",").map((part) => part.trim()).filter(Boolean));
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  return raw.split(",").map((part) => part.trim()).filter(Boolean);
 }
 
-/** Role comes from the stored account id, never from a display name or a client flag. */
+function devToken(token) {
+  const numbered = /^#?(\d+)$/.exec(token);
+  if (numbered) return { kind: "number", value: Number(numbered[1]) };
+  return { kind: "id", value: token };
+}
+
+/** Role comes from the stored account id or player number, never from a display name or a client flag. */
 export function isDevAccount(account, ids = devAccountIds()) {
   if (!account || typeof account.id !== "string" || !account.id) return false;
   if (account.role === "dev") return true;
-  return ids.has(account.id);
+  const list = Array.isArray(ids) ? ids : [...ids];
+  for (const token of list) {
+    const parsed = devToken(String(token).trim());
+    if (parsed.kind === "number") {
+      if (account.playerNumber === parsed.value) return true;
+      continue;
+    }
+    if (parsed.value === account.id) return true;
+  }
+  return false;
 }
 
 export function cleanReason(raw) {

@@ -27,6 +27,7 @@ import {
   upgradeSkill,
   viewCombatant,
   viewPlayer,
+  overallLevel,
   socialView,
   requestFriend,
   finishAnswer,
@@ -148,6 +149,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const view = viewPlayer(player, presence());
     const account = store.getAccount(player.nameKey);
     view.dev = isDevAccount(account);
+    view.playerNumber = account?.playerNumber || null;
     return view;
   }
 
@@ -328,7 +330,39 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     return {
       get: (key) => store.get(key),
       online: (key) => sockets.has(key),
+      number: (key) => store.getAccount(key)?.playerNumber || null,
     };
+  }
+
+  function devCard(target, account) {
+    const ban = store.getBan(target.nameKey);
+    return {
+      name: target.name,
+      playerNumber: account.playerNumber,
+      level: overallLevel(target),
+      banned: !!ban,
+      banText: ban ? banText(ban) : "",
+    };
+  }
+
+  function resolveDevTarget(msg) {
+    const raw = msg.number ?? msg.playerNumber ?? msg.query ?? msg.name;
+    const text = raw == null ? "" : String(raw).trim();
+    if (!text) return { error: "Look up a hero by name or player number." };
+    if (/^#?\d+$/.test(text)) {
+      const found = store.findByNumber(text.replace(/^#/, ""));
+      if (!found) return { error: "No hero with that player number." };
+      const player = store.get(found.usernameKey);
+      if (!player) return { error: "No hero with that player number." };
+      return { usernameKey: found.usernameKey, account: found.account, player };
+    }
+    const name = cleanName(text);
+    if (!name) return { error: "Use a character name or a player number." };
+    const key = name.toLowerCase();
+    const player = store.get(key);
+    const account = store.getAccount(key);
+    if (!player || !account) return { error: "No hero by that name." };
+    return { usernameKey: key, account, player };
   }
 
   function notify(nameKey, message) {
@@ -407,17 +441,22 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "dev-bans") {
       return send(ws, { t: "dev", bans: store.listBans() });
     }
+    if (msg.t === "dev-lookup") {
+      const found = resolveDevTarget(msg);
+      if (found.error) return send(ws, { t: "err", message: found.error });
+      return send(ws, { t: "dev", bans: store.listBans(), lookup: devCard(found.player, found.account) });
+    }
     if (msg.t === "dev-ban" || msg.t === "dev-unban") {
-      const name = cleanName(typeof msg.name === "string" ? msg.name : "");
-      if (!name) return send(ws, { t: "err", message: "Use a character name." });
-      const key = name.toLowerCase();
-      const target = store.get(key);
-      const targetAccount = store.getAccount(key);
-      if (!target || !targetAccount) return send(ws, { t: "err", message: "No hero by that name." });
+      const found = resolveDevTarget(msg);
+      if (found.error) return send(ws, { t: "err", message: found.error });
+      const key = found.usernameKey;
+      const target = found.player;
+      const targetAccount = found.account;
+      const who = `#${targetAccount.playerNumber} ${target.name}`;
       if (msg.t === "dev-unban") {
         if (!store.clearBan(key)) return send(ws, { t: "err", message: "That hero isn't banned." });
-        audit(account, player, "unban", target.name, "");
-        send(ws, { t: "dev", bans: store.listBans() });
+        audit(account, player, "unban", who, "");
+        send(ws, { t: "dev", bans: store.listBans(), lookup: devCard(target, targetAccount) });
         void store.flush();
         return;
       }
@@ -428,6 +467,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       const ban = {
         nameKey: key,
         name: target.name,
+        playerNumber: targetAccount.playerNumber,
         reason,
         until: duration.until,
         byId: account.id,
@@ -435,21 +475,32 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
         at: Date.now(),
       };
       store.setBan(ban);
-      audit(account, player, "ban", target.name, reason || (duration.until ? "temporary" : "permanent"));
+      audit(account, player, "ban", who, reason || (duration.until ? "temporary" : "permanent"));
       kick(key, banText(ban));
-      send(ws, { t: "dev", bans: store.listBans() });
+      send(ws, { t: "dev", bans: store.listBans(), lookup: devCard(target, targetAccount) });
       void store.flush();
       return;
     }
+    let target = player;
+    let targetAccount = account;
+    const asked = (msg.number != null && msg.number !== "")
+      || (typeof msg.query === "string" && msg.query.trim())
+      || (typeof msg.name === "string" && msg.name.trim());
+    if (asked) {
+      const found = resolveDevTarget(msg);
+      if (found.error) return send(ws, { t: "err", message: found.error });
+      target = found.player;
+      targetAccount = found.account;
+    }
     const templateId = cleanId(typeof msg.id === "string" ? msg.id : "") || "";
     const tier = typeof msg.tier === "string" ? msg.tier : "";
-    const result = spawnItem(player, templateId, tier, msg.qty);
+    const result = spawnItem(target, templateId, tier, msg.qty);
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     const names = result.items.map((item) => item.name).join(", ");
-    audit(account, player, "spawn", player.name, `${result.items.length} ${tier} ${templateId} ${names}`);
-    player._dirty = true;
-    send(ws, { t: "full", player: present(player) });
-    send(ws, { t: "dev", bans: store.listBans() });
+    audit(account, player, "spawn", `#${targetAccount.playerNumber} ${target.name}`, `${result.items.length} ${tier} ${templateId} ${names}`);
+    target._dirty = true;
+    if (sockets.get(target.nameKey)) send(sockets.get(target.nameKey), { t: "full", player: present(target) });
+    send(ws, { t: "dev", bans: store.listBans(), lookup: devCard(target, targetAccount) });
     void store.flush();
   }
 
@@ -490,7 +541,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       void store.flush();
       return;
     }
-    if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-spawn") {
+    if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-lookup" || msg.t === "dev-spawn") {
       return onDev(ws, msg);
     }
     if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-remove" || msg.t === "friend-warp") {

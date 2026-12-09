@@ -3,11 +3,20 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { normalize } from "./sim.js";
 import { postgresSsl } from "./accounts.js";
+import { PLAYER_NUMBER_START, assignMissingPlayerNumbers, readPlayerNumber } from "./numbers.js";
 
 export const SAVE_NAME = "players.json";
 
 function blank() {
-  return { accounts: new Map(), players: {}, sessions: new Map(), chat: [], bans: new Map(), audit: [] };
+  return {
+    accounts: new Map(),
+    players: {},
+    sessions: new Map(),
+    chat: [],
+    bans: new Map(),
+    audit: [],
+    nextPlayerNumber: PLAYER_NUMBER_START,
+  };
 }
 
 function playerSnapshot(player) {
@@ -24,10 +33,21 @@ function rememberAccount(state, row) {
     passSalt: row.passSalt,
     passHash: row.passHash,
     createdAt: row.createdAt,
+    playerNumber: readPlayerNumber(row.playerNumber),
+    usernameKey: row.usernameKey,
   });
   state.players[row.usernameKey] = row.player;
   normalize(state.players[row.usernameKey]);
   return minted;
+}
+
+function sealPlayerNumbers(state, storedNext = 0) {
+  const accounts = [...state.accounts.values()];
+  const { next, changed } = assignMissingPlayerNumbers(accounts);
+  const previous = readPlayerNumber(storedNext);
+  const floor = Math.max(next, previous || 0);
+  state.nextPlayerNumber = floor;
+  return changed || floor > (previous || next);
 }
 
 function rememberSession(state, row) {
@@ -53,6 +73,7 @@ function bindApi(state, persist, close = async () => {}) {
         passSalt: account.passSalt,
         passHash: account.passHash,
         createdAt: account.createdAt,
+        playerNumber: account.playerNumber,
         player: playerSnapshot(state.players[usernameKey]),
       })),
       sessions: [...state.sessions.entries()]
@@ -61,6 +82,7 @@ function bindApi(state, persist, close = async () => {}) {
       chat: state.chat.slice(-40),
       bans: [...state.bans.values()],
       audit: state.audit.slice(-400),
+      nextPlayerNumber: state.nextPlayerNumber,
     };
     writing = writing.then(() => persist(snapshot)).catch((error) => {
       console.error("Failed to save Acornvale data:", error.message);
@@ -95,6 +117,13 @@ function bindApi(state, persist, close = async () => {}) {
     },
     putAccount(account, player) {
       const prev = state.accounts.get(player.nameKey);
+      let playerNumber = readPlayerNumber(prev?.playerNumber);
+      if (!playerNumber) {
+        playerNumber = state.nextPlayerNumber;
+        const taken = new Set([...state.accounts.values()].map((row) => row.playerNumber));
+        while (taken.has(playerNumber)) playerNumber += 1;
+        state.nextPlayerNumber = playerNumber + 1;
+      }
       state.accounts.set(player.nameKey, {
         id: prev?.id || (typeof account.id === "string" && account.id ? account.id : randomUUID()),
         role: prev?.role === "dev" ? "dev" : "",
@@ -102,9 +131,19 @@ function bindApi(state, persist, close = async () => {}) {
         passSalt: account.passSalt,
         passHash: account.passHash,
         createdAt: account.createdAt || prev?.createdAt || Date.now(),
+        playerNumber,
+        usernameKey: player.nameKey,
       });
       state.players[player.nameKey] = player;
       markDirty();
+    },
+    findByNumber(number) {
+      const n = readPlayerNumber(number);
+      if (!n) return null;
+      for (const [usernameKey, account] of state.accounts) {
+        if (account.playerNumber === n) return { usernameKey, account };
+      }
+      return null;
     },
     session(hash) {
       const rec = state.sessions.get(hash);
@@ -171,7 +210,13 @@ function bindApi(state, persist, close = async () => {}) {
       }
       if (dropped) markDirty();
       return [...state.bans.values()]
-        .map((ban) => ({ name: ban.name, reason: ban.reason || "", until: ban.until || null, at: ban.at }))
+        .map((ban) => ({
+          name: ban.name,
+          playerNumber: readPlayerNumber(ban.playerNumber),
+          reason: ban.reason || "",
+          until: ban.until || null,
+          at: ban.at,
+        }))
         .sort((a, b) => b.at - a.at);
     },
     addAudit(entry) {
@@ -216,6 +261,7 @@ async function createFileStore(dataDir) {
       }
     }
     if (Array.isArray(parsed.audit)) state.audit = parsed.audit.slice(-400);
+    const numbered = sealPlayerNumbers(state, parsed.nextPlayerNumber);
     const api = bindApi(state, async (snapshot) => {
       const tmp = `${file}.${process.pid}.tmp`;
       await writeFile(tmp, JSON.stringify({
@@ -224,10 +270,11 @@ async function createFileStore(dataDir) {
         chat: snapshot.chat,
         bans: snapshot.bans,
         audit: snapshot.audit,
+        nextPlayerNumber: snapshot.nextPlayerNumber,
       }));
       await rename(tmp, file);
     });
-    if (minted) await api.flush();
+    if (minted || numbered) await api.flush();
     return api;
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -241,6 +288,7 @@ async function createFileStore(dataDir) {
       chat: snapshot.chat,
       bans: snapshot.bans,
       audit: snapshot.audit,
+      nextPlayerNumber: snapshot.nextPlayerNumber,
     }));
     await rename(tmp, file);
   });
@@ -267,6 +315,9 @@ async function createPgStore(connectionString) {
     );
     ALTER TABLE accounts ADD COLUMN IF NOT EXISTS id TEXT;
     ALTER TABLE accounts ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT '';
+    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS player_number INTEGER;
+    CREATE UNIQUE INDEX IF NOT EXISTS accounts_player_number_key ON accounts (player_number);
+    CREATE SEQUENCE IF NOT EXISTS player_number_seq START WITH 1001;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       username_key TEXT NOT NULL,
@@ -291,7 +342,7 @@ async function createPgStore(connectionString) {
     );
   `);
   const state = blank();
-  const accounts = await pool.query("SELECT username_key, username, pass_salt, pass_hash, created_at, player, id, role FROM accounts");
+  const accounts = await pool.query("SELECT username_key, username, pass_salt, pass_hash, created_at, player, id, role, player_number FROM accounts");
   let minted = false;
   for (const row of accounts.rows) {
     minted = rememberAccount(state, {
@@ -303,8 +354,10 @@ async function createPgStore(connectionString) {
       player: row.player,
       id: row.id,
       role: row.role,
+      playerNumber: row.player_number,
     }) || minted;
   }
+  const numbered = sealPlayerNumbers(state);
   const sessions = await pool.query("SELECT token_hash, username_key, expires_at FROM sessions WHERE expires_at > $1", [Date.now()]);
   for (const row of sessions.rows) {
     rememberSession(state, {
@@ -334,18 +387,51 @@ async function createPgStore(connectionString) {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(872341)");
+      const current = await client.query("SELECT username_key, player_number FROM accounts");
+      const saved = new Map(current.rows.map((row) => [row.username_key, readPlayerNumber(row.player_number)]));
+      const taken = new Set([...saved.values()].filter((n) => n));
+      for (const row of snapshot.accounts) {
+        const existing = saved.get(row.usernameKey);
+        if (existing) {
+          row.playerNumber = existing;
+          continue;
+        }
+        let n = readPlayerNumber(row.playerNumber);
+        if (!n || taken.has(n)) {
+          do {
+            const seq = await client.query("SELECT nextval('player_number_seq') AS n");
+            n = Number(seq.rows[0].n);
+          } while (taken.has(n));
+        }
+        row.playerNumber = n;
+        taken.add(n);
+      }
+      const maxNumber = taken.size ? Math.max(...taken) : PLAYER_NUMBER_START - 1;
+      await client.query("SELECT setval('player_number_seq', $1, true)", [maxNumber]);
+      for (const row of snapshot.accounts) {
+        const account = state.accounts.get(row.usernameKey);
+        if (!account) continue;
+        if (account.playerNumber !== row.playerNumber) {
+          account.playerNumber = row.playerNumber;
+          const player = state.players[row.usernameKey];
+          if (player) player._dirty = true;
+        }
+      }
+      if (state.nextPlayerNumber <= maxNumber) state.nextPlayerNumber = maxNumber + 1;
       for (const row of snapshot.accounts) {
         await client.query(
-          `INSERT INTO accounts (username_key, username, pass_salt, pass_hash, created_at, player, id, role)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+          `INSERT INTO accounts (username_key, username, pass_salt, pass_hash, created_at, player, id, role, player_number)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
            ON CONFLICT (username_key) DO UPDATE SET
              username = EXCLUDED.username,
              pass_salt = EXCLUDED.pass_salt,
              pass_hash = EXCLUDED.pass_hash,
              player = EXCLUDED.player,
              id = COALESCE(accounts.id, EXCLUDED.id),
-             role = CASE WHEN accounts.role = 'dev' THEN accounts.role ELSE EXCLUDED.role END`,
-          [row.usernameKey, row.username, row.passSalt, row.passHash, row.createdAt, JSON.stringify(row.player), row.id, row.role || ""],
+             role = CASE WHEN accounts.role = 'dev' THEN accounts.role ELSE EXCLUDED.role END,
+             player_number = COALESCE(accounts.player_number, EXCLUDED.player_number)`,
+          [row.usernameKey, row.username, row.passSalt, row.passHash, row.createdAt, JSON.stringify(row.player), row.id, row.role || "", row.playerNumber],
         );
       }
       await client.query("DELETE FROM sessions");
@@ -383,7 +469,7 @@ async function createPgStore(connectionString) {
   }, async () => {
     await pool.end();
   });
-  if (minted) await api.flush();
+  if (minted || numbered) await api.flush();
   return api;
 }
 

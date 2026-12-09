@@ -517,7 +517,7 @@ test("dev tools reject a non-dev, ban without wiping a save, and spawn for a rea
   assert.equal(pipAfter.player.classId, pipClass);
   assert.equal(JSON.stringify(pipAfter.player.inventory), pipInv);
   assert.equal(after.bans.some((ban) => ban.nameKey === "pip"), true);
-  assert.equal(after.audit.some((entry) => entry.action === "ban" && entry.target === "Pip" && entry.accountId === lakaiRow.id && entry.at > 0), true);
+  assert.equal(after.audit.some((entry) => entry.action === "ban" && entry.target.includes("Pip") && entry.accountId === lakaiRow.id && entry.at > 0), true);
   assert.equal(after.audit.some((entry) => entry.action === "spawn" && entry.name === "Lakai"), true);
 
   const restored = await start({ port: 0, dataDir: dir });
@@ -546,6 +546,124 @@ test("dev tools reject a non-dev, ban without wiping a save, and spawn for a rea
     lakai.ws.close();
   } finally {
     await restored.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("dev lookup, ban, and spawn target a player number, and a name is not a dev grant", async () => {
+  const previous = process.env.DEV_ACCOUNT_IDS;
+  delete process.env.DEV_ACCOUNT_IDS;
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  let pipNumber = 0;
+  let lakaiNumber = 0;
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const named = await lakai.next((m) => m.t === "welcome");
+    lakaiNumber = named.player.playerNumber;
+    assert.equal(named.player.dev, false);
+    assert.ok(lakaiNumber >= 1001);
+    lakai.send({ t: "class", id: "warrior" });
+    await lakai.next((m) => m.t === "full" && m.player.playerNumber === lakaiNumber);
+
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
+    const pipWelcome = await pip.next((m) => m.t === "welcome");
+    pipNumber = pipWelcome.player.playerNumber;
+    assert.equal(pipNumber, lakaiNumber + 1);
+    pip.send({ t: "class", id: "thief" });
+    await pip.next((m) => m.t === "full");
+    pip.send({ t: "dev-lookup", query: `#${lakaiNumber}`, dev: true });
+    const denied = await pip.next((m) => m.t === "err");
+    assert.match(denied.message, /isn't available/);
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const saved = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const lakaiRow = saved.accounts.find((row) => row.username === "Lakai");
+  const pipRow = saved.accounts.find((row) => row.username === "Pip");
+  const pipGold = pipRow.player.gold;
+  const pipLevel = pipRow.player.level;
+  const pipCount = pipRow.player.inventory.length;
+  lakaiRow.role = "dev";
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify(saved));
+
+  const restarted = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(restarted.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await lakai.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.dev, true);
+    assert.equal(welcome.player.playerNumber, lakaiNumber);
+
+    lakai.send({ t: "dev-lookup", query: `#${pipNumber}` });
+    const byNumber = await lakai.next((m) => m.t === "dev" && m.lookup);
+    assert.equal(byNumber.lookup.name, "Pip");
+    assert.equal(byNumber.lookup.playerNumber, pipNumber);
+    assert.equal(byNumber.lookup.banned, false);
+    assert.equal(typeof byNumber.lookup.level, "number");
+
+    lakai.send({ t: "dev-lookup", query: "Pip" });
+    const byName = await lakai.next((m) => m.t === "dev" && m.lookup?.playerNumber === pipNumber);
+    assert.equal(byName.lookup.name, "Pip");
+
+    lakai.send({ t: "dev-ban", number: pipNumber, reason: "camping", minutes: 10 });
+    const banned = await lakai.next((m) => m.t === "dev" && m.lookup?.banned);
+    assert.match(banned.lookup.banText, /banned/i);
+
+    lakai.send({ t: "dev-spawn", number: pipNumber, id: "training-blade", tier: "god", qty: 1 });
+    await lakai.next((m) => m.t === "dev" && m.lookup?.playerNumber === pipNumber);
+
+    lakai.send({ t: "dev-unban", number: pipNumber });
+    const open = await lakai.next((m) => m.t === "dev" && m.lookup && m.lookup.banned === false);
+    assert.equal(open.lookup.playerNumber, pipNumber);
+    lakai.ws.close();
+  } finally {
+    await restarted.close();
+  }
+
+  const after = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const pipAfter = after.accounts.find((row) => row.username === "Pip");
+  const lakaiAfter = after.accounts.find((row) => row.username === "Lakai");
+  assert.equal(pipAfter.playerNumber, pipNumber);
+  assert.equal(lakaiAfter.playerNumber, lakaiNumber);
+  assert.equal(pipAfter.player.gold, pipGold);
+  assert.equal(pipAfter.player.level, pipLevel);
+  assert.equal(pipAfter.player.inventory.filter((item) => item.templateId === "god-scythe").length, 1);
+  assert.equal(pipAfter.player.inventory.length, pipCount + 1);
+  assert.equal(lakaiAfter.player.inventory.some((item) => item.tier === "god"), false);
+  lakaiAfter.role = "";
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify(after));
+
+  process.env.DEV_ACCOUNT_IDS = "Lakai";
+  const named = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(named.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await lakai.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.dev, false);
+    lakai.ws.close();
+  } finally {
+    await named.close();
+  }
+
+  process.env.DEV_ACCOUNT_IDS = `#${lakaiNumber}`;
+  const numbered = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(numbered.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await lakai.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.dev, true);
+    assert.equal(welcome.player.playerNumber, lakaiNumber);
+    lakai.ws.close();
+  } finally {
+    if (previous === undefined) delete process.env.DEV_ACCOUNT_IDS;
+    else process.env.DEV_ACCOUNT_IDS = previous;
+    await numbered.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

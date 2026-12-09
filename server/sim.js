@@ -1133,6 +1133,7 @@ export function socialView(player, presence = null) {
     return {
       name: other?.name || entry.name,
       nameKey: entry.nameKey,
+      playerNumber: typeof presence?.number === "function" ? presence.number(entry.nameKey) : null,
       online: online(entry.nameKey),
       level: other ? overallLevel(other) : 1,
       classLevel: other?.level || 1,
@@ -1141,7 +1142,11 @@ export function socialView(player, presence = null) {
     };
   };
   return {
-    incoming: player.social.incoming.map((entry) => ({ name: entry.name, nameKey: entry.nameKey })),
+    incoming: player.social.incoming.map((entry) => ({
+      name: entry.name,
+      nameKey: entry.nameKey,
+      playerNumber: typeof presence?.number === "function" ? presence.number(entry.nameKey) : null,
+    })),
     outgoing: player.social.outgoing.map((entry) => entry.name),
     friends: player.social.friends.map(rowFor),
   };

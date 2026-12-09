@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { hashPassword } from "./accounts.js";
 import { banText, isDevAccount, liveBan, parseDuration, spawnItem } from "./dev.js";
+import { assignMissingPlayerNumbers } from "./numbers.js";
 import { choosePath, createPlayer } from "./sim.js";
-import { createStore } from "./store.js";
+import { SAVE_NAME, createStore } from "./store.js";
 
 test("dev is an account id or a stored role, never a display name", () => {
   assert.equal(isDevAccount({ id: "id-1", username: "Lakai", role: "" }, new Set()), false);
@@ -14,6 +15,56 @@ test("dev is an account id or a stored role, never a display name", () => {
   assert.equal(isDevAccount({ id: "id-1", username: "Pip", role: "" }, new Set(["id-1"])), true);
   assert.equal(isDevAccount({ id: "id-2", username: "Lakai", role: "" }, new Set(["id-1"])), false);
   assert.equal(isDevAccount({ username: "Lakai", role: "dev" }, new Set(["Lakai"])), false);
+});
+
+test("player numbers start at 1001, keep existing ones, and ignore display names", () => {
+  const fresh = [
+    { usernameKey: "late", username: "Late", createdAt: 50 },
+    { usernameKey: "early", username: "Early", createdAt: 10 },
+  ];
+  const first = assignMissingPlayerNumbers(fresh);
+  assert.equal(fresh.find((row) => row.usernameKey === "early").playerNumber, 1001);
+  assert.equal(fresh.find((row) => row.usernameKey === "late").playerNumber, 1002);
+  assert.equal(first.next, 1003);
+
+  const kept = [
+    { usernameKey: "c", username: "Cee", createdAt: 5, playerNumber: 1005, gold: 1 },
+    { usernameKey: "a", username: "Aye", createdAt: 10, playerNumber: null, gold: 4 },
+    { usernameKey: "b", username: "Bee", createdAt: 20, playerNumber: null, gold: 3 },
+  ];
+  const second = assignMissingPlayerNumbers(kept);
+  assert.equal(kept.find((row) => row.usernameKey === "c").playerNumber, 1005);
+  assert.equal(kept.find((row) => row.usernameKey === "a").playerNumber, 1006);
+  assert.equal(kept.find((row) => row.usernameKey === "b").playerNumber, 1007);
+  assert.equal(second.next, 1008);
+  assert.equal(kept.find((row) => row.usernameKey === "a").gold, 4);
+
+  const dupes = [
+    { usernameKey: "early", createdAt: 1, playerNumber: 1001 },
+    { usernameKey: "late", createdAt: 2, playerNumber: 1001 },
+  ];
+  assignMissingPlayerNumbers(dupes);
+  assert.equal(dupes.find((row) => row.usernameKey === "early").playerNumber, 1001);
+  assert.equal(dupes.find((row) => row.usernameKey === "late").playerNumber, 1002);
+});
+
+test("DEV_ACCOUNT_IDS accepts player numbers and still ignores names", () => {
+  const account = { id: "id-9", username: "Lakai", role: "", playerNumber: 1042 };
+  assert.equal(isDevAccount(account, ["#1042"]), true);
+  assert.equal(isDevAccount(account, ["1042"]), true);
+  assert.equal(isDevAccount(account, ["Lakai"]), false);
+  assert.equal(isDevAccount(account, ["1043"]), false);
+  assert.equal(isDevAccount({ id: "id-9", username: "1042", role: "", playerNumber: 1001 }, ["1042"]), false);
+  const previous = process.env.DEV_ACCOUNT_IDS;
+  process.env.DEV_ACCOUNT_IDS = " #1042, id-1 ";
+  try {
+    assert.equal(isDevAccount(account), true);
+    assert.equal(isDevAccount({ id: "id-1", username: "Lakai", role: "", playerNumber: 1001 }), true);
+    assert.equal(isDevAccount({ id: "other", username: "Lakai", role: "", playerNumber: 1003 }), false);
+  } finally {
+    if (previous === undefined) delete process.env.DEV_ACCOUNT_IDS;
+    else process.env.DEV_ACCOUNT_IDS = previous;
+  }
 });
 
 test("DEV_ACCOUNT_IDS matches ids and ignores names", () => {
@@ -104,6 +155,55 @@ test("a ban is a flag and an account id stays put", async () => {
       await again.close();
     }
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("existing accounts are numbered in created order and their saves stay put", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "acornvale-numbers-"));
+  const early = createPlayer("Early");
+  early.gold = 41;
+  early.inventory = [{ uid: "keep" }];
+  const late = createPlayer("Late");
+  late.gold = 7;
+  const secret = hashPassword("secret1");
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify({
+    accounts: [
+      { usernameKey: "late", username: "Late", ...secret, createdAt: 50, id: "late-id", player: late },
+      { usernameKey: "early", username: "Early", ...secret, createdAt: 10, id: "early-id", player: early },
+    ],
+    sessions: [],
+    chat: [],
+  }));
+  const store = await createStore(dir, "");
+  try {
+    assert.equal(store.getAccount("early").playerNumber, 1001);
+    assert.equal(store.getAccount("late").playerNumber, 1002);
+    assert.equal(store.getAccount("early").id, "early-id");
+    assert.equal(store.get("early").gold, 41);
+    assert.equal(store.get("early").inventory[0].uid, "keep");
+    assert.equal(store.get("late").gold, 7);
+    const third = createPlayer("Next");
+    third.gold = 2;
+    store.putAccount({ username: "Next", createdAt: 1, ...secret }, third);
+    assert.equal(store.getAccount("next").playerNumber, 1003);
+    assert.equal(store.getAccount("early").playerNumber, 1001);
+    assert.equal(store.get("next").gold, 2);
+    await store.flush();
+  } finally {
+    await store.close();
+  }
+  const again = await createStore(dir, "");
+  try {
+    assert.equal(again.getAccount("early").playerNumber, 1001);
+    assert.equal(again.getAccount("late").playerNumber, 1002);
+    assert.equal(again.getAccount("next").playerNumber, 1003);
+    assert.equal(again.get("early").gold, 41);
+    assert.equal(again.get("early").inventory[0].uid, "keep");
+    const saved = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+    assert.equal(saved.nextPlayerNumber, 1004);
+  } finally {
+    await again.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

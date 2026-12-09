@@ -28,6 +28,7 @@ const S = {
   mobs: [],
   map: null,
   bans: [],
+  lookup: null,
   spawnId: null,
   body: null,
   auto: true,
@@ -391,6 +392,11 @@ function updateHud() {
   }
   const job = classOf(me.classId);
   $("who").textContent = `${me.name}${job ? ` · ${job.name}` : ""}`;
+  const playerId = $("player-id");
+  if (playerId) {
+    playerId.textContent = me.playerNumber ? `Player #${me.playerNumber}` : "Player";
+    playerId.dataset.number = me.playerNumber ? `#${me.playerNumber}` : "";
+  }
   renderClassPanel();
   $("skill-wrap").classList.add("hidden");
   paintSkillButtons();
@@ -464,6 +470,14 @@ function renderHero() {
   ];
   const root = $("hero-body");
   fill(root, [
+    me.playerNumber
+      ? el("button", {
+        type: "button",
+        class: "sheet-id",
+        text: `Player #${me.playerNumber}`,
+        onclick: () => copyPlayerNumber(me.playerNumber),
+      })
+      : null,
     el("div", { class: "summary" },
       el("div", {}, el("b", { text: classOf(me.classId)?.title || "" }), el("div", { class: "fine", text: me.tip || "" })),
       el("div", { class: "power" }, el("div", { class: "fine", text: "Power" }), el("b", { text: fmt(d?.power || 0) })),
@@ -772,7 +786,10 @@ function renderFriends() {
   if (!root || !$("panel-friends")?.classList.contains("active")) return;
   const social = S.me?.social || { incoming: [], friends: [] };
   const incoming = (social.incoming || []).map((ask) => el("article", { class: "card friend-card" },
-    el("div", { class: "card-top" }, el("b", { text: ask.name }), el("span", { text: "Request" })),
+    el("div", { class: "card-top" },
+      el("b", { text: ask.playerNumber ? `${ask.name} · #${ask.playerNumber}` : ask.name }),
+      el("span", { text: "Request" }),
+    ),
     el("div", { class: "row-actions" },
       el("button", { type: "button", class: "primary slim", text: "Accept", onclick: () => send({ t: "friend-answer", name: ask.name, accept: true }) }),
       el("button", { type: "button", class: "ghost slim", text: "Decline", onclick: () => send({ t: "friend-answer", name: ask.name, accept: false }) }),
@@ -780,7 +797,7 @@ function renderFriends() {
   ));
   const friends = (social.friends || []).map((friend) => el("article", { class: "card friend-card" },
     el("div", { class: "card-top" },
-      el("b", { text: friend.name }),
+      el("b", { text: friend.playerNumber ? `${friend.name} · #${friend.playerNumber}` : friend.name }),
       el("span", { text: friend.online ? "Online" : "Offline" }),
     ),
     el("div", { text: `Lv ${friend.level} · ${friend.className || "Hero"} ${friend.classLevel}` }),
@@ -984,10 +1001,34 @@ function syncDev(player) {
 function banLine(ban) {
   const when = ban.until ? `until ${new Date(ban.until).toLocaleString()}` : "permanent";
   const why = ban.reason ? ` · ${ban.reason}` : "";
-  return `${ban.name} · ${when}${why}`;
+  const number = ban.playerNumber ? ` #${ban.playerNumber}` : "";
+  return `${ban.name}${number} · ${when}${why}`;
+}
+
+function copyPlayerNumber(number) {
+  const text = `#${number}`;
+  const done = () => toast(`Copied ${text}`);
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(done);
+    return;
+  }
+  done();
 }
 
 function renderDev() {
+  const card = $("lookup-card");
+  const lookup = S.lookup;
+  if (card) {
+    fill(card, lookup
+      ? [el("article", { class: "card lookup-card" },
+        el("b", { text: `${lookup.name} · #${lookup.playerNumber}` }),
+        el("div", { text: `Level ${lookup.level}` }),
+        el("div", { class: "fine", text: lookup.banned ? (lookup.banText || "Banned") : "Not banned" }),
+      )]
+      : [el("p", { class: "fine", text: "Look up a name or a player number." })]);
+  }
+  const spawnTitle = $("spawn-title");
+  if (spawnTitle) spawnTitle.textContent = lookup ? `Spawn into #${lookup.playerNumber}` : "Spawn into your bag";
   const list = $("ban-list");
   if (!list) return;
   const bans = S.bans || [];
@@ -998,7 +1039,7 @@ function renderDev() {
         type: "button",
         class: "ghost slim",
         text: "Unban",
-        onclick: () => send({ t: "dev-unban", name: ban.name }),
+        onclick: () => send(ban.playerNumber ? { t: "dev-unban", number: ban.playerNumber } : { t: "dev-unban", name: ban.name }),
       }),
     ))
     : [el("p", { class: "fine", text: "No current bans." })]);
@@ -1133,7 +1174,8 @@ function onMessage(msg) {
     S.warpUntil = performance.now() + 700;
     if (msg.zoneName) toast(`You step into ${msg.zoneName}.`);
   } else if (msg.t === "dev") {
-    S.bans = msg.bans || [];
+    if (Array.isArray(msg.bans)) S.bans = msg.bans;
+    if (msg.lookup) S.lookup = msg.lookup;
     if (msg.player) applyFull(msg.player);
     renderDev();
   } else if (msg.t === "notice") {
@@ -1644,29 +1686,48 @@ setInterval(() => {
   placeNpc();
   sendInput(false);
 }, 80);
+$("player-id")?.addEventListener("click", () => {
+  if (S.me?.playerNumber) copyPlayerNumber(S.me.playerNumber);
+});
+$("lookup-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const query = $("lookup-query").value.trim();
+  if (!query) return;
+  send({ t: "dev-lookup", query });
+});
 $("ban-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!S.lookup?.playerNumber) {
+    toast("Look up a hero first.");
+    return;
+  }
   const minutes = $("ban-minutes").value.trim();
   send({
     t: "dev-ban",
-    name: $("ban-name").value,
+    number: S.lookup.playerNumber,
     reason: $("ban-reason").value,
     minutes: minutes === "" ? "" : Number(minutes),
   });
 });
 $("ban-unban")?.addEventListener("click", () => {
-  send({ t: "dev-unban", name: $("ban-name").value });
+  if (!S.lookup?.playerNumber) {
+    toast("Look up a hero first.");
+    return;
+  }
+  send({ t: "dev-unban", number: S.lookup.playerNumber });
 });
 $("spawn-search")?.addEventListener("input", () => renderDev());
 $("spawn-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
   const qty = Number($("spawn-qty").value);
-  send({
+  const payload = {
     t: "dev-spawn",
     id: S.spawnId || "",
     tier: $("spawn-tier").value,
     qty: Number.isFinite(qty) ? qty : 0,
-  });
+  };
+  if (S.lookup?.playerNumber) payload.number = S.lookup.playerNumber;
+  send(payload);
 });
 $("friend-form")?.addEventListener("submit", (event) => {
   event.preventDefault();

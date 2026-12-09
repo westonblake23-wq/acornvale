@@ -568,6 +568,13 @@ header {
   padding: 0 16px 8px;
 }
 .sheet-head h2 { font-size: 22px; }
+.sheet-who { min-width: 0; }
+.sheet-id {
+  display: block; margin-top: 2px; padding: 0 2px; min-height: 44px;
+  border: 0; background: transparent; color: var(--gold); font-weight: 800; font-size: 15px; text-align: left;
+}
+.lookup-card b { display: block; }
+.lookup-card .primary, .lookup-card .ghost { margin-top: 8px; }
 .panel-close {
   min-width: 44px;
   min-height: 44px;
