@@ -418,3 +418,134 @@ test("websocket upgrade honors TRUST_PROXY for the visitor address", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("dev tools reject a non-dev, ban without wiping a save, and spawn for a real dev", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  let pipToken = "";
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const named = await lakai.next((m) => m.t === "welcome");
+    assert.equal(named.player.dev, false);
+    lakai.send({ t: "class", id: "warrior" });
+    await lakai.next((m) => m.t === "full" && m.player.classId === "warrior");
+
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
+    const pipWelcome = await pip.next((m) => m.t === "welcome");
+    pipToken = pipWelcome.token;
+    assert.equal(pipWelcome.player.dev, false);
+    pip.send({ t: "class", id: "thief" });
+    await pip.next((m) => m.t === "full" && m.player.classId === "thief");
+
+    pip.send({ t: "dev-ban", name: "Lakai", reason: "nope", dev: true });
+    const deniedBan = await pip.next((m) => m.t === "err");
+    assert.match(deniedBan.message, /isn't available/);
+    pip.send({ t: "dev-spawn", id: "training-blade", tier: "god", qty: 1, dev: true });
+    const deniedSpawn = await pip.next((m) => m.t === "err");
+    assert.match(deniedSpawn.message, /isn't available/);
+
+    pip.send({ t: "zone", id: "guild" });
+    const resting = await pip.next((m) => m.t === "full" && m.player.zoneId === "guild");
+    assert.equal(resting.player.inventory.some((item) => item.tier === "god"), false);
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const saved = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const lakaiRow = saved.accounts.find((row) => row.username === "Lakai");
+  const pipRow = saved.accounts.find((row) => row.username === "Pip");
+  assert.equal(lakaiRow.role, "");
+  assert.ok(lakaiRow.id);
+  const pipGold = pipRow.player.gold;
+  const pipLevel = pipRow.player.level;
+  const pipInv = JSON.stringify(pipRow.player.inventory);
+  const pipClass = pipRow.player.classId;
+  lakaiRow.role = "dev";
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify(saved));
+
+  const restarted = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(restarted.port);
+    const pip = await connect(restarted.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await lakai.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.dev, true);
+    assert.equal(welcome.player.name, "Lakai");
+    pip.send({ t: "login", name: "Pip", password: "orchard1" });
+    const pipBack = await pip.next((m) => m.t === "welcome");
+    pipToken = pipBack.token;
+
+    lakai.send({ t: "dev-ban", name: "Lakai", minutes: "" });
+    const selfBan = await lakai.next((m) => m.t === "err");
+    assert.match(selfBan.message, /Dev accounts can't be banned/);
+
+    lakai.send({ t: "dev-ban", name: "Pip", reason: "camping", minutes: 15 });
+    const kicked = await pip.next((m) => m.t === "kicked");
+    assert.match(kicked.message, /banned/i);
+    assert.match(kicked.message, /camping/);
+    const listed = await lakai.next((m) => m.t === "dev");
+    assert.equal(listed.bans.some((ban) => ban.name === "Pip" && ban.reason === "camping"), true);
+
+    const blocked = await connect(restarted.port);
+    blocked.send({ t: "login", name: "Pip", password: "orchard1" });
+    const loginBan = await blocked.next((m) => m.t === "err");
+    assert.match(loginBan.message, /banned/i);
+    blocked.ws.close();
+
+    const resumed = await connect(restarted.port);
+    resumed.send({ t: "resume", token: pipToken });
+    const resumeBan = await resumed.next((m) => m.t === "err");
+    assert.match(resumeBan.message, /banned/i);
+    resumed.ws.close();
+
+    lakai.send({ t: "dev-spawn", id: "training-blade", tier: "god", qty: 1 });
+    const spawned = await lakai.next((m) => m.t === "full" && m.player.inventory.some((item) => item.templateId === "god-scythe"));
+    assert.equal(spawned.player.inventory.filter((item) => item.templateId === "god-scythe").length, 1);
+    lakai.ws.close();
+  } finally {
+    await restarted.close();
+  }
+
+  const after = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const pipAfter = after.accounts.find((row) => row.username === "Pip");
+  assert.equal(pipAfter.player.gold, pipGold);
+  assert.equal(pipAfter.player.level, pipLevel);
+  assert.equal(pipAfter.player.classId, pipClass);
+  assert.equal(JSON.stringify(pipAfter.player.inventory), pipInv);
+  assert.equal(after.bans.some((ban) => ban.nameKey === "pip"), true);
+  assert.equal(after.audit.some((entry) => entry.action === "ban" && entry.target === "Pip" && entry.accountId === lakaiRow.id && entry.at > 0), true);
+  assert.equal(after.audit.some((entry) => entry.action === "spawn" && entry.name === "Lakai"), true);
+
+  const restored = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(restored.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    await lakai.next((m) => m.t === "welcome" && m.player.dev === true);
+    lakai.send({ t: "dev-unban", name: "Pip" });
+    const open = await lakai.next((m) => m.t === "dev");
+    assert.equal(open.bans.some((ban) => ban.name === "Pip"), false);
+
+    const pip = await connect(restored.port);
+    pip.send({ t: "login", name: "Pip", password: "orchard1" });
+    const back = await pip.next((m) => m.t === "welcome");
+    assert.equal(back.player.name, "Pip");
+    assert.equal(back.player.classId, pipClass);
+    pip.ws.close();
+
+    for (let i = 0; i < 7; i += 1) {
+      lakai.send({ t: "dev-bans" });
+      await lakai.next((m) => m.t === "dev");
+    }
+    lakai.send({ t: "dev-bans" });
+    const slow = await lakai.next((m) => m.t === "err");
+    assert.match(slow.message, /Slow down/);
+    lakai.ws.close();
+  } finally {
+    await restored.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

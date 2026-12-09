@@ -9,6 +9,7 @@ import { WebSocketServer } from "ws";
 import { createStore } from "./store.js";
 import { cleanChat, cleanId, cleanName } from "./validate.js";
 import { cleanPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
+import { banText, cleanReason, isDevAccount, parseDuration, spawnItem } from "./dev.js";
 import {
   allocate,
   applyOffline,
@@ -124,6 +125,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
   const sockets = new Map();
   const fails = new Map();
   const events = new Map();
+  const devHits = new Map();
   let lastTick = Date.now();
 
   const server = createServer((req, res) => {
@@ -142,11 +144,24 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     return leaderboard(store.all(), online, extraKey || null);
   }
 
+  function present(player) {
+    const view = viewPlayer(player, presence());
+    const account = store.getAccount(player.nameKey);
+    view.dev = isDevAccount(account);
+    return view;
+  }
+
+  function blocked(nameKey) {
+    const ban = store.getBan(nameKey);
+    if (!ban) return "";
+    return banText(ban);
+  }
+
   function welcome(ws, player, token, offline) {
     send(ws, {
       t: "welcome",
       token,
-      player: viewPlayer(player, presence()),
+      player: present(player),
       offline,
       chat: store.chat(),
       board: boardFor(player.nameKey),
@@ -186,6 +201,18 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       return false;
     }
     return rec.n >= LIMITS.fails;
+  }
+
+  function devLimited(accountId) {
+    const now = Date.now();
+    const hits = (devHits.get(accountId) || []).filter((at) => now - at < 10000);
+    if (hits.length >= 8) {
+      devHits.set(accountId, hits);
+      return true;
+    }
+    hits.push(now);
+    devHits.set(accountId, hits);
+    return false;
   }
 
   function markFail(ip, nameKey) {
@@ -253,6 +280,8 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       markFail(ws.ip, key);
       return send(ws, { t: "err", message: "Wrong password." });
     }
+    const banned = blocked(key);
+    if (banned) return send(ws, { t: "err", message: banned });
     fails.delete(`${ws.ip}|${key}`);
     enter(ws, player);
   }
@@ -264,6 +293,11 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const rec = store.session(hashToken(token));
     const player = rec ? store.get(rec.usernameKey) : null;
     if (!player) return send(ws, { t: "err", code: "auth", message: "That session faded. Sign in again." });
+    const banned = blocked(player.nameKey);
+    if (banned) {
+      store.deleteSession(hashToken(token));
+      return send(ws, { t: "err", message: banned });
+    }
     kick(rec.usernameKey, "Reconnected on another screen.");
     const offline = applyOffline(player, Date.now());
     bind(ws, player, token);
@@ -286,7 +320,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const result = fn(player);
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     player._dirty = true;
-    send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
+    send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
     store.markDirty();
   }
 
@@ -345,11 +379,77 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     player._dirty = true;
     if (target && target !== player) target._dirty = true;
-    send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
+    send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
     if (result.requested) notify(target.nameKey, `${player.name} sent a friend request.`);
     if (result.accepted) notify(target.nameKey, `${player.name} accepted your friend request.`);
     if (result.zoneName) send(ws, { t: "fx", kind: "warp", zoneName: result.zoneName });
     store.markDirty();
+    void store.flush();
+  }
+
+  function audit(account, player, action, target, detail) {
+    store.addAudit({
+      at: Date.now(),
+      accountId: account.id,
+      name: player.name,
+      action,
+      target,
+      detail: detail || "",
+    });
+  }
+
+  function onDev(ws, msg) {
+    const player = must(ws);
+    if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
+    const account = store.getAccount(player.nameKey);
+    if (!isDevAccount(account)) return send(ws, { t: "err", message: "That action isn't available." });
+    if (devLimited(account.id)) return send(ws, { t: "err", message: "Slow down a moment." });
+    if (msg.t === "dev-bans") {
+      return send(ws, { t: "dev", bans: store.listBans() });
+    }
+    if (msg.t === "dev-ban" || msg.t === "dev-unban") {
+      const name = cleanName(typeof msg.name === "string" ? msg.name : "");
+      if (!name) return send(ws, { t: "err", message: "Use a character name." });
+      const key = name.toLowerCase();
+      const target = store.get(key);
+      const targetAccount = store.getAccount(key);
+      if (!target || !targetAccount) return send(ws, { t: "err", message: "No hero by that name." });
+      if (msg.t === "dev-unban") {
+        if (!store.clearBan(key)) return send(ws, { t: "err", message: "That hero isn't banned." });
+        audit(account, player, "unban", target.name, "");
+        send(ws, { t: "dev", bans: store.listBans() });
+        void store.flush();
+        return;
+      }
+      if (isDevAccount(targetAccount)) return send(ws, { t: "err", message: "Dev accounts can't be banned." });
+      const duration = parseDuration(msg.minutes, Date.now());
+      if (!duration.ok) return send(ws, { t: "err", message: duration.error });
+      const reason = cleanReason(msg.reason);
+      const ban = {
+        nameKey: key,
+        name: target.name,
+        reason,
+        until: duration.until,
+        byId: account.id,
+        byName: player.name,
+        at: Date.now(),
+      };
+      store.setBan(ban);
+      audit(account, player, "ban", target.name, reason || (duration.until ? "temporary" : "permanent"));
+      kick(key, banText(ban));
+      send(ws, { t: "dev", bans: store.listBans() });
+      void store.flush();
+      return;
+    }
+    const templateId = cleanId(typeof msg.id === "string" ? msg.id : "") || "";
+    const tier = typeof msg.tier === "string" ? msg.tier : "";
+    const result = spawnItem(player, templateId, tier, msg.qty);
+    if (!result.ok) return send(ws, { t: "err", message: result.error });
+    const names = result.items.map((item) => item.name).join(", ");
+    audit(account, player, "spawn", player.name, `${result.items.length} ${tier} ${templateId} ${names}`);
+    player._dirty = true;
+    send(ws, { t: "full", player: present(player) });
+    send(ws, { t: "dev", bans: store.listBans() });
     void store.flush();
   }
 
@@ -386,9 +486,12 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
           send(socket, note);
         }
       }
-      send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
+      send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
       void store.flush();
       return;
+    }
+    if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-spawn") {
+      return onDev(ws, msg);
     }
     if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-remove" || msg.t === "friend-warp") {
       return onFriend(ws, msg);
@@ -407,7 +510,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (!player?.classId) return send(ws, { t: "err", message: "Pick a path first." });
       player.look = sanitizeLook(msg.look);
       player._dirty = true;
-      send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
+      send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
       store.markDirty();
       void store.flush();
       return;
@@ -516,7 +619,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       });
       if (player._dirty) {
         player._dirty = false;
-        send(socket, { t: "full", player: viewPlayer(player, presence()) });
+        send(socket, { t: "full", player: present(player) });
       }
     }
     events.clear();

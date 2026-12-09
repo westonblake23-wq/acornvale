@@ -430,6 +430,13 @@ export function catalog() {
       charm: "Charm",
     },
     maxInv: MAX_INV,
+    items: ITEMS.map((item) => ({
+      id: item.id,
+      name: item.name,
+      slot: item.slot,
+      classId: item.classId,
+    })),
+    tiers: WEAPON_TIERS,
     maps: publicMaps(),
   };
 }

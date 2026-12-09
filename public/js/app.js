@@ -27,6 +27,8 @@ const S = {
   reduce: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
   mobs: [],
   map: null,
+  bans: [],
+  spawnId: null,
   body: null,
   auto: true,
   bursts: [],
@@ -971,8 +973,56 @@ function placePortal() {
   button.style.top = `${spot.y}px`;
 }
 
+function syncDev(player) {
+  const button = $("menu-dev");
+  if (!button) return;
+  const dev = player?.dev === true;
+  button.classList.toggle("hidden", !dev);
+  if (!dev && $("panel-dev")?.classList.contains("active")) closeSheet();
+}
+
+function banLine(ban) {
+  const when = ban.until ? `until ${new Date(ban.until).toLocaleString()}` : "permanent";
+  const why = ban.reason ? ` · ${ban.reason}` : "";
+  return `${ban.name} · ${when}${why}`;
+}
+
+function renderDev() {
+  const list = $("ban-list");
+  if (!list) return;
+  const bans = S.bans || [];
+  fill(list, bans.length
+    ? bans.map((ban) => el("article", { class: "card" },
+      el("div", { text: banLine(ban) }),
+      el("button", {
+        type: "button",
+        class: "ghost slim",
+        text: "Unban",
+        onclick: () => send({ t: "dev-unban", name: ban.name }),
+      }),
+    ))
+    : [el("p", { class: "fine", text: "No current bans." })]);
+  const picks = $("spawn-picks");
+  if (!picks) return;
+  const query = ($("spawn-search")?.value || "").trim().toLowerCase();
+  const items = (S.catalog?.items || []).filter((item) => {
+    if (!query) return true;
+    return item.name.toLowerCase().includes(query) || item.id.includes(query) || (item.slot || "").includes(query);
+  }).slice(0, 12);
+  fill(picks, items.map((item) => el("button", {
+    type: "button",
+    class: S.spawnId === item.id ? "on" : "",
+    text: `${item.name} · ${item.slot}${item.classId ? ` · ${item.classId}` : ""}`,
+    onclick: () => {
+      S.spawnId = item.id;
+      renderDev();
+    },
+  })));
+}
+
 function applyFull(player) {
   S.me = player;
+  syncDev(player);
   S.map = S.catalog?.maps?.[player.zoneId] || S.map;
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
   S.me.weapon = clientWeapon(player.equipment?.weapon);
@@ -1082,6 +1132,10 @@ function onMessage(msg) {
   else if (msg.t === "fx" && msg.kind === "warp") {
     S.warpUntil = performance.now() + 700;
     if (msg.zoneName) toast(`You step into ${msg.zoneName}.`);
+  } else if (msg.t === "dev") {
+    S.bans = msg.bans || [];
+    if (msg.player) applyFull(msg.player);
+    renderDev();
   } else if (msg.t === "notice") {
     if (msg.message) toast(msg.message);
     S.friendPing = true;
@@ -1118,6 +1172,7 @@ const SHEET_TITLES = {
   world: "World",
   social: "World Chat",
   friends: "Friends",
+  dev: "Dev",
 };
 
 function sheetButtons() {
@@ -1158,6 +1213,10 @@ function activate(tab) {
     S.friendPing = false;
     updateDots();
     renderFriends();
+  }
+  if (tab === "dev") {
+    renderDev();
+    send({ t: "dev-bans" });
   }
   window.AcornUI?.onSheetOpen(tab);
 }
@@ -1585,6 +1644,30 @@ setInterval(() => {
   placeNpc();
   sendInput(false);
 }, 80);
+$("ban-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const minutes = $("ban-minutes").value.trim();
+  send({
+    t: "dev-ban",
+    name: $("ban-name").value,
+    reason: $("ban-reason").value,
+    minutes: minutes === "" ? "" : Number(minutes),
+  });
+});
+$("ban-unban")?.addEventListener("click", () => {
+  send({ t: "dev-unban", name: $("ban-name").value });
+});
+$("spawn-search")?.addEventListener("input", () => renderDev());
+$("spawn-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const qty = Number($("spawn-qty").value);
+  send({
+    t: "dev-spawn",
+    id: S.spawnId || "",
+    tier: $("spawn-tier").value,
+    qty: Number.isFinite(qty) ? qty : 0,
+  });
+});
 $("friend-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = $("friend-name").value;

@@ -161,6 +161,7 @@
                 <button type="button" data-tab="world"><span class="menu-glyph" aria-hidden="true">⌖</span>World</button>
                 <button type="button" data-tab="social"><span class="menu-glyph" aria-hidden="true">✉</span>Town<span id="dot-town" class="dot hidden"></span></button>
                 <button type="button" data-tab="friends"><span class="menu-glyph" aria-hidden="true">☺</span>Friends<span id="dot-friends" class="dot hidden"></span></button>
+                <button id="menu-dev" type="button" data-tab="dev" class="hidden"><span class="menu-glyph" aria-hidden="true">⚑</span>Dev</button>
                 <button id="btn-effects" class="effects-toggle on" type="button" aria-label="Effects: High"><span class="menu-glyph" aria-hidden="true">✧</span><span id="effects-label">High</span></button>
                 <button id="btn-fullscreen" class="fs-toggle" type="button" aria-label="Full screen"><span class="menu-glyph" aria-hidden="true">⛶</span><span id="fs-label">Full</span></button>
               </div>
@@ -186,6 +187,40 @@
               <div id="bag-gear"></div>
               <div id="bag-detail" class="hidden"></div>
               <div id="bag-shop" class="hidden"></div>
+            </section>
+            <section id="panel-dev" class="panel">
+              <h3>Bans</h3>
+              <form id="ban-form" class="dev-form">
+                <input id="ban-name" maxlength="16" placeholder="Character name" autocomplete="off">
+                <input id="ban-reason" maxlength="140" placeholder="Reason (optional)" autocomplete="off">
+                <label>Minutes (empty = permanent)
+                  <input id="ban-minutes" inputmode="numeric" maxlength="6" placeholder="Permanent" autocomplete="off">
+                </label>
+                <div class="row-actions">
+                  <button type="submit" class="primary slim">Ban</button>
+                  <button id="ban-unban" type="button" class="ghost slim">Unban</button>
+                </div>
+              </form>
+              <div id="ban-list"></div>
+              <h3>Spawn into your bag</h3>
+              <form id="spawn-form" class="dev-form">
+                <input id="spawn-search" placeholder="Search items" autocomplete="off">
+                <div id="spawn-picks" class="spawn-picks"></div>
+                <label>Tier
+                  <select id="spawn-tier">
+                    <option value="starter">starter</option>
+                    <option value="mid">mid</option>
+                    <option value="rare">rare</option>
+                    <option value="epic">epic</option>
+                    <option value="god">god</option>
+                  </select>
+                </label>
+                <label>Quantity
+                  <input id="spawn-qty" inputmode="numeric" maxlength="2" value="1" autocomplete="off">
+                </label>
+                <button type="submit" class="primary slim">Spawn</button>
+              </form>
+              <p class="fine">God tier on a weapon becomes that path's god weapon. A ban keeps the hero's save.</p>
             </section>
             <section id="panel-world" class="panel">
               <div id="zone-list"></div>
