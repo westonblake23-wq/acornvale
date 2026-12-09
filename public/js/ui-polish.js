@@ -18,7 +18,9 @@
   "use strict";
 
   var doc = root.document;
-  var TAB_ORDER = ["hero", "skills", "bag", "world", "social"];
+  // Panel order for the left/right slide. v20 HUD: the dock is a single Menu button and the
+  // sheet opens on the Menu grid (panel-menu); Friends is a new panel.
+  var TAB_ORDER = ["menu", "hero", "skills", "bag", "world", "social", "friends"];
   var CLOSE_FALLBACK_MS = 240; // matches --aui-close-ms
 
   var state = {
@@ -84,8 +86,40 @@
   }
 
   function navTab() {
-    var b = doc.querySelector("nav button.active");
+    var b = doc.querySelector("nav button.active") || doc.querySelector(".menu-grid button[data-tab].active");
     return b ? b.dataset.tab : null;
+  }
+
+  function tabSelector(tab) {
+    var safe = String(tab).replace(/["\\]/g, "");
+    return 'nav button[data-tab="' + safe + '"], .menu-grid button[data-tab="' + safe + '"]';
+  }
+
+  function isShown(el) {
+    if (!el) return false;
+    var r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    var p = el.closest("#sheet");
+    if (p && p.classList.contains("hidden")) return false;
+    return true;
+  }
+
+  /**
+   * The tab button the player can actually see for `tab`: a Menu-grid tile inside the open
+   * sheet wins over the dock. In the v20 HUD the dock's Menu button sits under the sheet
+   * (sheet z-index 8 > nav 4), so bouncing it there would be invisible.
+   */
+  function visibleTabButton(tab) {
+    if (!tab) return null;
+    var list = doc.querySelectorAll(tabSelector(tab));
+    var fallback = null;
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (!isShown(el)) continue;
+      if (el.closest(".menu-grid")) return el;
+      if (!fallback) fallback = el;
+    }
+    return fallback;
   }
 
   function setPanelDirection(tab, fromClosed) {
@@ -125,7 +159,7 @@
         }
       }, 50);
     }
-    for (var b of doc.querySelectorAll("nav button.active")) b.classList.remove("active");
+    for (var b of doc.querySelectorAll("nav button.active, .menu-grid button.active")) b.classList.remove("active");
     var waiters = state.closeWaiters.splice(0);
     for (var i = 0; i < waiters.length; i++) { try { waiters[i](); } catch (e) {} }
   }
@@ -156,7 +190,7 @@
     setPanelDirection(tab, fromClosed);
     popTitle();
 
-    var btn = tab ? doc.querySelector('nav button[data-tab="' + tab + '"]') : null;
+    var btn = visibleTabButton(tab);
     if (btn) restartClass(btn, "aui-bounce");
 
     if (tab === "bag") {
@@ -620,7 +654,7 @@
   }
 
   var api = {
-    version: "1.1.0",
+    version: "1.2.0",
     onSheetOpen: onSheetOpen,
     onSheetClose: onSheetClose,
     sparkleItem: sparkleItem,

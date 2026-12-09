@@ -170,6 +170,20 @@ nav button.aui-bounce {
   animation: aui-nav-bounce 360ms var(--aui-ease-out) both;
 }
 
+/* v20 Menu grid tiles (.menu-grid button[data-tab]): same press + tap bounce as the old nav tabs.
+   Effects / Full tiles have no data-tab and are left alone. */
+.menu-grid button[data-tab] {
+  transition: transform 140ms var(--aui-ease-spring);
+  -webkit-tap-highlight-color: transparent;
+}
+.menu-grid button[data-tab]:active {
+  transform: scale(.93);
+  transition-duration: 70ms;
+}
+.menu-grid button[data-tab].aui-bounce {
+  animation: aui-nav-bounce 360ms var(--aui-ease-out) both;
+}
+
 /* Sub-tabs (Gear/Shop, Chat/Ranks) get the same press bounce */
 .subtabs button {
   transition: transform 140ms var(--aui-ease-spring), background-color 160ms ease, color 160ms ease;
@@ -469,6 +483,7 @@ nav button.aui-bounce {
   #panels > .panel.active,
   #sheet-title.aui-title-pop,
   nav button.aui-bounce,
+  .menu-grid button[data-tab].aui-bounce,
   .aui-slot-flash,
   .aui-slot-flash::after,
   #bag-gear.aui-pop .item-tile,
@@ -481,8 +496,8 @@ nav button.aui-bounce {
   }
   .chat-peek.aui-peek-pulse::after { animation: aui-fade-only 600ms ease-out both; }
   @keyframes aui-fade-only { from { opacity: 1; } to { opacity: 0; } }
-  nav button, .subtabs button, .effect-pick { transition: none; }
-  nav button:active, .subtabs button:active, .effect-pick:active { transform: none; }
+  nav button, .menu-grid button[data-tab], .subtabs button, .effect-pick { transition: none; }
+  nav button:active, .menu-grid button[data-tab]:active, .subtabs button:active, .effect-pick:active { transform: none; }
   nav button::before, .effect-pick::before { transition: opacity 120ms linear; transform: none; }
   .aui-sparkle-layer { display: none; }
   /* skill bar: static glow only, no shimmer, no pop, no ring/sparkles */
