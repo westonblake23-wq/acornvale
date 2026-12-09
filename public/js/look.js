@@ -80,7 +80,7 @@
   };
 
   // ======================= WEAPON LOOKS =======================
-  // 5 tiers per class: starter, mid, rare, epic, god. God per class: Warrior crimson scythe, Mage gold/black/red staff of the ancients, Archer white/gold heavenly bow, Thief twin black daggers with red edges. Pick with hero.weapon (see SPEC "Weapons").
+  // 5 tiers per class: starter, mid, rare, epic, god. God per class: Warrior gothic crimson-and-black scythe, Mage gold/black/red staff of the ancients, Archer white/gold heavenly bow, Thief twin black daggers with red edges. Pick with hero.weapon (see SPEC "Weapons").
   const WEAPON_TIERS = ['starter', 'mid', 'rare', 'epic', 'god'];
   const TIER_ALIASES = {   // lower-case; also numeric 1..5 (see tierOf)
     starter: 0, common: 0, basic: 0, wood: 0, t1: 0,
@@ -154,7 +154,7 @@
     if (ti === 4) {
       const gk = GOD_KIND[C], out = { tip: [0, len], tipLen: len, glow: GOD_GLOW[C], glowA: TIER_GLOW_A[4], tier: 'god', element: 'none', known: true, kind: gk };
       if (gk === 'staff') out.orb = [0, len];                  // staff of the ancients: orb centre = tip
-      if (gk === 'scythe') { out.blade = [-11, 28]; out.reach = 34; }   // scythe: blade centre and farthest blade point from the hand
+      if (gk === 'scythe') { out.blade = [-14, 35]; out.reach = 39; }   // gothic scythe: blade centre and blade tip distance from the hand (was [-11, 28] / 34)
       return out;
     }
     return { tip: [0, len], tipLen: len, glow: ti === 0 ? null : (E ? E : TIER_GLOW[ti]), glowA: ti === 2 ? (E ? TIER_GLOW_A[2] : 0) : TIER_GLOW_A[ti], tier: L.tier, element: L.element, known: true };
@@ -567,28 +567,162 @@
         shape((c) => ell(c, 0, -4.2, 1.3, 1.3), '#241d2a', null, null, 0.9); dot(0, -4.2, 0.6, '#ff2a4a');
         return;
       }
-      if (ti === 4 && CLS === 'Warrior') {   // ===== god tier, Warrior: crimson scythe, held in the front hand =====
-
+      if (ti === 4 && CLS === 'Warrior') {   // ===== god tier, Warrior: gothic anime scythe, held in the front hand =====
+        // v2: long wickedly hooked crimson-to-black blade with a serrated back, winged / gothic-cross head with a crimson gem,
+        // deep purple shaft with pewter bands, wrapped grip, hanging chain + charm + tattered ribbon, spiked pommel, crimson wisps.
         if (s < 0) return;
-        const L = 30, pulse = 1 + 0.18 * Math.sin(t * 3);
-        glowAt(L - 2, 19, '#c01030', gA * pulse, 0.85);
-        glowAt(L - 6, 8, '#ff2a4a', gA * 0.7 * pulse, 1);
-        // long dark shaft + faint bone studs
-        shape(rrect(-1.2, -9, 2.4, L + 8, 1), '#2a2230', '#1a1520', rightOf(0.2), W);
-        [-6, 8, 17].forEach(y => line([-1.1, y, 1.1, y], 0.7, '#6a5a6e'));
-        // back spike (behind the blade root)
-        shape((c) => { c.moveTo(1.4, L + 2.2); c.quadraticCurveTo(5.4, L + 5.4, 1.8, L + 10.4); c.quadraticCurveTo(0.8, L + 6.6, -0.8, L + 3.6); c.closePath(); }, '#7a0f22', null, null, W);
-        // huge sweeping blade: spine on the +y side, bright edge on the concave underside; tip hooks back toward the hand
-        const bladeP = (c) => { c.moveTo(1.6, L + 3.5); c.quadraticCurveTo(-10, L + 14.5, -22, L - 4.5); c.quadraticCurveTo(-10.5, L + 3.0, -2.2, L - 2.6); c.closePath(); };
-        shape(bladeP, V.main, V.shade, (c) => { c.moveTo(-30, L - 9); c.lineTo(2, L - 9); c.lineTo(2, L + 0.6); c.quadraticCurveTo(-10, L + 3.4, -30, L - 4); c.closePath(); }, W);
-        ink(0.8, E ? mix('#ffd0d6', E, 0.55) : '#ffd0d6'); ctx.beginPath(); ctx.moveTo(-21, L - 3.8); ctx.quadraticCurveTo(-10.5, L + 3.0, -2.6, L - 2.0); ctx.stroke();   // bright edge
-        curve(-6, L + 4.6, -12, L + 8.6, -17, L + 1.6, 0.7, '#ff8a9a');                                                                                                   // sheen on the spine
-        // bone / gold collar at the joint
-        shape(rrect(-2.7, L - 2.6, 5.4, 4.2, 1.2), '#efe3c8', '#cbbb98', rightOf(0.4), W);
-        shape((c) => ell(c, 0, L - 0.5, 1.2, 1.2), gem || '#ff4f6a', null, null, 0.8);
-        // grip wraps in gold where the hand sits
-        shape(rrect(-1.8, -3.2, 3.6, 1.8, 0.7), '#e8c860', null, null, 0.9);
-        shape(rrect(-1.8, 2.2, 3.6, 1.8, 0.7), '#e8c860', null, null, 0.9);
+        ctx.save();   // keep every canvas state change (caps, joins, alpha) inside the scythe
+        const J = 30, pulse = 1 + 0.18 * Math.sin(t * 3), sway = Math.sin(t * 2.3);
+        const BLK = '#1b1226', BLKD = '#0f0a17', PUR = '#3a2358', PEW = '#c3c8d6', PEWD = '#7d8499', PEWH = '#f1f3fa';
+        const CR = '#c01030', CRD = '#6e0c20', CRN = '#2a0612', GM = '#ff3a55', GMH = '#ffd0d8', EDGE = '#ffe3e8';
+        const bz = (a, b, c, d, u) => { const v = 1 - u; return [v * v * v * a[0] + 3 * v * v * u * b[0] + 3 * v * u * u * c[0] + u * u * u * d[0], v * v * v * a[1] + 3 * v * v * u * b[1] + 3 * v * u * u * c[1] + u * u * u * d[1]]; };
+        const bzd = (a, b, c, d, u) => { const v = 1 - u; return [3 * v * v * (b[0] - a[0]) + 6 * v * u * (c[0] - b[0]) + 3 * u * u * (d[0] - c[0]), 3 * v * v * (b[1] - a[1]) + 6 * v * u * (c[1] - b[1]) + 3 * u * u * (d[1] - c[1])]; };
+        // blade control points: spine (outer, +y side) root -> tip, edge (concave underside) tip -> root
+        const SP = [[1.6, J + 6], [-8, J + 18.5], [-29, J + 15], [-33, J - 9.5]];
+        const ED = [[-33, J - 9.5], [-28, J + 3.6], [-13, J + 5.0], [-3.4, J - 3.2]];
+        const sp = (u) => bz(SP[0], SP[1], SP[2], SP[3], u);
+        const nrm = (u) => { const d = bzd(SP[0], SP[1], SP[2], SP[3], u), dl = Math.hypot(d[0], d[1]) || 1; let nx = -d[1] / dl, ny = d[0] / dl; if (ny < 0) { nx = -nx; ny = -ny; } return [nx, ny]; };
+        // serrated back: slanted saw teeth (long ramp, sharp drop), biggest near the belly, smaller toward the tip
+        const TEETH = [[0.15, 0.29, 3.6], [0.29, 0.43, 4.2], [0.43, 0.57, 4.2], [0.57, 0.70, 3.6], [0.70, 0.82, 3.0], [0.82, 0.92, 2.2]];
+        const spinePts = () => {
+          const pts = [sp(0)];
+          for (let u = 0.02; u < 0.14; u += 0.04) pts.push(sp(u));
+          TEETH.forEach(([u0, u1, h]) => {
+            pts.push(sp(u0));
+            const um = u0 + (u1 - u0) * 0.92, n = nrm(um), q = sp(um);
+            const mid = sp((u0 + um) / 2), nm = nrm((u0 + um) / 2);
+            pts.push([mid[0] + nm[0] * h * 0.28, mid[1] + nm[1] * h * 0.28]);
+            pts.push([q[0] + n[0] * h, q[1] + n[1] * h]);
+          });
+          for (let u = 0.89; u <= 1.0001; u += 0.037) pts.push(sp(Math.min(u, 1)));
+          return pts;
+        };
+        const SPT = spinePts();
+        const bladeP = (c) => { c.moveTo(SPT[0][0], SPT[0][1]); for (let i = 1; i < SPT.length; i++) c.lineTo(SPT[i][0], SPT[i][1]); c.bezierCurveTo(ED[1][0], ED[1][1], ED[2][0], ED[2][1], ED[3][0], ED[3][1]); c.closePath(); };
+        // lines along the blade between spine (f = 0) and edge (f = 1)
+        const AC = (u, f) => { const a = sp(u), e = bz(ED[3], ED[2], ED[1], ED[0], u); return [a[0] + (e[0] - a[0]) * f, a[1] + (e[1] - a[1]) * f]; };
+        const above = (f) => (c) => { c.moveTo(SP[0][0] + 3, SP[0][1] + 6); for (let i = 0; i <= 30; i++) { const m = AC(i / 30 * 0.985, f); c.lineTo(m[0], m[1]); } c.lineTo(-44, J - 16); c.lineTo(-44, J + 44); c.lineTo(SP[0][0] + 3, J + 44); c.closePath(); };
+        const lineAt = (f, u0, u1) => { ctx.beginPath(); for (let i = 0; i <= 24; i++) { const m = AC(u0 + (u1 - u0) * i / 24, f); if (i === 0) ctx.moveTo(m[0], m[1]); else ctx.lineTo(m[0], m[1]); } ctx.stroke(); };
+
+        // ---- aura + wisps (faint, no outline)
+        glowAt(J - 2, 24, CR, gA * pulse, 0.9);
+        glowAt(J + 2, 10, GM, gA * 0.6 * pulse, 1.4);
+        {
+          const wisp = (u, f, len, ph, wd) => {   // tapered flame wisp rising off the blade along the spine normal
+            const p = AC(u, f), n = nrm(Math.min(u, 0.96)), k = 0.5 + 0.5 * Math.sin(t * 2.4 + ph), L2 = len * (0.7 + 0.5 * k), a = (0.13 + 0.17 * k) * Math.min(1, gA / 0.3 + 0.25);
+            const bx = -n[1], by = n[0], w = Math.sin(t * 3 + ph) * 1.4;
+            ctx.save(); ctx.fillStyle = rgba('#ff2a4a', a); ctx.beginPath(); ctx.moveTo(p[0] - bx * wd, p[1] - by * wd);
+            ctx.quadraticCurveTo(p[0] + n[0] * L2 * 0.5 + w + bx * 2.4, p[1] + n[1] * L2 * 0.5 + w * 0.4 + by * 2.4, p[0] + n[0] * L2 + w * 1.6, p[1] + n[1] * L2);
+            ctx.quadraticCurveTo(p[0] + n[0] * L2 * 0.45 - w + bx * 0.6, p[1] + n[1] * L2 * 0.45 + by * 0.6, p[0] + bx * wd, p[1] + by * wd); ctx.closePath(); ctx.fill();
+            ctx.fillStyle = rgba('#ffd0d8', a * 0.6); ctx.beginPath(); ctx.moveTo(p[0] - bx * wd * 0.4, p[1] - by * wd * 0.4);
+            ctx.quadraticCurveTo(p[0] + n[0] * L2 * 0.35, p[1] + n[1] * L2 * 0.35, p[0] + n[0] * L2 * 0.6 + w, p[1] + n[1] * L2 * 0.6); ctx.quadraticCurveTo(p[0] + n[0] * L2 * 0.3, p[1] + n[1] * L2 * 0.3, p[0] + bx * wd * 0.4, p[1] + by * wd * 0.4); ctx.closePath(); ctx.fill(); ctx.restore(); };
+          wisp(0.3, -0.35, 7.5, 0.0, 1.5); wisp(0.5, -0.35, 8.5, 1.7, 1.7); wisp(0.68, -0.3, 7.0, 3.1, 1.4); wisp(0.84, -0.2, 5.5, 4.4, 1.1); wisp(0.97, 0.0, 5.0, 5.2, 1.0);
+        }
+
+        // ---- hanging chain + skull charm (swings from the collar, away from the blade) and a tattered ribbon
+        {
+          ctx.save();
+          const sx = (ph) => Math.sin(t * 2.6 + ph);
+          // ribbon: two torn crimson tails streaming from the collar, jagged ends
+          const tail = (x0, y0, ln, wd, ph) => (c) => { const a = sx(ph) * 1.8;
+            c.moveTo(x0 - wd, y0); c.quadraticCurveTo(x0 + 3 + a, y0 - ln * 0.35, x0 + 6 + a * 1.5, y0 - ln * 0.62);
+            c.lineTo(x0 + 7.4 + a * 1.6, y0 - ln * 0.7); c.lineTo(x0 + 5.6 + a * 1.7, y0 - ln * 0.79); c.lineTo(x0 + 6.4 + a * 1.7, y0 - ln * 0.9); c.lineTo(x0 + 4.4 + a * 1.8, y0 - ln);
+            c.quadraticCurveTo(x0 + 1.2 + a * 0.6, y0 - ln * 0.55, x0 + wd * 0.4, y0 + 0.2); c.closePath(); };
+          shape(tail(2.2, J - 3.8, 19, 1.6, 0), CR, CRD, (c) => c.rect(-60, -100, 60 + 5, 200), 0.9);
+          shape(tail(1.8, J - 4.6, 12.5, 1.3, 1.9), '#8e1230', null, null, 0.8);
+          // chain: 7 links, alternating flat / edge-on, hanging from the collar's lower corner
+          const cp = []; for (let i = 0; i <= 7; i++) { const u = i / 7; cp.push([3.6 + 3.2 * Math.sin(u * 2.4) + sx(0.8) * u * 1.4, J - 5.4 - u * 15.5]); }
+          for (let i = 0; i < cp.length; i++) {
+            const p = cp[i], q = cp[Math.min(i + 1, cp.length - 1)], ang = Math.atan2(q[1] - p[1], q[0] - p[0]);
+            ctx.save(); ctx.translate(p[0], p[1]); ctx.rotate(ang);
+            const rx = i % 2 ? 0.8 : 1.5; ink(0.95, INK); ctx.beginPath(); ell(ctx, 0, 0, rx, 0.85); ctx.stroke();
+            ink(0.55, PEW); ctx.beginPath(); ell(ctx, 0, 0, rx, 0.85); ctx.stroke();
+            ctx.restore();
+          }
+          // charm: a little pewter skull with crimson eye-glow
+          const e = cp[cp.length - 1], ex = e[0] + 0.4, ey = e[1] - 2.0;
+          shape((c) => { c.moveTo(ex - 1.1, ey - 3.8); c.lineTo(ex + 1.1, ey - 3.8); c.lineTo(ex + 1.0, ey - 2.2); c.lineTo(ex + 2.5, ey - 1.8); c.quadraticCurveTo(ex + 3.0, ey + 1.6, ex + 0.8, ey + 2.6); c.lineTo(ex + 0.9, ey + 3.8); c.lineTo(ex - 0.9, ey + 3.8); c.lineTo(ex - 0.8, ey + 2.6); c.quadraticCurveTo(ex - 3.0, ey + 1.6, ex - 2.5, ey - 1.8); c.lineTo(ex - 1.0, ey - 2.2); c.closePath(); }, PEWH, PEW, (c) => c.rect(ex + 0.6, -100, 20, 200), 0.9);
+          dot(ex - 1.0, ey - 0.2, 0.75, BLKD); dot(ex + 1.0, ey - 0.2, 0.75, BLKD); dot(ex - 1.0, ey - 0.2, 0.32, GM); dot(ex + 1.0, ey - 0.2, 0.32, GM);
+          ctx.restore();
+        }
+
+        // ---- shaft: black / deep-purple, pewter bands, wrapped grip
+        shape(rrect(-1.35, -9.5, 2.7, J + 11, 1.1), BLK, BLKD, rightOf(0.25), W);
+        line([-0.55, -6, -0.55, J - 4], 0.5, PUR);
+        // grip wrap (crimson cord, diagonal) around the hand
+        ctx.save(); ctx.beginPath(); ctx.rect(-1.35, -4.4, 2.7, 9.2); ctx.clip();
+        shape(rrect(-1.35, -4.4, 2.7, 9.2, 0.5), '#3a0f1c', null, null, 0);
+        for (let y = -6.5; y < 5; y += 1.7) line([-2, y, 2, y + 1.9], 0.75, '#c01030');
+        ctx.restore();
+        ink(W); ctx.beginPath(); ctx.rect(-1.35, -4.4, 2.7, 9.2); ctx.stroke();
+        // pewter bands (ring bands with a dark inlay line)
+        const band = (y, h, wd) => { shape(rrect(-(wd || 2.1), y, (wd || 2.1) * 2, h, 0.6), PEW, PEWD, rightOf(0.3), 0.95); };
+        band(5.6, 1.7); band(11.6, 1.2); band(17.4, 2.2, 2.3); band(J - 7.4, 1.4);
+        line([-1.6, 18.5, 1.6, 18.5], 0.35, BLKD);
+        // spiked pommel: pewter cap + a long down-pointing spike
+        shape((c) => { c.moveTo(-2.1, -8.2); c.lineTo(2.1, -8.2); c.lineTo(1.6, -10.6); c.lineTo(0, -11.6); c.lineTo(-1.6, -10.6); c.closePath(); }, PEW, PEWD, rightOf(0.3), 0.95);
+        shape((c) => { c.moveTo(-1.1, -10.9); c.lineTo(1.1, -10.9); c.lineTo(0, -17.2); c.closePath(); }, PEW, PEWD, rightOf(0.1), 0.95);
+        shape((c) => { c.moveTo(-2.1, -8.6); c.lineTo(-4.6, -10.2); c.lineTo(-2.0, -10.0); c.closePath(); }, PEWD, null, null, 0.8);
+        shape((c) => { c.moveTo(2.1, -8.6); c.lineTo(4.6, -10.2); c.lineTo(2.0, -10.0); c.closePath(); }, PEWD, null, null, 0.8);
+
+        // ---- winged head, +x side (behind the collar): three fanned feather blades
+        const feather = (x0, y0, c1x, c1y, tx, ty, c2x, c2y, fill, sh) => shape((c) => { c.moveTo(x0, y0); c.quadraticCurveTo(c1x, c1y, tx, ty); c.quadraticCurveTo(c2x, c2y, x0, y0 - 3.2); c.closePath(); }, fill, sh, rightOf(2.6), 0.95);
+        feather(1.4, J + 2.4, 5.5, J + 9.5, 11.5, J + 12.6, 6.2, J + 5.2, PEW, PEWD);
+        feather(1.4, J + 1.0, 7.5, J + 5.5, 14.2, J + 5.2, 8.2, J + 1.2, PEW, PEWD);
+        feather(1.4, J - 0.2, 6.5, J + 0.4, 12.2, J - 3.4, 6.8, J - 2.4, PEWD, '#575d72');
+        line([2.8, J + 3.8, 9.6, J + 10.6], 0.4, BLKD); line([3.4, J + 1.6, 11.6, J + 4.6], 0.4, BLKD);
+
+        // ---- blade: crimson edge -> deeper crimson -> near-black spine (flat bands), then lit details
+        shape(bladeP, CR, CRN, above(0.6), W);
+        ctx.save(); ctx.beginPath(); bladeP(ctx); ctx.clip();
+        ctx.beginPath(); above(0.30)(ctx); ctx.fillStyle = '#7e0c22'; ctx.fill();
+        ctx.beginPath(); above(0.62)(ctx); ctx.fillStyle = CRN; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-1, J + 9); ctx.lineTo(-10, J + 9); ctx.lineTo(-10, J - 7); ctx.lineTo(-1, J - 7); ctx.closePath(); ctx.fillStyle = rgba('#1a030a', 0.55); ctx.fill();   // deep root shade
+        ink(0.5, rgba('#ff5a76', 0.85)); lineAt(0.36, 0.1, 0.9);                                  // lit fuller groove
+        ink(0.4, rgba('#ff2a4a', 0.55)); lineAt(0.5, 0.08, 0.86);
+        // spine-side rim light along the teeth
+        ink(0.5, rgba('#b02040', 0.9)); ctx.beginPath(); SPT.forEach((p, i) => { if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); }); ctx.stroke();
+        ctx.restore();
+        // gothic cross filigree: flared pewter cross on the belly + a pair of thin tendrils
+        {
+          const c0 = AC(0.34, 0.36), fx = c0[0], fy = c0[1];
+          ctx.save(); ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+          const cross = (c) => { const a = 0.55, b = 1.55, e = 1.0; c.moveTo(-a, -b - 0.2); c.lineTo(a, -b - 0.2); c.lineTo(a, -a); c.lineTo(b, -a); c.lineTo(b + 0.2, -e - 0.2); c.lineTo(b + 0.2, e + 0.2); c.lineTo(b, a); c.lineTo(a, a); c.lineTo(a, b * 1.9); c.lineTo(-a, b * 1.9); c.lineTo(-a, a); c.lineTo(-b, a); c.lineTo(-b - 0.2, e + 0.2); c.lineTo(-b - 0.2, -e - 0.2); c.lineTo(-b, -a); c.lineTo(-a, -a); c.closePath(); };
+          ctx.translate(fx, fy); ctx.rotate(0.12);
+          ctx.beginPath(); cross(ctx); ctx.fillStyle = PEW; ctx.fill(); ink(0.35, INK); ctx.stroke();
+          ctx.restore();
+          ctx.save(); ctx.lineCap = 'round'; ink(0.4, rgba(PEW, 0.9));
+          ctx.beginPath(); ctx.moveTo(fx + 2.8, fy + 0.4); ctx.bezierCurveTo(fx + 5.4, fy - 1.4, fx + 6.8, fy + 1.6, fx + 8.8, fy + 0.2); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(fx - 2.8, fy + 0.4); ctx.bezierCurveTo(fx - 5.4, fy + 2.2, fx - 7.0, fy - 0.6, fx - 9.2, fy + 0.8); ctx.stroke();
+          ctx.restore();
+        }
+        // pewter blade mount hugging the root: scalloped plate with two rivets
+        shape((c) => { c.moveTo(-1.6, J + 6.2); c.lineTo(-4.6, J + 6.8); c.quadraticCurveTo(-7.0, J + 3.2, -6.6, J + 0.2); c.quadraticCurveTo(-6.0, J - 3.0, -3.6, J - 5.0); c.lineTo(-1.6, J - 4.0); c.closePath(); }, PEW, PEWD, (c) => c.rect(-60, J + 2.4, 120, 60), 0.95);
+        dot(-4.2, J + 1.2, 0.6, BLKD); line([-5.6, J + 4.6, -3.2, J + 5.4], 0.35, PEWD);
+        // bright thin edge highlight along the concave cutting edge + a hot glint at the tip
+        ink(0.8, EDGE); ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(ED[0][0] + 0.6, ED[0][1] + 2.0); ctx.bezierCurveTo(ED[1][0] + 0.3, ED[1][1] - 0.4, ED[2][0], ED[2][1] - 0.6, ED[3][0] + 1.2, ED[3][1] + 0.8); ctx.stroke();
+        ink(0.4, '#ffffff'); ctx.beginPath(); ctx.moveTo(-20.6, J + 1.6); ctx.bezierCurveTo(-23.5, J + 1.6, -27, J - 0.4, -29.4, J - 5.2); ctx.stroke();
+        { const g = 0.85 + 0.15 * Math.sin(t * 5); ctx.save(); ctx.globalAlpha = 0.9; ctx.fillStyle = '#fff'; ctx.beginPath();
+          const gx = -30.8, gy = J - 7.4; ctx.moveTo(gx, gy - 1.8 * g); ctx.lineTo(gx + 0.5, gy - 0.5); ctx.lineTo(gx + 1.8 * g, gy); ctx.lineTo(gx + 0.5, gy + 0.5); ctx.lineTo(gx, gy + 1.8 * g); ctx.lineTo(gx - 0.5, gy + 0.5); ctx.lineTo(gx - 1.8 * g, gy); ctx.lineTo(gx - 0.5, gy - 0.5); ctx.closePath(); ctx.fill(); ctx.restore(); }
+        // sheen on the spine side
+        
+
+        // ---- head: pewter collar with a lancet-arch gem window + gothic cross, spear finial, side spikes
+        shape((c) => { c.moveTo(-1.0, J + 3.6); c.lineTo(1.0, J + 3.6); c.lineTo(0.5, J + 10.4); c.lineTo(0, J + 12.8); c.lineTo(-0.5, J + 10.4); c.closePath(); }, PEW, PEWD, rightOf(0), 0.95);   // finial
+        shape((c) => { c.moveTo(-3.2, J - 4.2); c.lineTo(3.2, J - 4.2); c.lineTo(3.6, J + 0.6); c.lineTo(2.6, J + 3.8); c.lineTo(-2.6, J + 3.8); c.lineTo(-3.6, J + 0.6); c.closePath(); }, PEW, PEWD, (c) => c.rect(0.4, -100, 60, 200), W);
+        shape((c) => { c.moveTo(-3.0, J - 4.0); c.lineTo(0, J - 8.4); c.lineTo(3.0, J - 4.0); c.closePath(); }, PEWD, null, null, 0.9);   // down-pointing prow
+        shape((c) => { c.moveTo(-3.4, J + 1.4); c.lineTo(-6.4, J + 2.2); c.lineTo(-3.4, J + 3.4); c.closePath(); }, PEWD, null, null, 0.8);   // little thorn toward the blade
+        // lancet-arch window with the gem
+        shape((c) => { c.moveTo(-1.5, J - 2.8); c.lineTo(-1.5, J + 0.6); c.quadraticCurveTo(-1.4, J + 2.4, 0, J + 3.2); c.quadraticCurveTo(1.4, J + 2.4, 1.5, J + 0.6); c.lineTo(1.5, J - 2.8); c.closePath(); }, '#2a0a14', null, null, 0.8);
+        glowAt(J + 0.2, 6, GM, 0.5 * pulse, 1);
+        shape((c) => { c.moveTo(0, J - 2.4); c.lineTo(1.1, J - 0.4); c.lineTo(0, J + 2.2); c.lineTo(-1.1, J - 0.4); c.closePath(); }, GM, '#c01030', rightOf(0), 0.7);
+        dot(-0.3, J - 0.6, 0.38, GMH);
+        // gothic cross filigree above the window
+        ink(0.55, INK); ctx.beginPath(); ctx.moveTo(0, J + 4.0); ctx.lineTo(0, J + 6.6); ctx.moveTo(-1.0, J + 5.6); ctx.lineTo(1.0, J + 5.6); ctx.stroke();
+        // spikes on the collar flanks
+        shape((c) => { c.moveTo(-3.2, J - 3.6); c.lineTo(-5.4, J - 7.4); c.lineTo(-1.8, J - 5.2); c.closePath(); }, PEWD, null, null, 0.8);
+        shape((c) => { c.moveTo(3.2, J - 3.6); c.lineTo(5.4, J - 7.4); c.lineTo(1.8, J - 5.2); c.closePath(); }, PEWD, null, null, 0.8);
+        ctx.restore();
         return;
       }
       if (CLS === 'Warrior' && s > 0) {

@@ -69,7 +69,7 @@ test("god weapon metrics match each class and leave the body anchors alone", () 
     [{ id: "GOD-STAFF", tier: "god", element: "shadow" }, "Mage", { kind: "staff", tipLen: 44, glow: "#c01030", orb: [0, 44] }],
     [{ id: "heavenly-bow" }, "Archer", { kind: "bow", tipLen: 0, glow: "#ffe9a8" }],
     [{ id: "god-daggers", element: "fire" }, "Thief", { kind: "daggers", tipLen: 14.5, glow: "#e0153a" }],
-    [{ id: "god-scythe" }, "Warrior", { kind: "scythe", tipLen: 31, glow: "#c01030", blade: [-11, 28], reach: 34 }],
+    [{ id: "god-scythe" }, "Warrior", { kind: "scythe", tipLen: 31, glow: "#c01030", blade: [-14, 35], reach: 39 }],
   ];
   for (const [weapon, cls, expect] of cases) {
     const metrics = weaponMetrics(weapon, cls);
