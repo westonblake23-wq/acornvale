@@ -5,6 +5,7 @@ import {
   CLASSES,
   CLASS_SKILLS,
   ITEM_BY_ID,
+  ITEMS,
   MAX_INV,
   MAX_LEVEL,
   OFFLINE_CAP_MS,
@@ -688,23 +689,70 @@ function rollDamage(player, derived, monster, hit, rng) {
   return { amount: Math.max(1, Math.round(mitigated * (crit ? 1.8 : 1))), crit };
 }
 
+const DROP_TIERS = ["god", "epic", "rare", "mid", "starter"];
+
+/** Shared gear, potions, materials, and quest items have no class. */
+export function itemFitsClass(item, classId) {
+  return !item?.classId || item.classId === classId;
+}
+
+/**
+ * A class-locked drop is re-picked for the killer's class.
+ * Same slot in the zone first, then any classless item in the zone.
+ * Null means the zone had nothing usable; the caller steps the weapon tier down.
+ */
+export function retargetDrop(template, table, classId, rng) {
+  if (!template) return null;
+  if (itemFitsClass(template, classId)) return template;
+  const sameSlot = table.filter((item) => item.slot === template.slot && itemFitsClass(item, classId));
+  if (sameSlot.length === 1) return sameSlot[0];
+  if (sameSlot.length) return sameSlot[Math.floor(rng() * sameSlot.length)];
+  const open = table.filter((item) => !item.classId);
+  if (open.length === 1) return open[0];
+  if (open.length) return open[Math.floor(rng() * open.length)];
+  return null;
+}
+
+/** Next lower native tier that has this class's weapon. God uses any of their weapons. */
+export function classWeaponForTier(classId, tier) {
+  const start = Math.max(0, DROP_TIERS.indexOf(tier));
+  for (let i = start; i < DROP_TIERS.length; i += 1) {
+    const step = DROP_TIERS[i];
+    if (step === "god") {
+      const any = ITEMS.find((item) => item.slot === "weapon" && item.classId === classId);
+      if (any) return { template: any, tier: "god" };
+      continue;
+    }
+    const match = ITEMS.find((item) => item.slot === "weapon" && item.classId === classId && item.tier === step);
+    if (match) return { template: match, tier: step };
+  }
+  return null;
+}
+
 function giveDrop(player, derived, rng, emit, bonus = 0) {
   const zone = ZONE_BY_ID.get(player.zoneId);
   const table = [];
   for (const item of ITEM_BY_ID.values()) {
-    if (item.zone === zone.id) table.push(item);
+    if (item.zone === zone?.id) table.push(item);
   }
   if (!table.length) return;
   const chance = Math.min(0.72, 0.16 + bonus + derived.goldFind * 0.35 + derived.luk * 0.001);
   if (rng() > chance) return;
-  const template = table[Math.floor(rng() * table.length)];
+  let template = retargetDrop(table[Math.floor(rng() * table.length)], table, player.classId, rng);
+  let forcedTier;
+  if (!template) {
+    const fallen = classWeaponForTier(player.classId, rollWeaponTier(rng));
+    if (!fallen) return;
+    template = fallen.template;
+    forcedTier = fallen.tier;
+  }
   const roll = rng();
   const rareChance = 0.045 + derived.luk * 0.0008;
   const fineChance = 0.18;
   let rarity = "common";
   if (roll < rareChance) rarity = "rare";
   else if (roll < rareChance + fineChance) rarity = "fine";
-  const tier = template.slot === "weapon" ? rollWeaponTier(rng) : undefined;
+  const tier = template.slot === "weapon" ? (forcedTier || rollWeaponTier(rng)) : undefined;
   const item = makeItem(template, rarity, rng, tier);
   if (item.tier === "god") {
     emit?.({ type: "god", name: item.name, tier: item.tier, weaponId: item.weaponId, who: player.name });

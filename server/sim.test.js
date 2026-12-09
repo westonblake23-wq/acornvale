@@ -26,6 +26,9 @@ import {
   equip,
   retrain,
   rewardKill,
+  retargetDrop,
+  classWeaponForTier,
+  itemFitsClass,
   sell,
   tick,
   travel,
@@ -278,6 +281,62 @@ test("weapon tiers roll from one config and only an owned weapon equips", () => 
   const foreign = makeItem(ITEM_BY_ID.get("petal-wand"), "common", Math.random);
   player.inventory.push(foreign);
   assert.equal(equip(player, foreign.uid).ok, false);
+});
+
+test("kills drop only the active class's weapons, and shared gear still drops", () => {
+  const mage = hero("mage", "Wisp");
+  const events = [];
+  const wrongClass = [0, 0, 0.5, 0.5];
+  let cursor = 0;
+  rewardKill(mage, { name: "Puff", xp: 1, gold: 1 }, () => wrongClass[cursor++] ?? 0.99, (event) => events.push(event));
+  const wand = mage.inventory.at(-1);
+  assert.equal(wand.templateId, "petal-wand");
+  assert.equal(wand.classId, "mage");
+  assert.equal(wand.tier, "starter");
+
+  const thief = hero("thief", "Shade");
+  const godRoll = [0, 0, 0.5, 0];
+  cursor = 0;
+  rewardKill(thief, { name: "Puff", xp: 1, gold: 1 }, () => godRoll[cursor++] ?? 0.99, (event) => events.push(event));
+  const daggers = thief.inventory.at(-1);
+  assert.equal(daggers.templateId, "god-daggers");
+  assert.equal(daggers.classId, "thief");
+  assert.equal(daggers.tier, "god");
+
+  const warrior = hero("warrior", "Smith");
+  const gearRoll = [0, 0.5, 0.5];
+  cursor = 0;
+  rewardKill(warrior, { name: "Puff", xp: 1, gold: 1 }, () => gearRoll[cursor++] ?? 0.99, (event) => events.push(event));
+  const cap = warrior.inventory.at(-1);
+  assert.equal(cap.templateId, "clover-cap");
+  assert.equal(cap.classId, null);
+  assert.equal(itemFitsClass(cap, "warrior"), true);
+
+  const before = JSON.parse(JSON.stringify(warrior.inventory));
+  for (const heroClass of ["warrior", "mage", "archer", "thief"]) {
+    const killer = hero(heroClass, `Drop-${heroClass}`);
+    for (let index = 0; index < 8; index += 1) {
+      const scripted = [0, index / 8, 0.5, 0.5];
+      let cursor = 0;
+      rewardKill(killer, { name: "Puff", xp: 1, gold: 1 }, () => scripted[cursor++] ?? 0.99, () => {});
+    }
+    assert.equal(killer.inventory.length, 8);
+    for (const item of killer.inventory) {
+      if (item.slot === "weapon") assert.equal(item.classId, heroClass);
+      else assert.equal(item.classId, null);
+    }
+  }
+  assert.deepEqual(warrior.inventory, before);
+
+  const foreignOnly = [{ id: "petal-wand", slot: "weapon", classId: "mage", zone: "clover" }];
+  const withCap = [...foreignOnly, { id: "clover-cap", slot: "hat", classId: null, zone: "clover" }];
+  assert.equal(retargetDrop(foreignOnly[0], withCap, "archer", () => 0).id, "clover-cap");
+  assert.equal(retargetDrop(foreignOnly[0], foreignOnly, "archer", () => 0), null);
+  assert.equal(classWeaponForTier("archer", "epic").template.id, "ice-recurve");
+  assert.equal(classWeaponForTier("archer", "epic").tier, "epic");
+  assert.equal(classWeaponForTier("archer", "god").tier, "god");
+  assert.equal(classWeaponForTier("archer", "god").template.classId, "archer");
+  assert.equal(classWeaponForTier("nope", "starter"), null);
 });
 
 test("class levels migrate once, xp stays on the active path, and a bad weapon is set aside", () => {
