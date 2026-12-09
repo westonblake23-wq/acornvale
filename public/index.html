@@ -84,6 +84,7 @@
             <div>
               <div id="zone-name" class="zone-name">Clover Crossing</div>
               <div id="who" class="who"></div>
+              <div id="here-count" class="here-count">1 here</div>
             </div>
             <div class="head-right">
               <div id="level" class="level">Lv 1</div>
@@ -98,17 +99,14 @@
             <span id="hp-label"></span>
           </div>
         </header>
-        <div id="here-count" class="here-count">Players here: 1</div>
         <button id="btn-auto" class="auto-toggle on" type="button">Auto</button>
-        <button id="btn-effects" class="effects-toggle on" type="button">Effects: High</button>
-        <button id="btn-fullscreen" class="fs-toggle" type="button">Full</button>
         <button id="btn-portal" class="portal-tap hidden" type="button">The Guild Hall</button>
         <button id="btn-npc" class="portal-tap hidden" type="button">Class Master</button>
         <div id="class-panel" class="class-panel hidden">
           <div class="class-card">
             <div class="class-head">
               <h2>Class Master</h2>
-              <button id="class-close" type="button">Close</button>
+              <button id="class-close" class="panel-close" type="button">Close</button>
             </div>
             <p class="fine">Each path keeps its own level. The number by your name is all four added together.</p>
             <div id="class-list"></div>
@@ -139,11 +137,11 @@
         <div id="conn" class="conn">Connecting…</div>
         <div id="presence" class="sr-only" aria-live="polite"></div>
         <nav>
-          <button type="button" data-tab="hero">Hero<span id="dot-hero" class="dot hidden"></span></button>
-          <button type="button" data-tab="skills">Skills<span id="dot-skills" class="dot hidden"></span></button>
-          <button type="button" data-tab="bag">Bag</button>
-          <button type="button" data-tab="world">World</button>
-          <button type="button" data-tab="social">Town<span id="dot-town" class="dot hidden"></span></button>
+          <button id="btn-menu" type="button" data-tab="menu" aria-label="Menu">
+            <span class="dock-glyph" aria-hidden="true">▦</span>
+            <span class="dock-label">Menu</span>
+            <span id="dot-menu" class="dot hidden"></span>
+          </button>
         </nav>
       </div>
       <div id="sheet" class="sheet hidden">
@@ -152,9 +150,20 @@
           <div id="sheet-grab" class="sheet-grab" aria-hidden="true"></div>
           <div id="sheet-head" class="sheet-head">
             <h2 id="sheet-title">Hero</h2>
-            <button id="sheet-close" type="button">Close</button>
+            <button id="sheet-close" class="panel-close" type="button">Close</button>
           </div>
           <div id="panels" class="sheet-body">
+            <section id="panel-menu" class="panel">
+              <div class="menu-grid">
+                <button type="button" data-tab="hero"><span class="menu-glyph" aria-hidden="true">★</span>Hero<span id="dot-hero" class="dot hidden"></span></button>
+                <button type="button" data-tab="skills"><span class="menu-glyph" aria-hidden="true">✦</span>Skills<span id="dot-skills" class="dot hidden"></span></button>
+                <button type="button" data-tab="bag"><span class="menu-glyph" aria-hidden="true">▣</span>Bag</button>
+                <button type="button" data-tab="world"><span class="menu-glyph" aria-hidden="true">⌖</span>World</button>
+                <button type="button" data-tab="social"><span class="menu-glyph" aria-hidden="true">✉</span>Town<span id="dot-town" class="dot hidden"></span></button>
+                <button id="btn-effects" class="effects-toggle on" type="button" aria-label="Effects: High"><span class="menu-glyph" aria-hidden="true">✧</span><span id="effects-label">High</span></button>
+                <button id="btn-fullscreen" class="fs-toggle" type="button" aria-label="Full screen"><span class="menu-glyph" aria-hidden="true">⛶</span><span id="fs-label">Full</span></button>
+              </div>
+            </section>
             <section id="panel-hero" class="panel">
               <div id="hero-body"></div>
             </section>

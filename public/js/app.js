@@ -375,7 +375,7 @@ function updateHud() {
   const zone = zoneOf(me.zoneId);
   $("zone-name").textContent = zone?.name || "Acornvale";
   const hereCount = $("here-count");
-  if (hereCount) hereCount.textContent = `Players here: ${S.here || 1}`;
+  if (hereCount) hereCount.textContent = `${S.here || 1} here`;
   const boss = (S.mobs || []).find((mob) => mob.elite);
   $("stage-wrap").dataset.monster = (S.mobs && S.mobs[0]?.name) || "";
   $("stage-wrap").dataset.mobs = String((S.mobs || []).length);
@@ -403,6 +403,8 @@ function updateDots() {
   $("dot-skills").classList.toggle("hidden", !(S.me?.skillPoints > 0));
   $("dot-town").classList.toggle("hidden", S.unread <= 0);
   $("dot-town").textContent = S.unread > 0 ? String(Math.min(9, S.unread)) : "";
+  const alert = ["dot-hero", "dot-skills", "dot-town"].some((id) => !$(id).classList.contains("hidden"));
+  $("dot-menu")?.classList.toggle("hidden", !alert);
 }
 
 function updatePresence() {
@@ -1039,6 +1041,7 @@ function onMessage(msg) {
 }
 
 const SHEET_TITLES = {
+  menu: "Menu",
   hero: "Hero",
   skills: "Skills",
   bag: "Inventory",
@@ -1046,14 +1049,18 @@ const SHEET_TITLES = {
   social: "World Chat",
 };
 
+function sheetButtons() {
+  return document.querySelectorAll("nav button, .menu-grid button[data-tab]");
+}
+
 function closeSheet() {
+  for (const button of sheetButtons()) button.classList.remove("active");
   if (window.AcornUI) {
     window.AcornUI.onSheetClose();
     return;
   }
   $("sheet").classList.add("hidden");
   $("sheet-card").style.transform = "";
-  for (const button of document.querySelectorAll("nav button")) button.classList.remove("active");
 }
 
 function activate(tab) {
@@ -1063,7 +1070,7 @@ function activate(tab) {
     closeSheet();
     return;
   }
-  for (const button of document.querySelectorAll("nav button")) {
+  for (const button of sheetButtons()) {
     button.classList.toggle("active", button.dataset.tab === tab);
   }
   for (const panel of document.querySelectorAll("#panels .panel")) {
@@ -1216,9 +1223,11 @@ function effectsMode() {
   const mode = pref === "low" || renderState.autoLow ? "low" : "high";
   const button = $("btn-effects");
   if (button) {
-    const label = `Effects: ${mode === "low" ? "Low" : "High"}`;
-    if (button.textContent !== label) button.textContent = label;
+    const label = mode === "low" ? "Low" : "High";
+    const text = $("effects-label") || button;
+    if (text.textContent !== label) text.textContent = label;
     button.classList.toggle("on", mode === "high");
+    button.setAttribute("aria-label", `Effects: ${label}`);
   }
   return mode;
 }
@@ -1323,6 +1332,10 @@ $("away-ok").addEventListener("click", () => $("modal").classList.add("hidden"))
 for (const button of document.querySelectorAll("nav button")) {
   button.addEventListener("click", () => activate(button.dataset.tab));
 }
+$("panel-menu")?.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-tab]");
+  if (button) activate(button.dataset.tab);
+});
 
 for (const button of document.querySelectorAll("[data-sub]")) {
   button.addEventListener("click", () => {
@@ -1408,7 +1421,11 @@ function fullscreenOn() {
 
 function syncFullscreen() {
   const button = $("btn-fullscreen");
-  if (button) button.textContent = fullscreenOn() ? "Exit" : "Full";
+  const label = fullscreenOn() ? "Exit" : "Full";
+  const text = $("fs-label");
+  if (text) text.textContent = label;
+  else if (button) button.textContent = label;
+  button?.setAttribute("aria-label", fullscreenOn() ? "Exit full screen" : "Full screen");
 }
 
 $("btn-fullscreen").addEventListener("click", async () => {
