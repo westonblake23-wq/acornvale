@@ -144,7 +144,7 @@ function applyWeaponMetrics(animHero) {
   animHero.bodyMetrics = { ...existing, tip };
 }
 
-function paintHero(ctx, hero, now, effects) {
+function paintHero(ctx, hero, now, effects, space) {
   const pose = hero.pose || "idle";
   const climbing = !!hero.onLadder && pose === "idle";
   const airborne = !hero.onGround && !hero.onLadder && pose === "idle";
@@ -173,6 +173,13 @@ function paintHero(ctx, hero, now, effects) {
     skillFxScale: skillFxScale(effects),
     weapon: heldDrawWeapon(hero),
   };
+  if (space) {
+    // CSS px of the playfield. The camera dead zone moves the hero off the 46%/58% default, so pass the real feet.
+    animHero.viewportW = space.w;
+    animHero.viewportH = space.h;
+    animHero.heroScreenX = feetX - space.camX;
+    animHero.heroScreenY = feetY - space.camY - (climbing ? 4 : 0);
+  }
   applyWeaponMetrics(animHero);
   animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
   HeroAnim.drawHeroAnim(ctx, animHero, pose, hero.poseAge || 0, hero.look);
@@ -789,8 +796,9 @@ function draw(ctx, snap, now, view, cam, dt) {
     plate(ctx, mob.x + mob.w / 2, mob.y - 28, mob.name, mob.elite ? "!" : "", mob.elite);
     bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
   }
+  const space = { w: view.w, h: view.h, camX: shot.x, camY: shot.y - drop };
   for (const hero of snap.others || []) {
-    paintHero(ctx, hero, now, snap.effects);
+    paintHero(ctx, hero, now, snap.effects, space);
     plate(ctx, hero.x + 13, heroTagY(hero), hero.name, rankLabel(hero), false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
@@ -804,7 +812,7 @@ function draw(ctx, snap, now, view, cam, dt) {
       ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, bubbleY + 9);
     }
   }
-  paintHero(ctx, self, now, snap.effects);
+  paintHero(ctx, self, now, snap.effects, space);
   if (snap.warpUntil > now) {
     const life = Math.max(0, (snap.warpUntil - now) / 700);
     ctx.save();
@@ -878,6 +886,7 @@ export function createStage(canvas, getSnapshot) {
     }
     const cssW = Math.max(1, rect.width);
     const cssH = Math.max(1, rect.height);
+    // Resize and orientation both change the canvas box, so the god-attack fit sees the new size next frame.
     if (Math.abs(cssW - view.w) >= 2) view.w = cssW;
     if (Math.abs(cssH - view.h) >= 2) view.h = cssH;
     renderState.viewW = view.w;

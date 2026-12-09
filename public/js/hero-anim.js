@@ -3,7 +3,7 @@
  * Dependency free. Works in the browser (window.HeroAnim) and in Node (module.exports).
  *
  * Main entry:
- *   drawHeroAnim(ctx, hero, poseName, poseAgeMs, look)
+ *   drawHeroAnim(ctx, hero, poseName, poseAgeMs, look, opts)
  *
  *   hero = {
  *     x, feetY,            // feet position in canvas px (REQUIRED)
@@ -477,8 +477,7 @@
   function inkStyle(ctx, w) { ctx.strokeStyle = INK; ctx.lineWidth = w || 1.3; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; }
   function fillInk(ctx, fill, w) { ctx.fillStyle = fill; ctx.fill(); inkStyle(ctx, w); ctx.stroke(); }
   function ell(ctx, x, y, rx, ry, fill, w) { ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); fillInk(ctx, fill, w); }
-  var effectsHigh = true;
-  function glow(ctx, fn) { ctx.save(); if (effectsHigh) ctx.globalCompositeOperation = 'lighter'; fn(); ctx.restore(); }
+  function glow(ctx, fn) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; fn(); ctx.restore(); }
   function star4(ctx, x, y, r, rot, color, a) {
     ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.globalAlpha = clamp01(a == null ? 1 : a); ctx.fillStyle = color;
     ctx.beginPath(); ctx.moveTo(0, -r);
@@ -1147,7 +1146,7 @@
   }
   // Thief god daggers, basic attack (REDESIGN): each "X" is two crisp crescent slash arcs (thick to thin, tapered sharp ends, hot #ff5a6e core fading to deep #8a0018,
   // thin dark edge). Each arc is drawn on as a quick downward sweep at the daggers, then released as a traveling slash WAVE that flies forward (+x of the hero, so it
-  // follows facing), growing a little, with afterimages, streaks and red sparks, ending in a small impact flash. Low: 2 volleys, no ghosts, fewer sparks.
+  // follows facing), growing a little, with afterimages, streaks and red sparks, ending in a small impact flash. Low: 2 volleys, 1 ghost, fewer sparks.
   var DG = { hot: '#ff5a6e', mid: '#d4102e', deep: '#8a0018', edge: '#2a0008', white: '#ffd9de' };
   // crescent slash: apex (leading edge) at (ax, ay), axis angle phi (direction the convex edge faces), arc radius R, half-span sp, thickness w; the visible part runs
   // from s0 to s1 (0 = upper end, 1 = lower end); a: alpha. Outer edge = leading edge, inner edge fades back; layers go from deep red to a hot thin core.
@@ -1192,7 +1191,7 @@
         var sc = 0.7 + 0.55 * e, R = 42 * sc, sp = 0.56, w = 6 * sc * (1 - 0.35 * seg(lt, 0.6, 1));
         var ax = o[0] + 8 + D * e, ay = o[1] + oy + (j ? -1 : 1) * 3 * (1 - e), al = seg(lt, 0, 0.06) * (1 - seg(lt, 0.7, 1));
         // afterimages: the same wave a little earlier along its path
-        var ng = low ? 0 : 2;   // Low: no slash ghosts
+        var ng = low ? 1 : 2;
         for (k = ng; k >= 1; k--) {
           var fe2 = Math.max(0, e - k * 0.075); if (fly <= 0) break;
           dgCrescent(ctx, o[0] + 8 + D * fe2, ay, phi, R * (1 - k * 0.06), sp, w * (1 - k * 0.2), 0, s1, al * (0.3 - k * 0.1));
@@ -1275,6 +1274,7 @@
     var cls = p.cls, pal = PAL[cls], u = p.u, Kk = p.K, pose = p.pose;
     var WPN = p.W || null, GODATK = pose === 'attack' && !!WPN && WPN.god;
     var FXK = pose === 'skill' ? (p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : GODATK ? (p.atkK > 0 ? p.atkK : p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : 1;
+    if (GODATK && p.vp) FXK = godFitScale(FXK, WPN.gkind || 'scythe', p.vp);
     ctx.save();
     if (layer === 'back' && WPN && WPN.tier === 5 && pose !== 'down') godAura(ctx, p);
     if (pose === 'attack' || pose === 'skill') {
@@ -2558,7 +2558,7 @@
   }
 
   /** drawHeroAnim(ctx, hero, poseName, poseAgeMs, look)  -  see header for the `hero` fields. */
-  function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look) {
+  function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look, opts) {
     hero = hero || {};
     var cls = normClass(hero.class || hero.cls), s = hero.scale || 1, f = hero.facing < 0 ? -1 : 1;
     var seed = hero.seed != null ? hero.seed | 0 : (hero.id != null || hero.name != null) ? hashStr(hero.id != null ? hero.id : hero.name) % 1000 : 0;
@@ -2568,10 +2568,10 @@
     var hp = toHeroPose(p0), p = fallbackParams(p0, hp, M);
     p.W = W;
     p.lowFx = hero.lowFx === true || hero.effectsLow === true || (typeof hero.effects === 'string' && hero.effects.toLowerCase() === 'low');   // skip afterimages and the aura shimmer
-    effectsHigh = !p.lowFx;
     if (W && W.tier >= 2 && (p.pose === 'attack' || p.pose === 'skill')) p.wfx = weaponTrail(poseName, Math.max(0, +poseAgeMs || 0), popts, M, cls, W, p);
     var gk2 = +hero.godAttackFxScale; p.atkK = (hero.godAttackFxScale != null && isFinite(gk2) && gk2 > 0) ? Math.min(gk2, 8) : undefined;
     var fk = +hero.skillFxScale; p.fxK = (hero.skillFxScale != null && isFinite(fk) && fk > 0) ? Math.min(fk, 8) : SKILL_FX_SCALE;
+    p.vp = readViewport(hero, opts);   // narrow-screen cap for the god signature basic attack (null = no cap, output unchanged)
     var ck = +hero.skillCutScale; p.cutK = (hero.skillCutScale != null && isFinite(ck) && ck > 0) ? Math.min(ck, 3) : 1 + (p.fxK - 1) * 0.25; // everything below is driven by the public pose object (+ weapon/cape extras)
     var x = hero.x || 0, fy = hero.feetY || 0;
     ctx.save();
@@ -2917,16 +2917,96 @@
     return n;
   }
 
-const CLASS_SWAP_AT_MS = Math.round(CLASS_SWAP_MS * CLASS_SWAP_AT);
+  // ---------------------------------------------------------------- NARROW-SCREEN CAP FOR GOD SIGNATURE BASIC ATTACKS
+  // The game passes the playfield size (hero.viewportW / viewportH, or opts.viewportW / viewportH of drawHeroAnim) in CSS px.
+  // With a viewport, the god basic attack's effect scale is min(requested, fit) where fit makes the attack's measured extents
+  // (forward, behind, up, down) fit the visible area around the hero with GOD_FIT_PAD px padding. Never scales up. No 1.2 floor.
+  // Projectile kinds (staff beam, bow light arrows) ignore the forward extent, so the shot stays big and may fly off-screen (Lakai's choice).
+  // Without a viewport nothing changes.
+  var GOD_FIT_PAD = 12, GOD_FIT_MIN_ABS = 0.25, GOD_FIT_HX = 0.46, GOD_FIT_HY = 0.58, GOD_FIT_ASPECT = 480 / 390;
+  // Measured extents of the whole god basic attack (effect + body + weapon), hero units at hero.scale 1, facing right, from the feet:
+  // [behind, forward, up, down] at effect scale K = 1 and K = 3 (linear in K). Measured on the real look.js body, alpha > 12.
+  var GOD_FIT_EXT = {
+    scythe:  { k1: [92, 90, 126, 52],  k3: [358, 205, 402, 191] },
+    staff:   { k1: [30, 320, 100, 24], k3: [78, 835, 156, 80] },
+    bow:     { k1: [30, 212, 64, 27],  k3: [170, 602, 145, 124] },
+    daggers: { k1: [27, 160, 57, 22],  k3: [27, 404, 107, 75] }
+  };
+  function vpNum(v) { if (v == null || typeof v === 'boolean' || typeof v === 'object') return null; var n = +v; return isFinite(n) ? n : null; }
+  function readViewport(hero, opts) {
+    var o = opts && typeof opts === 'object' ? opts : null, h = hero && typeof hero === 'object' ? hero : null;
+    function pick(key) { var n = h ? vpNum(h[key]) : null; if (n == null && o) n = vpNum(o[key]); return n; }
+    var vw = pick('viewportW'); if (vw == null || vw <= 0) return null;
+    var vh = pick('viewportH'); if (vh == null || vh <= 0) vh = vw * GOD_FIT_ASPECT;
+    var sx = pick('heroScreenX'); if (sx == null) sx = vw * GOD_FIT_HX;
+    var sy = pick('heroScreenY'); if (sy == null) sy = vh * GOD_FIT_HY;
+    var sc = h ? vpNum(h.scale) : null; if (sc == null || sc <= 0) sc = 1;
+    return { vw: vw, vh: vh, sx: sx, sy: sy, s: sc, f: h && h.facing < 0 ? -1 : 1 };
+  }
+  function godFitScale(req, kind, vp) {
+    var E = GOD_FIT_EXT[kind] || GOD_FIT_EXT.scythe, pad = GOD_FIT_PAD, i, lim = [vp.sx - pad, vp.vw - vp.sx - pad, vp.sy - pad, vp.vh - vp.sy - pad];
+    // lim: [screen-left room, screen-right room, up room, down room]. Facing left mirrors the horizontal extents.
+    var room = vp.f < 0 ? [lim[1], lim[0], lim[2], lim[3]] : lim;   // [behind, forward, up, down]
+    var fit = Infinity;
+    var proj = kind === 'staff' || kind === 'bow';   // projectile kinds: the forward shot (beam / light arrows) may fly off-screen, Lakai's choice
+    for (i = 0; i < 4; i++) {
+      if (i === 1 && proj) continue;
+      var b = (E.k3[i] - E.k1[i]) / 2, a = E.k1[i] - b, avail = room[i] / vp.s;   // extent(K) = a + b K  (hero units)
+      if (b <= 0) continue;
+      var k = (avail - a) / b;
+      if (k < fit) fit = k;
+    }
+    // No 1.2 floor (absolute safety minimum GOD_FIT_MIN_ABS only if the computed scale is not positive). Staff/bow skip the forward (index 1) direction.
+    var out = Math.min(req, fit);
+    if (!(out > 0)) out = Math.min(req, GOD_FIT_MIN_ABS);
+    return out;
+  }
+
+  const HeroAnimApi = {
+    drawHeroAnim: drawHeroAnim,
+    godAttackFitScale: function (requested, godKind, viewport) { var vp = readViewport(viewport || {}, viewport || {}); if (!vp || !(requested > 0)) return requested; return godFitScale(requested, GOD_FIT_EXT[godKind] ? godKind : 'scythe', vp); },
+    playLevelUp: playLevelUp,
+    playClassSwap: playClassSwap,
+    drawHeroFx: drawHeroFx,
+    LEVEL_UP_MS: LEVEL_UP_MS,
+    CLASS_SWAP_MS: CLASS_SWAP_MS,
+    CLASS_SWAP_AT_MS: Math.round(CLASS_SWAP_MS * CLASS_SWAP_AT),
+    BODY_METRICS: BODY_METRICS,
+    get SKILL_FX_SCALE() { return SKILL_FX_SCALE; },
+    setSkillFxScale: function (k) { k = +k; if (isFinite(k) && k > 0) SKILL_FX_SCALE = Math.min(k, 8); return SKILL_FX_SCALE; },
+    resolveBodyMetrics: resolveBodyMetrics,
+    resolveWeapon: function (hero) { hero = hero || {}; var w = resolveWeapon(hero, normClass(hero.class || hero.cls)); return w && w.pub; },
+    getWeaponTip: getWeaponTip,
+    weaponTier: weaponTier,
+    WEAPON_TIERS: TIER_NAMES.slice(1),
+    WEAPON_ELEMENTS: Object.keys(ELEMENTS),
+    getHeroPose: getHeroPose,
+    getPose: getPose,
+    applyBodyTransform: applyBodyTransform,
+    drawEffects: drawEffects,
+    drawBuiltinBody: drawBuiltinBody,
+    DURATIONS: DURATIONS,
+    ATTACK_MS: DURATIONS.attack,
+    SKILL_MS: DURATIONS.skill,
+    HIT_MS: DURATIONS.hit,
+    DOWN_MS: DURATIONS.down,
+    CLASSES: CLASSES,
+    SKILL_NAMES: SKILL_NAMES,
+    SKILLS: SKILLS
+  };
+
+const godAttackFitScale = HeroAnimApi.godAttackFitScale;
+const CLASS_SWAP_AT_MS = HeroAnimApi.CLASS_SWAP_AT_MS;
 
 function setSkillFxScale(k) {
-  k = +k;
-  if (isFinite(k) && k > 0) SKILL_FX_SCALE = Math.min(k, 8);
-  return SKILL_FX_SCALE;
+  return HeroAnimApi.setSkillFxScale(k);
 }
+
+globalThis.HeroAnim = HeroAnimApi;
 
 export {
   drawHeroAnim,
+  godAttackFitScale,
   playLevelUp,
   playClassSwap,
   drawHeroFx,

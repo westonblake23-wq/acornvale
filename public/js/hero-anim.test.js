@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { drawChibiLook, heroBody } from "./look.js";
 import * as HeroAnim from "./hero-anim.js";
-import { CLASS_SWAP_AT_MS, CLASSES, DURATIONS, SKILLS, drawHeroAnim, drawHeroFx, playClassSwap, playLevelUp } from "./hero-anim.js";
+import { CLASS_SWAP_AT_MS, CLASSES, DURATIONS, SKILLS, drawHeroAnim, drawHeroFx, godAttackFitScale, playClassSwap, playLevelUp } from "./hero-anim.js";
 
 function stubContext() {
   const grad = { addColorStop() {} };
@@ -74,6 +74,37 @@ test("god weapons draw and a hero with no weapon still draws", () => {
   const bare = { x: 40, feetY: 80, facing: 1, class: "Warrior", scale: 1, time: 1000, id: "bare", effects: "low" };
   bare.drawBody = heroBody(HeroAnim, "Warrior", "idle", 0, bare);
   drawHeroAnim(ctx, bare, "idle", 0, look);
+});
+
+test("god attacks keep the mage beam and archer volley off the forward edge only", () => {
+  const phone = { viewportW: 390, viewportH: 480, heroScreenX: 390 * 0.46, heroScreenY: 480 * 0.58, scale: 1, facing: 1 };
+  assert.equal(godAttackFitScale(3, "staff", phone), 3);
+  const bowRight = godAttackFitScale(3, "bow", phone);
+  assert.ok(bowRight > 2.9 && bowRight <= 3, `bow facing right ${bowRight}`);
+  assert.equal(godAttackFitScale(3, "bow", { ...phone, facing: -1 }), 3);
+  assert.ok(godAttackFitScale(3, "scythe", phone) < 2);
+  assert.ok(godAttackFitScale(3, "daggers", phone) < 2);
+  assert.equal(godAttackFitScale(3, "staff", {}), 3);
+  drawHeroAnim(stubContext(), {
+    x: 180,
+    feetY: 278,
+    facing: 1,
+    class: "Mage",
+    scale: 1,
+    time: 1000,
+    id: "mage-beam",
+    weapon: { id: "god-staff", tier: "god", element: "none" },
+    viewportW: 390,
+    viewportH: 480,
+    heroScreenX: 180,
+    heroScreenY: 278,
+    effects: "high",
+  }, "attack", 140, { skin: "#f5c9a0", hair: "#5a3a22", hairStyle: "short", eyes: "#2b1d16", outfit: "tunic", outfitColor: "#2980b9", body: "male" }, {
+    viewportW: 390,
+    viewportH: 480,
+    heroScreenX: 180,
+    heroScreenY: 278,
+  });
 });
 
 test("level-up and class-swap effects queue, draw, and expire", () => {
