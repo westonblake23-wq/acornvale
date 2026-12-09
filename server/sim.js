@@ -211,6 +211,7 @@ export function normalize(player) {
   player.cool ||= { swing: 0, skill: 0 };
   player.cool.slots ||= {};
   if (player.autoHunt == null) player.autoHunt = true;
+  player.autoSellLower = player.autoSellLower === true;
   ensureSocial(player);
   if (player.look) player.look = sanitizeLook(player.look);
   stampWeapons(player);
@@ -713,6 +714,29 @@ export function retargetDrop(template, table, classId, rng) {
   return null;
 }
 
+const RARITY_RANK = ["common", "fine", "rare"];
+
+/** Weapons compare tier. Other gear compares rarity. Same rank is not lower. */
+export function gradeRank(item) {
+  if (!item) return null;
+  if (item.tier && WEAPON_TIERS.includes(item.tier)) return WEAPON_TIERS.indexOf(item.tier);
+  const rarity = RARITY_RANK.indexOf(item.rarity || "common");
+  return rarity < 0 ? 0 : rarity;
+}
+
+/** True only when the bag item is gear, unlocked, and strictly below the equipped piece in that slot. */
+export function isLowerGrade(item, equipped) {
+  if (!item || !equipped || item.locked) return false;
+  if (!SLOTS.includes(item.slot) || item.slot !== equipped.slot) return false;
+  const next = gradeRank(item);
+  const have = gradeRank(equipped);
+  if (next == null || have == null) return false;
+  const itemTier = !!(item.tier && WEAPON_TIERS.includes(item.tier));
+  const equippedTier = !!(equipped.tier && WEAPON_TIERS.includes(equipped.tier));
+  if (itemTier !== equippedTier) return false;
+  return next < have;
+}
+
 /** Next lower native tier that has this class's weapon. God uses any of their weapons. */
 export function classWeaponForTier(classId, tier) {
   const start = Math.max(0, DROP_TIERS.indexOf(tier));
@@ -754,6 +778,13 @@ function giveDrop(player, derived, rng, emit, bonus = 0) {
   else if (roll < rareChance + fineChance) rarity = "fine";
   const tier = template.slot === "weapon" ? (forcedTier || rollWeaponTier(rng)) : undefined;
   const item = makeItem(template, rarity, rng, tier);
+  const equipped = player.equipment?.[item.slot];
+  if (player.autoSellLower && isLowerGrade(item, equipped)) {
+    const gold = sellValue(item);
+    player.gold += gold;
+    emit?.({ type: "autosell", name: item.name, gold, slot: item.slot });
+    return;
+  }
   if (item.tier === "god") {
     emit?.({ type: "god", name: item.name, tier: item.tier, weaponId: item.weaponId, who: player.name });
   }
@@ -947,6 +978,10 @@ export function applyOffline(player, now, rng = Math.random) {
     } else if (event.type === "god") {
       summary.gods = summary.gods || [];
       summary.gods.push(event.name);
+    } else if (event.type === "autosell") {
+      summary.autoSold = summary.autoSold || { count: 0, gold: 0 };
+      summary.autoSold.count += 1;
+      summary.autoSold.gold += event.gold;
     } else if (event.type === "overflow" || event.type === "loot") {
       if (event.type === "overflow") summary.gold += event.gold;
       summary.itemCount += 1;
@@ -1265,10 +1300,44 @@ export function sell(player, uid) {
   }
   const index = player.inventory.findIndex((item) => item.uid === uid);
   if (index < 0) return fail("You don't have that.");
+  if (player.inventory[index].locked) return fail("That item is locked.");
   const [item] = player.inventory.splice(index, 1);
   const gold = sellValue(item);
   player.gold += gold;
   return ok({ gold });
+}
+
+export function setAutoSell(player, on) {
+  player.autoSellLower = on === true;
+  return ok();
+}
+
+export function toggleLock(player, uid) {
+  const worn = SLOTS.map((slot) => player.equipment[slot]).find((item) => item?.uid === uid);
+  const carried = player.inventory.find((item) => item.uid === uid);
+  const item = worn || carried;
+  if (!item) return fail("You don't have that.");
+  item.locked = !item.locked;
+  return ok({ locked: !!item.locked });
+}
+
+export function sellLowerGrade(player) {
+  const keep = [];
+  let count = 0;
+  let gold = 0;
+  for (const item of player.inventory) {
+    const equipped = SLOTS.includes(item?.slot) ? player.equipment[item.slot] : null;
+    if (isLowerGrade(item, equipped)) {
+      gold += sellValue(item);
+      count += 1;
+    } else {
+      keep.push(item);
+    }
+  }
+  if (!count) return fail("Nothing lower grade to sell.");
+  player.inventory = keep;
+  player.gold += gold;
+  return ok({ sold: { count, gold, source: "button" } });
 }
 
 function shopFor(player) {
@@ -1329,6 +1398,7 @@ export function viewPlayer(player, presence = null) {
     retrainCost: player.classId ? 50 * player.level : 0,
     tip: player.classId ? CLASSES[player.classId].tip : "",
     autoHunt: player.autoHunt !== false,
+    autoSellLower: player.autoSellLower === true,
     look: player.classId ? resolveLook(player) : null,
     lookChosen: !!player.look,
     social: socialView(player, presence),

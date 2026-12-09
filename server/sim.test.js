@@ -29,6 +29,10 @@ import {
   retargetDrop,
   classWeaponForTier,
   itemFitsClass,
+  isLowerGrade,
+  sellLowerGrade,
+  setAutoSell,
+  toggleLock,
   sell,
   tick,
   travel,
@@ -479,4 +483,78 @@ test("friends can be requested, accepted, and visited when the grove allows it",
   assert.equal(finishAnswer(briar, cedar, false).declined, true);
   assert.equal(briar.social.incoming.length, 0);
   assert.equal(cedar.social.outgoing.length, 0);
+});
+
+test("lower grade gear sells for its price and keeps the rest of the save", () => {
+  const player = hero("warrior", "Smith");
+  const steady = () => 0.2;
+  const mid = makeItem(ITEM_BY_ID.get("training-blade"), "common", steady, "mid");
+  const starter = makeItem(ITEM_BY_ID.get("training-blade"), "common", steady, "starter");
+  const epic = makeItem(ITEM_BY_ID.get("training-blade"), "common", steady, "epic");
+  const same = makeItem(ITEM_BY_ID.get("training-blade"), "common", steady, "mid");
+  const cap = makeItem(ITEM_BY_ID.get("clover-cap"), "common", steady);
+  const fineCap = makeItem(ITEM_BY_ID.get("clover-cap"), "fine", steady);
+  mid.uid = "mid";
+  starter.uid = "starter";
+  epic.uid = "epic";
+  same.uid = "same";
+  cap.uid = "cap";
+  fineCap.uid = "fine-cap";
+  const tonic = { uid: "tonic", name: "Tonic", slot: "potion", rarity: "common", price: 10, locked: false };
+  player.inventory.push(mid);
+  assert.equal(equip(player, mid.uid).ok, true);
+  player.inventory.push(starter, epic, same, cap, tonic);
+  same.locked = false;
+  const locked = makeItem(ITEM_BY_ID.get("training-blade"), "common", steady, "starter");
+  locked.uid = "locked";
+  locked.locked = true;
+  player.inventory.push(locked);
+  const keptIds = new Set([epic.uid, same.uid, cap.uid, tonic.uid, locked.uid]);
+  const goldBefore = player.gold;
+  const levelBefore = player.level;
+  assert.equal(setAutoSell(player, false).ok, true);
+  assert.equal(player.autoSellLower, false);
+  const sold = sellLowerGrade(player);
+  assert.equal(sold.ok, true);
+  assert.equal(sold.sold.count, 1);
+  assert.equal(sold.sold.source, "button");
+  assert.ok(sold.sold.gold > 0);
+  assert.equal(player.gold, goldBefore + sold.sold.gold);
+  assert.equal(player.level, levelBefore);
+  assert.equal(player.equipment.weapon.uid, mid.uid);
+  assert.deepEqual(player.inventory.map((item) => item.uid).sort(), [...keptIds].sort());
+  assert.equal(sell(player, locked.uid).ok, false);
+
+  player.inventory.push(fineCap);
+  assert.equal(equip(player, fineCap.uid).ok, true);
+  const hats = sellLowerGrade(player);
+  assert.equal(hats.ok, true);
+  assert.equal(hats.sold.count, 1);
+  assert.equal(player.inventory.some((item) => item.uid === cap.uid), false);
+  assert.equal(player.equipment.hat.uid, fineCap.uid);
+  assert.equal(isLowerGrade(cap, fineCap), true);
+  assert.equal(isLowerGrade(fineCap, fineCap), false);
+  assert.equal(isLowerGrade(cap, null), false);
+
+  const again = sellLowerGrade(player);
+  assert.equal(again.ok, false);
+  assert.equal(player.gold >= goldBefore, true);
+
+  const startGold = player.gold;
+  const pack = player.inventory.length;
+  player.autoSellLower = true;
+  const scripted = [0, 0, 0.5, 0.5];
+  let cursor = 0;
+  rewardKill(player, { name: "Puff", xp: 1, gold: 1 }, () => scripted[cursor++] ?? 0.99, () => {});
+  assert.equal(player.inventory.length, pack);
+  assert.ok(player.gold > startGold);
+
+  const saved = JSON.parse(JSON.stringify(player));
+  delete saved.autoSellLower;
+  normalize(saved);
+  assert.equal(saved.autoSellLower, false);
+  assert.equal(saved.inventory.length, player.inventory.length);
+  assert.equal(saved.equipment.weapon.uid, mid.uid);
+  assert.equal(toggleLock(player, locked.uid).ok, true);
+  assert.equal(player.inventory.find((item) => item.uid === locked.uid).locked, false);
 });

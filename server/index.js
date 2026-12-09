@@ -22,6 +22,9 @@ import {
   leaderboard,
   retrain,
   sell,
+  sellLowerGrade,
+  setAutoSell,
+  toggleLock,
   travel,
   unequip,
   upgradeSkill,
@@ -322,7 +325,9 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const result = fn(player);
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     player._dirty = true;
-    send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
+    const message = { t: "full", player: present(player), board: boardFor(player.nameKey) };
+    if (result.sold) message.sold = result.sold;
+    send(ws, message);
     store.markDirty();
   }
 
@@ -552,6 +557,9 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "effect") return act(ws, (player) => toggleLoadout(player, cleanId(msg.id) || ""));
     if (msg.t === "buy") return act(ws, (player) => buy(player, cleanId(msg.id) || ""));
     if (msg.t === "sell") return act(ws, (player) => sell(player, cleanId(msg.uid) || ""));
+    if (msg.t === "sell-lower") return act(ws, (player) => sellLowerGrade(player));
+    if (msg.t === "autosell") return act(ws, (player) => setAutoSell(player, msg.on === true));
+    if (msg.t === "lock") return act(ws, (player) => toggleLock(player, cleanId(msg.uid) || ""));
     if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));
     if (msg.t === "unequip") return act(ws, (player) => unequip(player, typeof msg.slot === "string" ? msg.slot : ""));
     if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));

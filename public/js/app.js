@@ -204,6 +204,31 @@ function zoneOf(id) {
   return S.catalog?.zones.find((row) => row.id === id) || null;
 }
 
+let autoSoldBatch = null;
+
+function noteAutoSold(count, gold, source) {
+  const n = Math.max(0, Math.floor(Number(count) || 0));
+  const paid = Math.max(0, Math.floor(Number(gold) || 0));
+  if (!n || paid < 0) return;
+  const noun = n === 1 ? "item" : "items";
+  toast(`Auto-sold ${n} ${noun} +${paid} gold`);
+  window.dispatchEvent(new CustomEvent("acorn:auto-sold", {
+    detail: { count: n, gold: paid, source: source === "button" ? "button" : "auto" },
+  }));
+}
+
+function queueAutoSold(gold) {
+  if (!autoSoldBatch) autoSoldBatch = { count: 0, gold: 0, timer: null };
+  autoSoldBatch.count += 1;
+  autoSoldBatch.gold += Math.max(0, Math.floor(Number(gold) || 0));
+  clearTimeout(autoSoldBatch.timer);
+  autoSoldBatch.timer = setTimeout(() => {
+    const batch = autoSoldBatch;
+    autoSoldBatch = null;
+    noteAutoSold(batch.count, batch.gold, "auto");
+  }, 500);
+}
+
 function toast(message) {
   if (!message) return;
   const node = el("div", { class: "toast", text: message });
@@ -348,6 +373,8 @@ function pushEvent(event) {
     });
   } else if (event.type === "loot") {
     pushLine(`Found ${event.name}`);
+  } else if (event.type === "autosell") {
+    queueAutoSold(event.gold || 0);
   } else if (event.type === "overflow") {
     pushLine(`${event.name} sold for ${event.gold} gleams`);
   } else if (event.type === "level") {
@@ -634,13 +661,37 @@ function clientWeapon(item) {
 
 let bagFocus = null;
 
+const GRADE_TIER = ["starter", "mid", "rare", "epic", "god"];
+const GRADE_RARITY = ["common", "fine", "rare"];
+
+function clientLowerGrade(item, equipped) {
+  if (!item || !equipped || item.locked) return false;
+  if (!item.slot || item.slot !== equipped.slot) return false;
+  const tiered = (piece) => piece.tier && GRADE_TIER.includes(piece.tier);
+  if (tiered(item) !== tiered(equipped)) return false;
+  const rank = (piece) => (tiered(piece) ? GRADE_TIER.indexOf(piece.tier) : Math.max(0, GRADE_RARITY.indexOf(piece.rarity || "common")));
+  return rank(item) < rank(equipped);
+}
+
+function previewSellLower(me) {
+  let count = 0;
+  let gold = 0;
+  for (const item of me.inventory || []) {
+    const equipped = me.equipment?.[item.slot];
+    if (!clientLowerGrade(item, equipped)) continue;
+    count += 1;
+    gold += sellPrice(item);
+  }
+  return { count, gold };
+}
+
 function itemTile(item, slotLabel, onTap) {
   return el("button", {
     type: "button",
-    class: `item-tile${item ? ` rarity-${item.rarity}` : ""}${item?.tier ? ` tier-${item.tier}` : ""}`,
+    class: `item-tile${item ? ` rarity-${item.rarity}` : ""}${item?.tier ? ` tier-${item.tier}` : ""}${item?.locked ? " locked" : ""}`,
     onclick: onTap,
   },
-  el("b", { class: item ? `rarity-${item.rarity}` : "", text: item ? item.name : "Empty" }),
+  el("b", { class: item ? `rarity-${item.rarity}` : "", text: item ? `${item.locked ? "🔒 " : ""}${item.name}` : "Empty" }),
   item?.tier ? el("span", { class: `tier-label tier-${item.tier}`, text: item.tier }) : null,
   el("span", { text: slotLabel }),
   );
@@ -690,7 +741,13 @@ function renderBag() {
               text: "Unequip",
               onclick: () => { const slot = focused.slot; bagFocus = null; send({ t: "unequip", slot }); },
             }),
-          bagFocus?.uid
+          el("button", {
+            type: "button",
+            class: "ghost",
+            text: focused.locked ? "Unlock" : "Lock",
+            onclick: () => send({ t: "lock", uid: focused.uid }),
+          }),
+          bagFocus?.uid && !focused.locked
             ? el("button", {
               type: "button",
               class: "ghost",
@@ -705,7 +762,31 @@ function renderBag() {
     detail.classList.add("hidden");
     if (!shopOpen) gear.classList.remove("hidden");
   }
+  const lower = previewSellLower(me);
   fill(gear, [
+    el("div", { class: "sell-bar" },
+      el("button", {
+        type: "button",
+        class: `ghost slim autosell-toggle${me.autoSellLower ? " on" : ""}`,
+        text: me.autoSellLower ? "Auto-sell lower grade: On" : "Auto-sell lower grade: Off",
+        onclick: () => send({ t: "autosell", on: !me.autoSellLower }),
+      }),
+      el("button", {
+        type: "button",
+        class: "ghost slim",
+        text: lower.count ? `Sell lower grade · ${lower.count}` : "Sell lower grade",
+        onclick: () => {
+          const preview = previewSellLower(S.me || me);
+          if (!preview.count) {
+            toast("Nothing lower grade to sell.");
+            return;
+          }
+          const noun = preview.count === 1 ? "item" : "items";
+          if (!confirm(`Sell ${preview.count} lower-grade ${noun} for ${preview.gold} gold?`)) return;
+          send({ t: "sell-lower" });
+        },
+      }),
+    ),
     el("h3", { text: "Equipped" }),
     el("div", { class: "item-grid" },
       ...(S.catalog?.slots || []).map((slot) => {
@@ -1149,6 +1230,7 @@ function onWelcome(msg) {
   pushLine("Your hero stretches, ready for the grove.");
   sendInput(true);
   if (msg.offline) showAway(msg.offline);
+  if (msg.offline?.autoSold?.count) noteAutoSold(msg.offline.autoSold.count, msg.offline.autoSold.gold, "auto");
 }
 
 function onMessage(msg) {
@@ -1157,6 +1239,7 @@ function onMessage(msg) {
     const firstPath = !S.me?.classId && msg.player.classId && !msg.player.lookChosen;
     const editing = S.lookOpen;
     applyFull(msg.player);
+    if (msg.sold?.count) noteAutoSold(msg.sold.count, msg.sold.gold, msg.sold.source || "button");
     if (msg.board) renderBoard(msg.board);
     for (const button of $("job-grid").querySelectorAll("button")) button.disabled = false;
     if (firstPath) {
