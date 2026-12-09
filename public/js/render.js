@@ -552,7 +552,9 @@ function drawScenery(ctx, zone, map, now, low) {
     return;
   }
   if (id === "clover" || id === "orchard") {
-    for (const tree of [180, 860, 1500, 2100]) {
+    const trees = [];
+    for (let tree = 180; tree < map.w - 160; tree += 720) trees.push(tree);
+    for (const tree of trees) {
       ctx.fillStyle = id === "orchard" ? "#6b442c" : "#8a5a4a";
       ctx.fillRect(tree, 430, 10, 56);
       ctx.fillStyle = id === "orchard" ? "#3f8f45" : "#ff9eb8";
@@ -570,7 +572,9 @@ function drawScenery(ctx, zone, map, now, low) {
   ctx.fill();
   ink(ctx, 2);
   if (id === "orchard" || id === "spire" || id === "hollow") {
-    for (const lx of [300, 1100, 1900]) {
+    const lanterns = [];
+    for (let lx = 300; lx < map.w - 160; lx += 900) lanterns.push(lx);
+    for (const lx of lanterns) {
       ctx.fillStyle = "#ffd56a";
       ctx.beginPath();
       ctx.arc(lx, 300, 8, 0, Math.PI * 2);

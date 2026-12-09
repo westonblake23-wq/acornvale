@@ -1,4 +1,4 @@
-/** Wide side-view groves: layered platforms, ladders, gaps. */
+/** Wide side-view groves. Combat maps are 3600px; the Guild Hall stays 720. */
 
 function plat(x, y, w) {
   return { x, y, w, h: 18 };
@@ -8,33 +8,81 @@ function rope(x, y, h) {
   return { x, y, w: 16, h };
 }
 
-function grove({ shift = 0, spawnFeet, bossFeet, bossX, spawns, portals = [] }) {
+export const COMBAT_WORLD_W = 3600;
+
+/** Upper platforms are about twice as long as the old 210–300px shelves. */
+const SHELVES = [
+  plat(120, 372, 640),
+  plat(360, 230, 480),
+  plat(980, 332, 640),
+  plat(1720, 360, 540),
+  plat(1680, 188, 620),
+  plat(2396, 176, 520),
+  plat(2500, 286, 640),
+  plat(3220, 340, 320),
+];
+
+const LADDERS = [
+  rope(280, 372, 114),
+  rope(520, 230, 142),
+  rope(1200, 332, 154),
+  rope(1900, 188, 172),
+  rope(2700, 286, 200),
+  rope(3340, 340, 146),
+];
+
+// Live fights use these points. Offline progress still fights one grove monster
+// at a time in sim.js, so more spawns do not multiply idle gold or XP.
+const SPAWN_POINTS = [
+  { x: 200, feet: 486 },
+  { x: 700, feet: 486 },
+  { x: 1200, feet: 486 },
+  { x: 1600, feet: 486 },
+  { x: 250, feet: 372 },
+  { x: 450, feet: 372 },
+  { x: 680, feet: 372 },
+  { x: 450, feet: 230 },
+  { x: 720, feet: 230 },
+  { x: 1100, feet: 332 },
+  { x: 1280, feet: 332 },
+  { x: 1450, feet: 332 },
+  { x: 1580, feet: 332 },
+  { x: 1850, feet: 360 },
+  { x: 2050, feet: 360 },
+  { x: 1780, feet: 188 },
+  { x: 2000, feet: 188 },
+  { x: 2200, feet: 188 },
+  { x: 2500, feet: 176 },
+  { x: 2750, feet: 176 },
+  { x: 2620, feet: 286 },
+  { x: 2900, feet: 286 },
+  { x: 3320, feet: 340 },
+  { x: 3460, feet: 340 },
+];
+
+function shifted(x, shift, span) {
+  return Math.max(16, Math.min(COMBAT_WORLD_W - span - 16, x + shift));
+}
+
+function grove({ shift = 0, bossFeet, bossX, kinds, portals = [] }) {
   const platforms = [
-    plat(0, 486, 2400),
-    plat(160, 372, 250),
-    plat(690, 332, 300),
-    plat(1140, 360, 230),
-    plat(1540, 286, 280),
-    plat(1960, 340, 240),
-    plat(360, 230, 210),
-    plat(920, 188, 250),
-    plat(1480, 176, 230),
-  ].map((platform) => ({ ...platform, x: platform.x + shift }));
-  const ladders = [
-    rope(250, 372, 114),
-    rope(780, 332, 154),
-    rope(1150, 188, 172),
-    rope(1620, 286, 200),
-    rope(386, 230, 142),
-  ].map((ladder) => ({ ...ladder, x: ladder.x + shift }));
+    plat(0, 486, COMBAT_WORLD_W),
+    ...SHELVES.map((platform) => plat(shifted(platform.x, shift, platform.w), platform.y, platform.w)),
+  ];
+  const ladders = LADDERS.map((ladder) => ({ ...ladder, x: shifted(ladder.x, shift, ladder.w) }));
+  const spawns = SPAWN_POINTS.map((point, index) => ({
+    kind: kinds[index % kinds.length],
+    x: shifted(point.x, shift, 28),
+    feet: point.feet,
+  }));
   return {
-    w: 2400,
+    w: COMBAT_WORLD_W,
     h: 560,
     platforms,
     ladders,
-    spawn: { x: 36 + shift, y: spawnFeet - 40 },
-    boss: { x: bossX + shift, feet: bossFeet },
-    spawns: spawns.map((spawn) => ({ ...spawn, x: spawn.x + shift })),
+    spawn: { x: 36 + shift, y: 446 },
+    boss: { x: shifted(bossX, shift, 40), feet: bossFeet },
+    spawns,
     portals,
   };
 }
@@ -55,86 +103,138 @@ function hall() {
 export const MAPS = {
   guild: hall(),
   clover: grove({
-    spawnFeet: 486,
-    bossX: 760,
+    bossX: 1200,
     bossFeet: 332,
     portals: [],
-    spawns: [
-      { kind: "puffhopper", x: 120, feet: 486 },
-      { kind: "shrinepup", x: 280, feet: 486 },
-      { kind: "petalbit", x: 220, feet: 372 },
-      { kind: "blossombee", x: 430, feet: 230 },
-      { kind: "puffhopper", x: 760, feet: 332 },
-      { kind: "petalbit", x: 980, feet: 486 },
-      { kind: "blossombee", x: 1280, feet: 360 },
-      { kind: "shrinepup", x: 1900, feet: 486 },
-    ],
+    kinds: ["puffhopper", "shrinepup", "petalbit", "blossombee"],
   }),
   orchard: grove({
     shift: 20,
-    spawnFeet: 486,
-    bossX: 980,
+    bossX: 1900,
     bossFeet: 188,
-    spawns: [
-      { kind: "pipkin", x: 140, feet: 486 },
-      { kind: "twigling", x: 320, feet: 486 },
-      { kind: "bounceapple", x: 240, feet: 372 },
-      { kind: "lanternwisp", x: 480, feet: 230 },
-      { kind: "pipkin", x: 820, feet: 332 },
-      { kind: "lanternwisp", x: 1100, feet: 360 },
-      { kind: "bounceapple", x: 1500, feet: 486 },
-      { kind: "twigling", x: 2000, feet: 340 },
-    ],
+    kinds: ["pipkin", "twigling", "bounceapple", "lanternwisp"],
   }),
   hollow: grove({
     shift: -10,
-    spawnFeet: 486,
-    bossX: 1600,
+    bossX: 2700,
     bossFeet: 286,
-    spawns: [
-      { kind: "coalgrin", x: 150, feet: 486 },
-      { kind: "ashmite", x: 340, feet: 486 },
-      { kind: "hopcinder", x: 210, feet: 372 },
-      { kind: "emberbat", x: 450, feet: 230 },
-      { kind: "coalgrin", x: 860, feet: 332 },
-      { kind: "emberbat", x: 1240, feet: 360 },
-      { kind: "hopcinder", x: 1500, feet: 486 },
-      { kind: "ashmite", x: 2050, feet: 486 },
-    ],
+    kinds: ["coalgrin", "ashmite", "hopcinder", "emberbat"],
   }),
   glass: grove({
     shift: 30,
-    spawnFeet: 486,
-    bossX: 1000,
+    bossX: 1800,
     bossFeet: 188,
-    spawns: [
-      { kind: "shardpip", x: 130, feet: 486 },
-      { kind: "bellmarsh", x: 300, feet: 486 },
-      { kind: "skipflake", x: 230, feet: 372 },
-      { kind: "frostmoth", x: 460, feet: 230 },
-      { kind: "shardpip", x: 800, feet: 332 },
-      { kind: "frostmoth", x: 1220, feet: 360 },
-      { kind: "skipflake", x: 1680, feet: 286 },
-      { kind: "bellmarsh", x: 1980, feet: 486 },
-    ],
+    kinds: ["shardpip", "bellmarsh", "skipflake", "frostmoth"],
   }),
   spire: grove({
-    shift: 0,
-    spawnFeet: 486,
-    bossX: 1560,
+    bossX: 2600,
     bossFeet: 176,
-    spawns: [
-      { kind: "moonmite", x: 160, feet: 486 },
-      { kind: "nightbell", x: 330, feet: 486 },
-      { kind: "starhopper", x: 240, feet: 372 },
-      { kind: "glimwraith", x: 470, feet: 230 },
-      { kind: "moonmite", x: 840, feet: 332 },
-      { kind: "glimwraith", x: 1200, feet: 360 },
-      { kind: "starhopper", x: 1700, feet: 286 },
-      { kind: "nightbell", x: 2050, feet: 486 },
-    ],
+    kinds: ["moonmite", "nightbell", "starhopper", "glimwraith"],
   }),
 };
+
+export const WORLD_NAMES = {
+  guild: "The Guild Hall",
+  clover: "Clover Crossing",
+  orchard: "Lantern Orchard",
+  hollow: "Ember Hollow",
+  glass: "Glassmarsh",
+  spire: "Moonspire",
+};
+
+const PARALLAX = [
+  { id: "sky", space: "viewport", factor: 0, note: "Vertical gradient locked to the screen." },
+  { id: "clouds", space: "viewport", factor: 0, note: "A few clouds drawn in screen space. The Guild Hall has none." },
+  { id: "petals", space: "viewport", factor: 0, note: "Weather bits in screen space. The Guild Hall has none." },
+  { id: "scenery", space: "world", factor: 1, note: "Trees, the gate, and lanterns scroll one to one with the ground." },
+  { id: "platforms", space: "world", factor: 1, note: "The slabs the hero stands on." },
+];
+
+export function worldLayouts() {
+  return Object.entries(MAPS).map(([id, map]) => ({
+    id,
+    name: WORLD_NAMES[id] || id,
+    width: map.w,
+    height: map.h,
+    groundY: 486,
+    groundHeight: 18,
+    camera: {
+      viewportWidth: 390,
+      viewportHeight: 480,
+      anchorX: 0.46,
+      anchorY: 0.58,
+      note: "Phone playfield. The camera keeps the hero near 46% across and 58% down the view.",
+    },
+    platforms: map.platforms.map((platform) => ({
+      x: platform.x,
+      y: platform.y,
+      width: platform.w,
+      height: platform.h,
+    })),
+    ladders: map.ladders.map((ladder) => ({
+      x: ladder.x,
+      y: ladder.y,
+      width: ladder.w,
+      height: ladder.h,
+    })),
+    portals: (map.portals || []).map((portal) => ({
+      id: portal.id,
+      x: portal.x,
+      y: portal.y,
+      width: portal.w,
+      height: portal.h,
+      to: portal.to,
+      label: portal.label,
+    })),
+    spawns: (map.spawns || []).map((spawn) => ({ kind: spawn.kind, x: spawn.x, feet: spawn.feet })),
+    parallax: PARALLAX,
+  }));
+}
+
+function platformCovers(platform, x, feet) {
+  return x >= platform.x - 8 && x <= platform.x + platform.w + 8 && Math.abs(platform.y - feet) <= 8;
+}
+
+export function mapLinks(map) {
+  const ladders = map.ladders.map((ladder) => {
+    const x = ladder.x + ladder.w / 2;
+    const top = map.platforms.findIndex((platform) => platformCovers(platform, x, ladder.y));
+    const bottom = map.platforms.findIndex((platform) => platformCovers(platform, x, ladder.y + ladder.h));
+    return { top, bottom };
+  });
+  const seen = new Set([0]);
+  const pending = [0];
+  while (pending.length) {
+    const index = pending.pop();
+    for (const link of ladders) {
+      const next = link.bottom === index ? link.top : link.top === index ? link.bottom : -1;
+      if (next >= 0 && !seen.has(next)) {
+        seen.add(next);
+        pending.push(next);
+      }
+    }
+    for (let other = 0; other < map.platforms.length; other += 1) {
+      if (seen.has(other)) continue;
+      const a = map.platforms[index];
+      const b = map.platforms[other];
+      if (Math.abs(a.y - b.y) > 30) continue;
+      const gap = a.x + a.w < b.x ? b.x - (a.x + a.w) : b.x + b.w < a.x ? a.x - (b.x + b.w) : 0;
+      if (gap >= 0 && gap < 120) {
+        seen.add(other);
+        pending.push(other);
+      }
+    }
+  }
+  const spawnsOnGround = (map.spawns || []).every((spawn) => map.platforms.some((platform) => platformCovers(platform, spawn.x, spawn.feet)));
+  const bossOnGround = !map.boss || map.platforms.some((platform) => platformCovers(platform, map.boss.x, map.boss.feet));
+  return {
+    ladders,
+    reachable: seen.size,
+    platforms: map.platforms.length,
+    spawnsOnGround,
+    bossOnGround,
+  };
+}
 
 export function publicMaps() {
   const out = {};

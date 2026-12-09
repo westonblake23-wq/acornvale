@@ -48,7 +48,7 @@ test("a hero lands on the grove and can jump", () => {
 test("climbing a rope leaves the hero standing on the platform above", () => {
   const map = MAPS.clover;
   const body = {
-    x: 242, y: 446, vx: 0, vy: 0, w: 26, h: 40, facing: 1,
+    x: 276, y: 446, vx: 0, vy: 0, w: 26, h: 40, facing: 1,
     onGround: true, onLadder: false, dropUntil: 0,
   };
   let stood = false;

@@ -1,0 +1,1390 @@
+[
+  {
+    "id": "guild",
+    "name": "The Guild Hall",
+    "width": 720,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 720,
+        "height": 18
+      }
+    ],
+    "ladders": [],
+    "portals": [
+      {
+        "id": "out",
+        "x": 16,
+        "y": 392,
+        "width": 58,
+        "height": 94,
+        "to": "clover",
+        "label": "Way out"
+      }
+    ],
+    "spawns": [],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  },
+  {
+    "id": "clover",
+    "name": "Clover Crossing",
+    "width": 3600,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 3600,
+        "height": 18
+      },
+      {
+        "x": 120,
+        "y": 372,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 360,
+        "y": 230,
+        "width": 480,
+        "height": 18
+      },
+      {
+        "x": 980,
+        "y": 332,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 1720,
+        "y": 360,
+        "width": 540,
+        "height": 18
+      },
+      {
+        "x": 1680,
+        "y": 188,
+        "width": 620,
+        "height": 18
+      },
+      {
+        "x": 2396,
+        "y": 176,
+        "width": 520,
+        "height": 18
+      },
+      {
+        "x": 2500,
+        "y": 286,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 3220,
+        "y": 340,
+        "width": 320,
+        "height": 18
+      }
+    ],
+    "ladders": [
+      {
+        "x": 280,
+        "y": 372,
+        "width": 16,
+        "height": 114
+      },
+      {
+        "x": 520,
+        "y": 230,
+        "width": 16,
+        "height": 142
+      },
+      {
+        "x": 1200,
+        "y": 332,
+        "width": 16,
+        "height": 154
+      },
+      {
+        "x": 1900,
+        "y": 188,
+        "width": 16,
+        "height": 172
+      },
+      {
+        "x": 2700,
+        "y": 286,
+        "width": 16,
+        "height": 200
+      },
+      {
+        "x": 3340,
+        "y": 340,
+        "width": 16,
+        "height": 146
+      }
+    ],
+    "portals": [],
+    "spawns": [
+      {
+        "kind": "puffhopper",
+        "x": 200,
+        "feet": 486
+      },
+      {
+        "kind": "shrinepup",
+        "x": 700,
+        "feet": 486
+      },
+      {
+        "kind": "petalbit",
+        "x": 1200,
+        "feet": 486
+      },
+      {
+        "kind": "blossombee",
+        "x": 1600,
+        "feet": 486
+      },
+      {
+        "kind": "puffhopper",
+        "x": 250,
+        "feet": 372
+      },
+      {
+        "kind": "shrinepup",
+        "x": 450,
+        "feet": 372
+      },
+      {
+        "kind": "petalbit",
+        "x": 680,
+        "feet": 372
+      },
+      {
+        "kind": "blossombee",
+        "x": 450,
+        "feet": 230
+      },
+      {
+        "kind": "puffhopper",
+        "x": 720,
+        "feet": 230
+      },
+      {
+        "kind": "shrinepup",
+        "x": 1100,
+        "feet": 332
+      },
+      {
+        "kind": "petalbit",
+        "x": 1280,
+        "feet": 332
+      },
+      {
+        "kind": "blossombee",
+        "x": 1450,
+        "feet": 332
+      },
+      {
+        "kind": "puffhopper",
+        "x": 1580,
+        "feet": 332
+      },
+      {
+        "kind": "shrinepup",
+        "x": 1850,
+        "feet": 360
+      },
+      {
+        "kind": "petalbit",
+        "x": 2050,
+        "feet": 360
+      },
+      {
+        "kind": "blossombee",
+        "x": 1780,
+        "feet": 188
+      },
+      {
+        "kind": "puffhopper",
+        "x": 2000,
+        "feet": 188
+      },
+      {
+        "kind": "shrinepup",
+        "x": 2200,
+        "feet": 188
+      },
+      {
+        "kind": "petalbit",
+        "x": 2500,
+        "feet": 176
+      },
+      {
+        "kind": "blossombee",
+        "x": 2750,
+        "feet": 176
+      },
+      {
+        "kind": "puffhopper",
+        "x": 2620,
+        "feet": 286
+      },
+      {
+        "kind": "shrinepup",
+        "x": 2900,
+        "feet": 286
+      },
+      {
+        "kind": "petalbit",
+        "x": 3320,
+        "feet": 340
+      },
+      {
+        "kind": "blossombee",
+        "x": 3460,
+        "feet": 340
+      }
+    ],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  },
+  {
+    "id": "orchard",
+    "name": "Lantern Orchard",
+    "width": 3600,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 3600,
+        "height": 18
+      },
+      {
+        "x": 140,
+        "y": 372,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 380,
+        "y": 230,
+        "width": 480,
+        "height": 18
+      },
+      {
+        "x": 1000,
+        "y": 332,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 1740,
+        "y": 360,
+        "width": 540,
+        "height": 18
+      },
+      {
+        "x": 1700,
+        "y": 188,
+        "width": 620,
+        "height": 18
+      },
+      {
+        "x": 2416,
+        "y": 176,
+        "width": 520,
+        "height": 18
+      },
+      {
+        "x": 2520,
+        "y": 286,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 3240,
+        "y": 340,
+        "width": 320,
+        "height": 18
+      }
+    ],
+    "ladders": [
+      {
+        "x": 300,
+        "y": 372,
+        "width": 16,
+        "height": 114
+      },
+      {
+        "x": 540,
+        "y": 230,
+        "width": 16,
+        "height": 142
+      },
+      {
+        "x": 1220,
+        "y": 332,
+        "width": 16,
+        "height": 154
+      },
+      {
+        "x": 1920,
+        "y": 188,
+        "width": 16,
+        "height": 172
+      },
+      {
+        "x": 2720,
+        "y": 286,
+        "width": 16,
+        "height": 200
+      },
+      {
+        "x": 3360,
+        "y": 340,
+        "width": 16,
+        "height": 146
+      }
+    ],
+    "portals": [],
+    "spawns": [
+      {
+        "kind": "pipkin",
+        "x": 220,
+        "feet": 486
+      },
+      {
+        "kind": "twigling",
+        "x": 720,
+        "feet": 486
+      },
+      {
+        "kind": "bounceapple",
+        "x": 1220,
+        "feet": 486
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 1620,
+        "feet": 486
+      },
+      {
+        "kind": "pipkin",
+        "x": 270,
+        "feet": 372
+      },
+      {
+        "kind": "twigling",
+        "x": 470,
+        "feet": 372
+      },
+      {
+        "kind": "bounceapple",
+        "x": 700,
+        "feet": 372
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 470,
+        "feet": 230
+      },
+      {
+        "kind": "pipkin",
+        "x": 740,
+        "feet": 230
+      },
+      {
+        "kind": "twigling",
+        "x": 1120,
+        "feet": 332
+      },
+      {
+        "kind": "bounceapple",
+        "x": 1300,
+        "feet": 332
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 1470,
+        "feet": 332
+      },
+      {
+        "kind": "pipkin",
+        "x": 1600,
+        "feet": 332
+      },
+      {
+        "kind": "twigling",
+        "x": 1870,
+        "feet": 360
+      },
+      {
+        "kind": "bounceapple",
+        "x": 2070,
+        "feet": 360
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 1800,
+        "feet": 188
+      },
+      {
+        "kind": "pipkin",
+        "x": 2020,
+        "feet": 188
+      },
+      {
+        "kind": "twigling",
+        "x": 2220,
+        "feet": 188
+      },
+      {
+        "kind": "bounceapple",
+        "x": 2520,
+        "feet": 176
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 2770,
+        "feet": 176
+      },
+      {
+        "kind": "pipkin",
+        "x": 2640,
+        "feet": 286
+      },
+      {
+        "kind": "twigling",
+        "x": 2920,
+        "feet": 286
+      },
+      {
+        "kind": "bounceapple",
+        "x": 3340,
+        "feet": 340
+      },
+      {
+        "kind": "lanternwisp",
+        "x": 3480,
+        "feet": 340
+      }
+    ],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  },
+  {
+    "id": "hollow",
+    "name": "Ember Hollow",
+    "width": 3600,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 3600,
+        "height": 18
+      },
+      {
+        "x": 110,
+        "y": 372,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 350,
+        "y": 230,
+        "width": 480,
+        "height": 18
+      },
+      {
+        "x": 970,
+        "y": 332,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 1710,
+        "y": 360,
+        "width": 540,
+        "height": 18
+      },
+      {
+        "x": 1670,
+        "y": 188,
+        "width": 620,
+        "height": 18
+      },
+      {
+        "x": 2386,
+        "y": 176,
+        "width": 520,
+        "height": 18
+      },
+      {
+        "x": 2490,
+        "y": 286,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 3210,
+        "y": 340,
+        "width": 320,
+        "height": 18
+      }
+    ],
+    "ladders": [
+      {
+        "x": 270,
+        "y": 372,
+        "width": 16,
+        "height": 114
+      },
+      {
+        "x": 510,
+        "y": 230,
+        "width": 16,
+        "height": 142
+      },
+      {
+        "x": 1190,
+        "y": 332,
+        "width": 16,
+        "height": 154
+      },
+      {
+        "x": 1890,
+        "y": 188,
+        "width": 16,
+        "height": 172
+      },
+      {
+        "x": 2690,
+        "y": 286,
+        "width": 16,
+        "height": 200
+      },
+      {
+        "x": 3330,
+        "y": 340,
+        "width": 16,
+        "height": 146
+      }
+    ],
+    "portals": [],
+    "spawns": [
+      {
+        "kind": "coalgrin",
+        "x": 190,
+        "feet": 486
+      },
+      {
+        "kind": "ashmite",
+        "x": 690,
+        "feet": 486
+      },
+      {
+        "kind": "hopcinder",
+        "x": 1190,
+        "feet": 486
+      },
+      {
+        "kind": "emberbat",
+        "x": 1590,
+        "feet": 486
+      },
+      {
+        "kind": "coalgrin",
+        "x": 240,
+        "feet": 372
+      },
+      {
+        "kind": "ashmite",
+        "x": 440,
+        "feet": 372
+      },
+      {
+        "kind": "hopcinder",
+        "x": 670,
+        "feet": 372
+      },
+      {
+        "kind": "emberbat",
+        "x": 440,
+        "feet": 230
+      },
+      {
+        "kind": "coalgrin",
+        "x": 710,
+        "feet": 230
+      },
+      {
+        "kind": "ashmite",
+        "x": 1090,
+        "feet": 332
+      },
+      {
+        "kind": "hopcinder",
+        "x": 1270,
+        "feet": 332
+      },
+      {
+        "kind": "emberbat",
+        "x": 1440,
+        "feet": 332
+      },
+      {
+        "kind": "coalgrin",
+        "x": 1570,
+        "feet": 332
+      },
+      {
+        "kind": "ashmite",
+        "x": 1840,
+        "feet": 360
+      },
+      {
+        "kind": "hopcinder",
+        "x": 2040,
+        "feet": 360
+      },
+      {
+        "kind": "emberbat",
+        "x": 1770,
+        "feet": 188
+      },
+      {
+        "kind": "coalgrin",
+        "x": 1990,
+        "feet": 188
+      },
+      {
+        "kind": "ashmite",
+        "x": 2190,
+        "feet": 188
+      },
+      {
+        "kind": "hopcinder",
+        "x": 2490,
+        "feet": 176
+      },
+      {
+        "kind": "emberbat",
+        "x": 2740,
+        "feet": 176
+      },
+      {
+        "kind": "coalgrin",
+        "x": 2610,
+        "feet": 286
+      },
+      {
+        "kind": "ashmite",
+        "x": 2890,
+        "feet": 286
+      },
+      {
+        "kind": "hopcinder",
+        "x": 3310,
+        "feet": 340
+      },
+      {
+        "kind": "emberbat",
+        "x": 3450,
+        "feet": 340
+      }
+    ],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  },
+  {
+    "id": "glass",
+    "name": "Glassmarsh",
+    "width": 3600,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 3600,
+        "height": 18
+      },
+      {
+        "x": 150,
+        "y": 372,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 390,
+        "y": 230,
+        "width": 480,
+        "height": 18
+      },
+      {
+        "x": 1010,
+        "y": 332,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 1750,
+        "y": 360,
+        "width": 540,
+        "height": 18
+      },
+      {
+        "x": 1710,
+        "y": 188,
+        "width": 620,
+        "height": 18
+      },
+      {
+        "x": 2426,
+        "y": 176,
+        "width": 520,
+        "height": 18
+      },
+      {
+        "x": 2530,
+        "y": 286,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 3250,
+        "y": 340,
+        "width": 320,
+        "height": 18
+      }
+    ],
+    "ladders": [
+      {
+        "x": 310,
+        "y": 372,
+        "width": 16,
+        "height": 114
+      },
+      {
+        "x": 550,
+        "y": 230,
+        "width": 16,
+        "height": 142
+      },
+      {
+        "x": 1230,
+        "y": 332,
+        "width": 16,
+        "height": 154
+      },
+      {
+        "x": 1930,
+        "y": 188,
+        "width": 16,
+        "height": 172
+      },
+      {
+        "x": 2730,
+        "y": 286,
+        "width": 16,
+        "height": 200
+      },
+      {
+        "x": 3370,
+        "y": 340,
+        "width": 16,
+        "height": 146
+      }
+    ],
+    "portals": [],
+    "spawns": [
+      {
+        "kind": "shardpip",
+        "x": 230,
+        "feet": 486
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 730,
+        "feet": 486
+      },
+      {
+        "kind": "skipflake",
+        "x": 1230,
+        "feet": 486
+      },
+      {
+        "kind": "frostmoth",
+        "x": 1630,
+        "feet": 486
+      },
+      {
+        "kind": "shardpip",
+        "x": 280,
+        "feet": 372
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 480,
+        "feet": 372
+      },
+      {
+        "kind": "skipflake",
+        "x": 710,
+        "feet": 372
+      },
+      {
+        "kind": "frostmoth",
+        "x": 480,
+        "feet": 230
+      },
+      {
+        "kind": "shardpip",
+        "x": 750,
+        "feet": 230
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 1130,
+        "feet": 332
+      },
+      {
+        "kind": "skipflake",
+        "x": 1310,
+        "feet": 332
+      },
+      {
+        "kind": "frostmoth",
+        "x": 1480,
+        "feet": 332
+      },
+      {
+        "kind": "shardpip",
+        "x": 1610,
+        "feet": 332
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 1880,
+        "feet": 360
+      },
+      {
+        "kind": "skipflake",
+        "x": 2080,
+        "feet": 360
+      },
+      {
+        "kind": "frostmoth",
+        "x": 1810,
+        "feet": 188
+      },
+      {
+        "kind": "shardpip",
+        "x": 2030,
+        "feet": 188
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 2230,
+        "feet": 188
+      },
+      {
+        "kind": "skipflake",
+        "x": 2530,
+        "feet": 176
+      },
+      {
+        "kind": "frostmoth",
+        "x": 2780,
+        "feet": 176
+      },
+      {
+        "kind": "shardpip",
+        "x": 2650,
+        "feet": 286
+      },
+      {
+        "kind": "bellmarsh",
+        "x": 2930,
+        "feet": 286
+      },
+      {
+        "kind": "skipflake",
+        "x": 3350,
+        "feet": 340
+      },
+      {
+        "kind": "frostmoth",
+        "x": 3490,
+        "feet": 340
+      }
+    ],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  },
+  {
+    "id": "spire",
+    "name": "Moonspire",
+    "width": 3600,
+    "height": 560,
+    "groundY": 486,
+    "groundHeight": 18,
+    "camera": {
+      "viewportWidth": 390,
+      "viewportHeight": 480,
+      "anchorX": 0.46,
+      "anchorY": 0.58,
+      "note": "Phone playfield. The camera keeps the hero near 46% across and 58% down the view."
+    },
+    "platforms": [
+      {
+        "x": 0,
+        "y": 486,
+        "width": 3600,
+        "height": 18
+      },
+      {
+        "x": 120,
+        "y": 372,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 360,
+        "y": 230,
+        "width": 480,
+        "height": 18
+      },
+      {
+        "x": 980,
+        "y": 332,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 1720,
+        "y": 360,
+        "width": 540,
+        "height": 18
+      },
+      {
+        "x": 1680,
+        "y": 188,
+        "width": 620,
+        "height": 18
+      },
+      {
+        "x": 2396,
+        "y": 176,
+        "width": 520,
+        "height": 18
+      },
+      {
+        "x": 2500,
+        "y": 286,
+        "width": 640,
+        "height": 18
+      },
+      {
+        "x": 3220,
+        "y": 340,
+        "width": 320,
+        "height": 18
+      }
+    ],
+    "ladders": [
+      {
+        "x": 280,
+        "y": 372,
+        "width": 16,
+        "height": 114
+      },
+      {
+        "x": 520,
+        "y": 230,
+        "width": 16,
+        "height": 142
+      },
+      {
+        "x": 1200,
+        "y": 332,
+        "width": 16,
+        "height": 154
+      },
+      {
+        "x": 1900,
+        "y": 188,
+        "width": 16,
+        "height": 172
+      },
+      {
+        "x": 2700,
+        "y": 286,
+        "width": 16,
+        "height": 200
+      },
+      {
+        "x": 3340,
+        "y": 340,
+        "width": 16,
+        "height": 146
+      }
+    ],
+    "portals": [],
+    "spawns": [
+      {
+        "kind": "moonmite",
+        "x": 200,
+        "feet": 486
+      },
+      {
+        "kind": "nightbell",
+        "x": 700,
+        "feet": 486
+      },
+      {
+        "kind": "starhopper",
+        "x": 1200,
+        "feet": 486
+      },
+      {
+        "kind": "glimwraith",
+        "x": 1600,
+        "feet": 486
+      },
+      {
+        "kind": "moonmite",
+        "x": 250,
+        "feet": 372
+      },
+      {
+        "kind": "nightbell",
+        "x": 450,
+        "feet": 372
+      },
+      {
+        "kind": "starhopper",
+        "x": 680,
+        "feet": 372
+      },
+      {
+        "kind": "glimwraith",
+        "x": 450,
+        "feet": 230
+      },
+      {
+        "kind": "moonmite",
+        "x": 720,
+        "feet": 230
+      },
+      {
+        "kind": "nightbell",
+        "x": 1100,
+        "feet": 332
+      },
+      {
+        "kind": "starhopper",
+        "x": 1280,
+        "feet": 332
+      },
+      {
+        "kind": "glimwraith",
+        "x": 1450,
+        "feet": 332
+      },
+      {
+        "kind": "moonmite",
+        "x": 1580,
+        "feet": 332
+      },
+      {
+        "kind": "nightbell",
+        "x": 1850,
+        "feet": 360
+      },
+      {
+        "kind": "starhopper",
+        "x": 2050,
+        "feet": 360
+      },
+      {
+        "kind": "glimwraith",
+        "x": 1780,
+        "feet": 188
+      },
+      {
+        "kind": "moonmite",
+        "x": 2000,
+        "feet": 188
+      },
+      {
+        "kind": "nightbell",
+        "x": 2200,
+        "feet": 188
+      },
+      {
+        "kind": "starhopper",
+        "x": 2500,
+        "feet": 176
+      },
+      {
+        "kind": "glimwraith",
+        "x": 2750,
+        "feet": 176
+      },
+      {
+        "kind": "moonmite",
+        "x": 2620,
+        "feet": 286
+      },
+      {
+        "kind": "nightbell",
+        "x": 2900,
+        "feet": 286
+      },
+      {
+        "kind": "starhopper",
+        "x": 3320,
+        "feet": 340
+      },
+      {
+        "kind": "glimwraith",
+        "x": 3460,
+        "feet": 340
+      }
+    ],
+    "parallax": [
+      {
+        "id": "sky",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Vertical gradient locked to the screen."
+      },
+      {
+        "id": "clouds",
+        "space": "viewport",
+        "factor": 0,
+        "note": "A few clouds drawn in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "petals",
+        "space": "viewport",
+        "factor": 0,
+        "note": "Weather bits in screen space. The Guild Hall has none."
+      },
+      {
+        "id": "scenery",
+        "space": "world",
+        "factor": 1,
+        "note": "Trees, the gate, and lanterns scroll one to one with the ground."
+      },
+      {
+        "id": "platforms",
+        "space": "world",
+        "factor": 1,
+        "note": "The slabs the hero stands on."
+      }
+    ]
+  }
+]
