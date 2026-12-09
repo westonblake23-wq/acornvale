@@ -366,6 +366,14 @@ export const ITEMS = [
 ];
 
 export const ITEM_BY_ID = new Map(ITEMS.map((item) => [item.id, item]));
+
+/** God weapons are named drops, not shop rows. Look one up by its id. */
+export function godWeaponRecord(id) {
+  for (const [classId, god] of Object.entries(GOD_WEAPONS)) {
+    if (god.id === id) return { id: god.id, name: god.name, classId, slot: "weapon", tier: "god" };
+  }
+  return null;
+}
 export const ZONE_BY_ID = new Map(ZONES.map((zone) => [zone.id, zone]));
 
 export function xpToNext(level) {
@@ -430,12 +438,23 @@ export function catalog() {
       charm: "Charm",
     },
     maxInv: MAX_INV,
-    items: ITEMS.map((item) => ({
-      id: item.id,
-      name: item.name,
-      slot: item.slot,
-      classId: item.classId,
-    })),
+    items: [
+      ...ITEMS.map((item) => ({
+        id: item.id,
+        name: item.name,
+        slot: item.slot,
+        classId: item.classId,
+        tier: item.slot === "weapon" ? item.tier : null,
+      })),
+      ...Object.entries(GOD_WEAPONS).map(([classId, god]) => ({
+        id: god.id,
+        name: god.name,
+        slot: "weapon",
+        classId,
+        tier: "god",
+      })),
+    ],
+    rarities: Object.keys(RARITY),
     tiers: WEAPON_TIERS,
     maps: publicMaps(),
   };

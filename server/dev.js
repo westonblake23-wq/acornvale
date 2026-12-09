@@ -1,4 +1,4 @@
-import { ITEM_BY_ID, MAX_INV, TIER_STAT_SCALE, WEAPON_TIERS } from "./content.js";
+import { godWeaponRecord, ITEM_BY_ID, ITEMS, MAX_INV, RARITY, TIER_STAT_SCALE, WEAPON_TIERS } from "./content.js";
 import { makeItem } from "./sim.js";
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
@@ -63,17 +63,23 @@ export function banText(ban, now = Date.now()) {
   return `You are banned from Acornvale for ${mins} more ${unit}.${why}`;
 }
 
-export function spawnItem(player, templateId, tier, qty) {
-  const template = ITEM_BY_ID.get(templateId);
+export function spawnItem(player, templateId, tier, qty, rarity = "common") {
+  const god = godWeaponRecord(templateId);
+  let template = god
+    ? ITEMS.find((item) => item.slot === "weapon" && item.classId === god.classId && item.tier === "epic")
+      || ITEMS.find((item) => item.slot === "weapon" && item.classId === god.classId)
+    : ITEM_BY_ID.get(templateId);
+  const useTier = god ? "god" : tier;
   if (!template) return fail("That item isn't in the codex.");
-  if (!WEAPON_TIERS.includes(tier)) return fail("Unknown tier.");
+  if (!WEAPON_TIERS.includes(useTier)) return fail("Unknown tier.");
+  const useRarity = template.slot === "weapon" ? "common" : (RARITY[rarity] ? rarity : "common");
   const n = Math.floor(Number(qty));
   if (!Number.isFinite(n) || n < 1 || n > MAX_INV) return fail(`Quantity needs to be between 1 and ${MAX_INV}.`);
   if (player.inventory.length + n > MAX_INV) return fail("Not enough room in the bag.");
-  const scale = TIER_STAT_SCALE[tier] || 1;
+  const scale = TIER_STAT_SCALE[useTier] || 1;
   const made = [];
   for (let i = 0; i < n; i += 1) {
-    const item = makeItem(template, "common", Math.random, tier);
+    const item = makeItem(template, useRarity, Math.random, template.slot === "weapon" ? useTier : undefined);
     if (item.slot !== "weapon" && scale !== 1) {
       item.tier = tier;
       for (const key of ["atk", "matk", "def", "hp", "str", "dex", "int", "luk"]) {

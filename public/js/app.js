@@ -1,6 +1,7 @@
 import { SKILLS } from "./hero-anim.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
+import { classLabel, devRows, filterDevRows } from "./dev-list.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
 import * as WorldBG from "./world-bg.js";
 import { stepBody } from "./physics.js";
@@ -31,6 +32,8 @@ const S = {
   bans: [],
   lookup: null,
   spawnId: null,
+  spawnGrade: null,
+  spawnFilters: { classId: "all", grade: "all", slot: "all" },
   body: null,
   auto: true,
   bursts: [],
@@ -1135,22 +1138,103 @@ function renderDev() {
       }),
     ))
     : [el("p", { class: "fine", text: "No current bans." })]);
+  renderSpawnList();
+}
+
+function setSpawnFilter(key, value) {
+  S.spawnFilters[key] = value;
+  renderDev();
+}
+
+function toggleGodWeapons() {
+  const filters = S.spawnFilters;
+  const on = filters.grade === "god" && filters.slot === "weapon";
+  if (on) {
+    filters.grade = "all";
+    filters.slot = "all";
+  } else {
+    filters.classId = "all";
+    filters.grade = "god";
+    filters.slot = "weapon";
+    const search = $("spawn-search");
+    if (search) search.value = "";
+  }
+  renderDev();
+}
+
+function renderSpawnList() {
+  const filters = $("spawn-filters");
   const picks = $("spawn-picks");
-  if (!picks) return;
-  const query = ($("spawn-search")?.value || "").trim().toLowerCase();
-  const items = (S.catalog?.items || []).filter((item) => {
-    if (!query) return true;
-    return item.name.toLowerCase().includes(query) || item.id.includes(query) || (item.slot || "").includes(query);
-  }).slice(0, 12);
-  fill(picks, items.map((item) => el("button", {
+  if (!filters || !picks) return;
+  const chosen = S.spawnFilters;
+  const labels = S.catalog?.slotLabels || {};
+  const godOn = chosen.grade === "god" && chosen.slot === "weapon";
+  const chip = (id, text, on, pick) => el("button", {
     type: "button",
-    class: S.spawnId === item.id ? "on" : "",
-    text: `${item.name} · ${item.slot}${item.classId ? ` · ${item.classId}` : ""}`,
-    onclick: () => {
-      S.spawnId = item.id;
-      renderDev();
+    class: on ? "on" : "",
+    text,
+    onclick: () => pick(id),
+  });
+  fill(filters, [
+    el("button", {
+      type: "button",
+      class: `spawn-god${godOn ? " on" : ""}`,
+      text: "God weapons",
+      onclick: toggleGodWeapons,
+    }),
+    el("div", { class: "spawn-filter" },
+      el("span", { class: "spawn-filter-label", text: "Class" }),
+      el("div", { class: "spawn-chiprow" },
+        chip("all", "All", chosen.classId === "all", (id) => setSpawnFilter("classId", id)),
+        ...["warrior", "mage", "archer", "thief"].map((id) => chip(id, classLabel(id), chosen.classId === id, (next) => setSpawnFilter("classId", next))),
+        chip("none", "Any", chosen.classId === "none", (id) => setSpawnFilter("classId", id)),
+      ),
+    ),
+    el("div", { class: "spawn-filter" },
+      el("span", { class: "spawn-filter-label", text: "Grade" }),
+      el("div", { class: "spawn-chiprow" },
+        chip("all", "All", chosen.grade === "all", (id) => setSpawnFilter("grade", id)),
+        ...["starter", "mid", "rare", "epic", "god", "common", "fine"].map((id) => chip(
+          id,
+          id[0].toUpperCase() + id.slice(1),
+          chosen.grade === id,
+          (next) => setSpawnFilter("grade", next),
+        )),
+      ),
+    ),
+    el("div", { class: "spawn-filter" },
+      el("span", { class: "spawn-filter-label", text: "Slot" }),
+      el("div", { class: "spawn-chiprow" },
+        chip("all", "All", chosen.slot === "all", (id) => setSpawnFilter("slot", id)),
+        ...Object.entries(labels).map(([id, text]) => chip(id, text, chosen.slot === id, (next) => setSpawnFilter("slot", next))),
+      ),
+    ),
+  ]);
+  const rows = filterDevRows(devRows(S.catalog?.items || []), {
+    query: $("spawn-search")?.value || "",
+    classId: chosen.classId,
+    grade: chosen.grade,
+    slot: chosen.slot,
+  });
+  fill(picks, rows.length ? rows.map((row) => {
+    const selected = S.spawnId === row.id && S.spawnGrade === row.grade;
+    return el("button", {
+      type: "button",
+      class: selected ? "on" : "",
+      onclick: () => {
+        S.spawnId = row.id;
+        S.spawnGrade = row.grade;
+        const tier = $("spawn-tier");
+        if (tier && row.slot === "weapon") tier.value = row.grade;
+        renderDev();
+      },
     },
-  })));
+    el("span", { class: "spawn-name", text: row.name }),
+    el("span", { class: "spawn-meta" },
+      el("span", { class: "spawn-class", text: classLabel(row.classId) }),
+      el("span", { class: `tier-label tier-${row.grade}`, text: row.grade }),
+    ));
+  }) : [el("p", { class: "fine", text: "No items match." })]);
 }
 
 function applyFull(player) {
@@ -1819,10 +1903,12 @@ $("spawn-search")?.addEventListener("input", () => renderDev());
 $("spawn-form")?.addEventListener("submit", (event) => {
   event.preventDefault();
   const qty = Number($("spawn-qty").value);
+  const weapon = ["starter", "mid", "rare", "epic", "god"].includes(S.spawnGrade);
   const payload = {
     t: "dev-spawn",
     id: S.spawnId || "",
-    tier: $("spawn-tier").value,
+    tier: weapon ? ($("spawn-tier").value || S.spawnGrade) : "starter",
+    rarity: weapon ? "common" : (S.spawnGrade || "common"),
     qty: Number.isFinite(qty) ? qty : 0,
   };
   if (S.lookup?.playerNumber) payload.number = S.lookup.playerNumber;

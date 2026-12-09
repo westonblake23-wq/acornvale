@@ -104,8 +104,20 @@ test("spawn puts a god weapon in the dev bag and leaves the rest of the save", (
   assert.equal(player.gold, 44);
   assert.equal(player.level, 9);
   assert.equal(spawnItem(player, "missing-item", "god", 1).ok, false);
+  const daggers = spawnItem(player, "god-daggers", "starter", 1);
+  assert.equal(daggers.ok, true);
+  assert.equal(daggers.items[0].templateId, "god-daggers");
+  assert.equal(daggers.items[0].name, "Twin Blood Daggers");
+  assert.equal(daggers.items[0].tier, "god");
+  assert.equal(daggers.items[0].classId, "thief");
+  const cap = spawnItem(player, "clover-cap", "starter", 1, "rare");
+  assert.equal(cap.ok, true);
+  assert.equal(cap.items[0].name, "Rare Clover Cap");
+  assert.equal(cap.items[0].rarity, "rare");
   assert.equal(spawnItem(player, "training-blade", "mythic", 1).ok, false);
-  assert.equal(player.inventory.length, 2);
+  assert.equal(player.inventory.length, 4);
+  assert.equal(player.gold, 44);
+  assert.equal(player.level, 9);
 });
 
 test("a ban is a flag and an account id stays put", async () => {

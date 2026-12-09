@@ -501,7 +501,8 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     }
     const templateId = cleanId(typeof msg.id === "string" ? msg.id : "") || "";
     const tier = typeof msg.tier === "string" ? msg.tier : "";
-    const result = spawnItem(target, templateId, tier, msg.qty);
+    const rarity = typeof msg.rarity === "string" ? msg.rarity : "common";
+    const result = spawnItem(target, templateId, tier, msg.qty, rarity);
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     const names = result.items.map((item) => item.name).join(", ");
     audit(account, player, "spawn", `#${targetAccount.playerNumber} ${target.name}`, `${result.items.length} ${tier} ${templateId} ${names}`);

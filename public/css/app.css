@@ -773,9 +773,51 @@ nav button {
   border-radius: 14px; border: 3px solid var(--line); background: #121820; color: var(--ink); font-size: 16px;
 }
 .dev-form .row-actions button, .dev-form .primary { min-height: 48px; }
-.spawn-picks { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
-.spawn-picks button { min-height: 44px; text-align: left; padding: 8px 12px; }
+.spawn-filters { display: flex; flex-direction: column; gap: 8px; }
+.spawn-filter-label { display: block; font-size: 12px; font-weight: 800; color: var(--muted); }
+.spawn-chiprow { display: flex; flex-wrap: wrap; gap: 6px; }
+.spawn-chiprow button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  border: 3px solid var(--line);
+  background: #121820;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 800;
+}
+.spawn-chiprow button.on { border-color: var(--gold); background: #2a2418; color: var(--gold); }
+.spawn-god {
+  min-height: 48px;
+  width: 100%;
+  border-radius: 14px;
+  border: 3px solid var(--line);
+  background: #121820;
+  color: var(--ink);
+  font-weight: 800;
+}
+.spawn-god.on { border-color: var(--gold); background: #2a2418; color: var(--gold); }
+.spawn-picks { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow: auto; }
+.spawn-picks button {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 8px 12px;
+  width: 100%;
+}
 .spawn-picks button.on { border-color: var(--gold); }
+.spawn-name { font-weight: 800; }
+.spawn-meta { display: flex; align-items: center; gap: 6px; flex: none; }
+.spawn-class {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #243040;
+}
 .menu-grid .dot { top: 8px; right: 8px; }
 nav {
   position: absolute;
