@@ -47,7 +47,7 @@ function hall() {
     ladders: [],
     spawn: { x: 86, y: 446 },
     spawns: [],
-    portals: [{ id: "out", x: 16, y: 392, w: 58, h: 94, to: "clover", label: "Clover Crossing" }],
+    portals: [{ id: "out", x: 16, y: 392, w: 58, h: 94, to: "clover", label: "Way out" }],
     npcs: [{ id: "class-master", name: "Class Master", x: 448, y: 360, w: 176, h: 126 }],
   };
 }
@@ -58,7 +58,7 @@ export const MAPS = {
     spawnFeet: 486,
     bossX: 760,
     bossFeet: 332,
-    portals: [{ id: "guild", x: 150, y: 392, w: 64, h: 94, to: "guild", label: "The Guild Hall" }],
+    portals: [],
     spawns: [
       { kind: "puffhopper", x: 120, feet: 486 },
       { kind: "shrinepup", x: 280, feet: 486 },

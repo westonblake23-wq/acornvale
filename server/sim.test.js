@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CLASSES, ITEM_BY_ID, MAX_LEVEL, TIER_DROP_RATES, rollWeaponTier, xpToNext } from "./content.js";
+import { MAPS } from "./maps.js";
 import {
   allocate,
   applyOffline,
@@ -168,16 +169,32 @@ test("old flourishes migrate into three slots and only class skills stay", () =>
   assert.deepEqual(player.loadout, ["meteor", "bloom", "spirits"]);
 });
 
-test("the guild hall is saved and the door leads back to town", () => {
+test("the guild hall is saved and leaving returns to the grove you came from", () => {
   const player = hero("warrior", "Host");
+  assert.equal(MAPS.clover.portals.some((door) => door.to === "guild" || door.id === "guild"), false);
+  assert.ok(MAPS.guild.portals.some((door) => door.id === "out"));
   assert.equal(travel(player, "guild").ok, true);
   assert.equal(player.zoneId, "guild");
+  assert.equal(player.returnZone, "clover");
   const saved = JSON.parse(JSON.stringify(player));
   normalize(saved);
   assert.equal(saved.zoneId, "guild");
   assert.equal(saved.body.zoneId, "guild");
-  assert.equal(travel(saved, "clover").ok, true);
+  assert.equal(saved.returnZone, "clover");
+  assert.equal(travel(saved, saved.returnZone).ok, true);
   assert.equal(saved.zoneId, "clover");
+
+  saved.level = 8;
+  assert.equal(travel(saved, "orchard").ok, true);
+  assert.equal(travel(saved, "guild").ok, true);
+  assert.equal(saved.returnZone, "orchard");
+  assert.equal(travel(saved, saved.returnZone).ok, true);
+  assert.equal(saved.zoneId, "orchard");
+
+  const older = hero("mage", "Wisp");
+  delete older.returnZone;
+  normalize(older);
+  assert.equal(older.returnZone, "clover");
 });
 
 test("the skill flourish is saved on the pose and does not change the path", () => {

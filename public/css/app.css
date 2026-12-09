@@ -611,6 +611,15 @@ header {
 .card-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 4px; }
 .zone-card { margin-bottom: 8px; }
 .zone-card .primary { margin-top: 8px; min-height: 48px; }
+.zone-card.hall { border-color: #c9854a; }
+.zone-card.hall b { display: flex; align-items: center; gap: 8px; }
+.hall-mark {
+  width: 22px; height: 28px; flex: 0 0 22px;
+  border-radius: 11px 11px 4px 4px;
+  background: #8a5a32;
+  box-shadow: inset -7px 0 0 #c9854a;
+  border: 2px solid #4a3428;
+}
 #zone-list { padding-bottom: 8px; }
 .summary, .points, .row-actions, .switch-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
 .summary { margin-bottom: 8px; }

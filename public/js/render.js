@@ -580,9 +580,6 @@ function drawScenery(ctx, zone, map, now, low) {
       ctx.stroke();
     }
   }
-  if (id === "clover") {
-    for (const portal of map.portals || []) drawDoor(ctx, portal, "Guild Hall");
-  }
   void now;
 }
 
@@ -764,6 +761,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   for (const door of map.portals || []) {
     if (Math.abs(heroX - (door.x + door.w / 2)) > 170) continue;
     portal = {
+      id: door.id,
       to: door.to,
       label: door.label,
       x: door.x - shot.x,

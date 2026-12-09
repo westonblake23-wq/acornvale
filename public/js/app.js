@@ -730,25 +730,39 @@ function renderBag() {
 function renderWorld() {
   const me = S.me;
   if (!me || !S.catalog) return;
-  fill($("zone-list"), S.catalog.zones.map((zone) => {
+  const backId = me.returnZone && me.returnZone !== "guild" ? me.returnZone : "clover";
+  const backName = zoneOf(backId)?.name || "Clover Crossing";
+  const cardFor = (zone, featured) => {
     const here = zone.id === me.zoneId;
-    const locked = gateLevel(me) < zone.minLevel;
-    return el("article", { class: `card zone-card${here ? " here" : ""}` },
+    const hall = zone.id === "guild";
+    const locked = !hall && gateLevel(me) < zone.minLevel;
+    const leave = hall && here;
+    const label = leave ? `Leave · ${backName}` : here ? "You are here" : locked ? `Locked · Lv ${zone.minLevel}` : hall ? "Enter" : "Travel";
+    return el("article", { class: `card zone-card${here ? " here" : ""}${featured ? " hall" : ""}` },
       el("div", { class: "card-top" },
-        el("b", { text: zone.name }),
-        el("span", { text: mood(zone) }),
+        el("b", {},
+          featured ? el("span", { class: "hall-mark", "aria-hidden": "true" }) : null,
+          el("span", { text: zone.name }),
+        ),
+        el("span", { text: hall ? "Safe" : mood(zone) }),
       ),
       el("div", { text: zone.blurb }),
-      el("div", { class: "fine", text: zone.safe ? "No fighting" : `Lv ${zone.minLevel}+ · ${zone.monster}` }),
+      el("div", { class: "fine", text: hall ? "No fighting · one tap from the menu" : `Lv ${zone.minLevel}+ · ${zone.monster}` }),
       el("button", {
         type: "button",
         class: "primary slim",
-        text: here ? "You are here" : locked ? `Locked · Lv ${zone.minLevel}` : "Travel",
-        disabled: here || locked,
-        onclick: () => send({ t: "zone", id: zone.id }),
+        text: label,
+        disabled: (here && !leave) || locked,
+        onclick: () => send({ t: "zone", id: leave ? backId : zone.id }),
       }),
     );
-  }));
+  };
+  const hall = S.catalog.zones.find((zone) => zone.id === "guild");
+  const groves = S.catalog.zones.filter((zone) => zone.id !== "guild");
+  fill($("zone-list"), [
+    hall ? cardFor(hall, true) : null,
+    ...groves.map((zone) => cardFor(zone, false)),
+  ]);
 }
 
 function renderFriends() {
@@ -943,9 +957,16 @@ function placePortal() {
     button.classList.add("hidden");
     return;
   }
+  let to = spot.to;
+  let label = spot.label;
+  if (S.me?.zoneId === "guild") {
+    const back = S.me.returnZone && S.me.returnZone !== "guild" ? S.me.returnZone : "clover";
+    to = back;
+    label = zoneOf(back)?.name || "Way out";
+  }
   button.classList.remove("hidden");
-  button.textContent = spot.label;
-  button.dataset.to = spot.to;
+  button.textContent = label;
+  button.dataset.to = to;
   button.style.left = `${Math.max(8, spot.x)}px`;
   button.style.top = `${spot.y}px`;
 }

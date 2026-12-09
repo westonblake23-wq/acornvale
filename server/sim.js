@@ -205,6 +205,7 @@ export function normalize(player) {
   player.skillPoints = Math.max(0, Math.floor(player.skillPoints || 0));
   if (player.hp == null) player.hp = 1;
   if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
+  if (!player.returnZone || player.returnZone === "guild" || !ZONE_BY_ID.has(player.returnZone)) player.returnZone = "clover";
   player.input ||= {};
   player.cool ||= { swing: 0, skill: 0 };
   player.cool.slots ||= {};
@@ -1151,6 +1152,7 @@ export function travel(player, zoneId) {
   if (!zone) return fail("Unknown grove.");
   if (player.level < zone.minLevel) return fail(`Reach level ${zone.minLevel} first.`);
   if (player.zoneId === zoneId) return ok();
+  if (zoneId === "guild" && player.zoneId !== "guild") player.returnZone = player.zoneId;
   player.zoneId = zoneId;
   player.combat.monster = null;
   player.combat.respawn = 500;
@@ -1248,6 +1250,7 @@ export function viewPlayer(player, presence = null) {
     xpNext: player.level >= MAX_LEVEL ? 0 : xpToNext(player.level),
     gold: player.gold,
     zoneId: player.zoneId,
+    returnZone: player.returnZone || "clover",
     hp: Math.max(0, Math.round(player.hp)),
     maxHp: derived ? derived.maxHp : 1,
     stats: { ...player.stats },
