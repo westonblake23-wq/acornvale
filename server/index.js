@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { createStore } from "./store.js";
+import { migrateToNewDatabase } from "./db-migrate.js";
 import { cleanChat, cleanId, cleanName } from "./validate.js";
 import { cleanPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
 import { banText, cleanReason, isDevAccount, parseDuration, spawnItem } from "./dev.js";
@@ -726,7 +727,15 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const dataDir = process.env.DATA_DIR || path.join(ROOT, "data");
   const port = Number(process.env.PORT) || 8787;
-  const app = await start({ port, dataDir });
+  const chosen = await migrateToNewDatabase({
+    sourceUrl: process.env.DATABASE_URL || "",
+    targetUrl: process.env.NEW_DATABASE_URL || "",
+  });
+  if (chosen.failed && !process.env.DATABASE_URL) {
+    console.error("[db-migrate] FAILED: not starting without a database");
+    process.exit(1);
+  }
+  const app = await start({ port, dataDir, databaseUrl: chosen.url || undefined });
   console.log("Acornvale is ready");
   console.log(`  Local:   http://localhost:${app.port}`);
   for (const list of Object.values(os.networkInterfaces())) {

@@ -294,16 +294,9 @@ async function createFileStore(dataDir) {
   });
 }
 
-async function createPgStore(connectionString) {
-  const pg = await import("pg");
-  const Pool = pg.default?.Pool ?? pg.Pool;
-  const pool = new Pool({
-    connectionString,
-    ssl: postgresSsl(connectionString),
-    max: 3,
-  });
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS accounts (
+/** One statement each so Neon's transaction pooler accepts them. */
+export const PG_SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS accounts (
       username_key TEXT PRIMARY KEY,
       username TEXT NOT NULL,
       pass_salt TEXT NOT NULL,
@@ -312,22 +305,22 @@ async function createPgStore(connectionString) {
       player JSONB NOT NULL,
       id TEXT,
       role TEXT NOT NULL DEFAULT ''
-    );
-    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS id TEXT;
-    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT '';
-    ALTER TABLE accounts ADD COLUMN IF NOT EXISTS player_number INTEGER;
-    CREATE UNIQUE INDEX IF NOT EXISTS accounts_player_number_key ON accounts (player_number);
-    CREATE SEQUENCE IF NOT EXISTS player_number_seq START WITH 1001;
-    CREATE TABLE IF NOT EXISTS sessions (
+    )`,
+  "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS id TEXT",
+  "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS player_number INTEGER",
+  "CREATE UNIQUE INDEX IF NOT EXISTS accounts_player_number_key ON accounts (player_number)",
+  "CREATE SEQUENCE IF NOT EXISTS player_number_seq START WITH 1001",
+  `CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       username_key TEXT NOT NULL,
       expires_at BIGINT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS chat_log (
+    )`,
+  `CREATE TABLE IF NOT EXISTS chat_log (
       id INT PRIMARY KEY,
       messages JSONB NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS bans (
+    )`,
+  `CREATE TABLE IF NOT EXISTS bans (
       name_key TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       reason TEXT NOT NULL DEFAULT '',
@@ -335,12 +328,22 @@ async function createPgStore(connectionString) {
       by_id TEXT NOT NULL,
       by_name TEXT NOT NULL,
       at BIGINT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS audit_log (
+    )`,
+  `CREATE TABLE IF NOT EXISTS audit_log (
       id INT PRIMARY KEY,
       entries JSONB NOT NULL
-    );
-  `);
+    )`,
+];
+
+async function createPgStore(connectionString) {
+  const pg = await import("pg");
+  const Pool = pg.default?.Pool ?? pg.Pool;
+  const pool = new Pool({
+    connectionString,
+    ssl: postgresSsl(connectionString),
+    max: 3,
+  });
+  for (const statement of PG_SCHEMA_STATEMENTS) await pool.query(statement);
   const state = blank();
   const accounts = await pool.query("SELECT username_key, username, pass_salt, pass_hash, created_at, player, id, role, player_number FROM accounts");
   let minted = false;
