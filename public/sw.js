@@ -1,5 +1,5 @@
-const CACHE = "acornvale-v30";
-const SHELL = ["/", "/css/app.css", "/css/ui-polish.css", "/js/ui-polish.js", "/js/skill-ready.js", "/js/app.js", "/js/render.js", "/js/look.js", "/js/hero-anim.js", "/js/physics.js", "/manifest.webmanifest", "/favicon.svg"];
+const CACHE = "acornvale-v31";
+const SHELL = ["/", "/css/app.css", "/css/ui-polish.css", "/js/ui-polish.js", "/js/skill-ready.js", "/js/app.js", "/js/render.js", "/js/look.js", "/js/hero-anim.js", "/js/world-bg.js", "/js/physics.js", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));

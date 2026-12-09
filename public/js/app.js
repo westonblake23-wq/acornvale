@@ -2,6 +2,7 @@ import { SKILLS } from "./hero-anim.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
+import * as WorldBG from "./world-bg.js";
 import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
@@ -202,6 +203,18 @@ function classOf(id) {
 
 function zoneOf(id) {
   return S.catalog?.zones.find((row) => row.id === id) || null;
+}
+
+let backdropKey = "";
+function warmBackdrop(zoneId) {
+  if (!zoneId) return;
+  const low = effectsMode() === "low";
+  const stage = $("stage");
+  const viewH = Math.round(stage?.getBoundingClientRect().height || 480);
+  const key = `${zoneId}|${low ? 1 : 0}|${viewH}`;
+  if (key === backdropKey) return;
+  backdropKey = key;
+  WorldBG.prewarm(zoneOf(zoneId) || { id: zoneId }, low, Math.min(2, window.devicePixelRatio || 1), viewH);
 }
 
 let autoSoldBatch = null;
@@ -1142,6 +1155,7 @@ function renderDev() {
 
 function applyFull(player) {
   S.me = player;
+  warmBackdrop(player?.zoneId);
   syncDev(player);
   S.map = S.catalog?.maps?.[player.zoneId] || S.map;
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
@@ -1177,6 +1191,7 @@ function applyTick(msg) {
     }
   }
   S.me.zoneId = self.zoneId;
+  warmBackdrop(self.zoneId);
   S.monster = self.monster;
   S.weaponRarity = self.weaponRarity;
   if ("weapon" in self) S.me.weapon = self.weapon;
@@ -1222,6 +1237,7 @@ function onWelcome(msg) {
     return;
   }
   show("game");
+  warmBackdrop(msg.player.zoneId);
   S.auto = msg.player.autoHunt !== false;
   S.map = msg.catalog?.maps?.[msg.player.zoneId] || null;
   applyFull(msg.player);
@@ -1253,6 +1269,7 @@ function onMessage(msg) {
   else if (msg.t === "fx" && msg.kind === "swap") noteClassSwap(msg.id, msg.from, msg.to);
   else if (msg.t === "fx" && msg.kind === "warp") {
     S.warpUntil = performance.now() + 700;
+    warmBackdrop(S.me?.zoneId);
     if (msg.zoneName) toast(`You step into ${msg.zoneName}.`);
   } else if (msg.t === "dev") {
     if (Array.isArray(msg.bans)) S.bans = msg.bans;
@@ -1761,6 +1778,7 @@ $("btn-effects").addEventListener("click", () => {
   const next = localStorage.getItem(EFFECTS_KEY) === "low" ? "high" : "low";
   localStorage.setItem(EFFECTS_KEY, next);
   effectsMode();
+  warmBackdrop(S.me?.zoneId);
 });
 setInterval(() => {
   placePortal();
