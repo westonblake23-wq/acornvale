@@ -26,6 +26,11 @@ import {
   upgradeSkill,
   viewCombatant,
   viewPlayer,
+  socialView,
+  requestFriend,
+  finishAnswer,
+  removeFriend,
+  friendTeleport,
 } from "./sim.js";
 import { sanitizeLook } from "../public/js/look.js";
 import { stepZones } from "./world.js";
@@ -141,7 +146,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     send(ws, {
       t: "welcome",
       token,
-      player: viewPlayer(player),
+      player: viewPlayer(player, presence()),
       offline,
       chat: store.chat(),
       board: boardFor(player.nameKey),
@@ -281,8 +286,23 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const result = fn(player);
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     player._dirty = true;
-    send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+    send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
     store.markDirty();
+  }
+
+  function presence() {
+    return {
+      get: (key) => store.get(key),
+      online: (key) => sockets.has(key),
+    };
+  }
+
+  function notify(nameKey, message) {
+    const player = store.get(nameKey);
+    const socket = sockets.get(nameKey);
+    if (!player || !socket) return;
+    player._dirty = true;
+    send(socket, { t: "notice", message, social: socialView(player, presence()) });
   }
 
   function onChat(ws, text) {
@@ -299,6 +319,38 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const message = { from: player.name, text: clean, at: now, zoneId: player.zoneId, classId: player.classId };
     store.addChat(message);
     for (const socket of sockets.values()) send(socket, { t: "chat", msg: message });
+  }
+
+  function onFriend(ws, msg) {
+    const player = must(ws);
+    if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
+    if (!player.classId) return send(ws, { t: "err", message: "Pick a path first." });
+    const name = cleanName(msg.name || "");
+    if (!name) return send(ws, { t: "err", message: "Use a character name." });
+    const target = store.get(name.toLowerCase());
+    let result;
+    if (msg.t === "friend-ask") {
+      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
+      result = requestFriend(player, target);
+    } else if (msg.t === "friend-answer") {
+      if (!target) return send(ws, { t: "err", message: "That hero is gone." });
+      result = finishAnswer(player, target, msg.accept !== false);
+    } else if (msg.t === "friend-remove") {
+      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
+      result = removeFriend(player, target);
+    } else {
+      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
+      result = friendTeleport(player, target, sockets.has(target.nameKey));
+    }
+    if (!result.ok) return send(ws, { t: "err", message: result.error });
+    player._dirty = true;
+    if (target && target !== player) target._dirty = true;
+    send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
+    if (result.requested) notify(target.nameKey, `${player.name} sent a friend request.`);
+    if (result.accepted) notify(target.nameKey, `${player.name} accepted your friend request.`);
+    if (result.zoneName) send(ws, { t: "fx", kind: "warp", zoneName: result.zoneName });
+    store.markDirty();
+    void store.flush();
   }
 
   function handle(ws, msg) {
@@ -334,9 +386,12 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
           send(socket, note);
         }
       }
-      send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+      send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
       void store.flush();
       return;
+    }
+    if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-remove" || msg.t === "friend-warp") {
+      return onFriend(ws, msg);
     }
     if (msg.t === "stat") return act(ws, (player) => allocate(player, msg.stat, Number(msg.n)));
     if (msg.t === "skill") return act(ws, (player) => upgradeSkill(player, cleanId(msg.id) || ""));
@@ -352,7 +407,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (!player?.classId) return send(ws, { t: "err", message: "Pick a path first." });
       player.look = sanitizeLook(msg.look);
       player._dirty = true;
-      send(ws, { t: "full", player: viewPlayer(player), board: boardFor(player.nameKey) });
+      send(ws, { t: "full", player: viewPlayer(player, presence()), board: boardFor(player.nameKey) });
       store.markDirty();
       void store.flush();
       return;
@@ -455,12 +510,13 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
         others: zonePlayers.filter((other) => other.nameKey !== key).map(viewCombatant),
         mobs: mobsByZone.get(player.zoneId) || [],
         events: events.get(key) || [],
+        social: socialView(player, presence()),
         online: sockets.size,
         here: zonePlayers.length,
       });
       if (player._dirty) {
         player._dirty = false;
-        send(socket, { t: "full", player: viewPlayer(player) });
+        send(socket, { t: "full", player: viewPlayer(player, presence()) });
       }
     }
     events.clear();

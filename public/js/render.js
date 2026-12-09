@@ -803,6 +803,17 @@ function draw(ctx, snap, now, view, cam, dt) {
     }
   }
   paintHero(ctx, self, now, snap.effects);
+  if (snap.warpUntil > now) {
+    const life = Math.max(0, (snap.warpUntil - now) / 700);
+    ctx.save();
+    ctx.translate((self.x || 0) + 13, (self.y || 0) + 40);
+    ctx.strokeStyle = `rgba(196, 168, 255, ${life})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, -8, 16 + (1 - life) * 26, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   plate(ctx, self.x + 13, heroTagY(self), self.name, rankLabel(self), false);
   bar(ctx, self.x, heroTagY(self) + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
   for (const hit of snap.bursts || []) burst(ctx, hit.x, hit.y, (hit.until - now) / 280);

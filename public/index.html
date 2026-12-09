@@ -160,9 +160,17 @@
                 <button type="button" data-tab="bag"><span class="menu-glyph" aria-hidden="true">▣</span>Bag</button>
                 <button type="button" data-tab="world"><span class="menu-glyph" aria-hidden="true">⌖</span>World</button>
                 <button type="button" data-tab="social"><span class="menu-glyph" aria-hidden="true">✉</span>Town<span id="dot-town" class="dot hidden"></span></button>
+                <button type="button" data-tab="friends"><span class="menu-glyph" aria-hidden="true">☺</span>Friends<span id="dot-friends" class="dot hidden"></span></button>
                 <button id="btn-effects" class="effects-toggle on" type="button" aria-label="Effects: High"><span class="menu-glyph" aria-hidden="true">✧</span><span id="effects-label">High</span></button>
                 <button id="btn-fullscreen" class="fs-toggle" type="button" aria-label="Full screen"><span class="menu-glyph" aria-hidden="true">⛶</span><span id="fs-label">Full</span></button>
               </div>
+            </section>
+            <section id="panel-friends" class="panel">
+              <form id="friend-form" class="friend-form">
+                <input id="friend-name" maxlength="16" placeholder="Character name" autocomplete="off">
+                <button type="submit">Add</button>
+              </form>
+              <div id="friend-list"></div>
             </section>
             <section id="panel-hero" class="panel">
               <div id="hero-body"></div>

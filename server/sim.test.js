@@ -12,6 +12,10 @@ import {
   createPlayer,
   freshCombat,
   grantXp,
+  requestFriend,
+  finishAnswer,
+  removeFriend,
+  friendTeleport,
   heldWeapon,
   makeItem,
   markSwing,
@@ -359,4 +363,44 @@ test("a class level-up and a class swap are named for the other players", () => 
   assert.equal(swapped.from, "warrior");
   assert.equal(swapped.to, "mage");
   assert.equal(choosePath(player, "mage").ok, false);
+});
+
+test("friends can be requested, accepted, and visited when the grove allows it", () => {
+  const ash = hero("warrior", "Ash");
+  const briar = hero("mage", "Briar");
+  const cedar = hero("archer", "Cedar");
+  assert.equal(requestFriend(ash, ash).ok, false);
+  assert.equal(requestFriend(ash, briar).requested, true);
+  assert.equal(briar.social.incoming[0].name, "Ash");
+  assert.equal(requestFriend(ash, briar).ok, false);
+  assert.equal(requestFriend(ash, cedar).ok, false);
+  const accepted = finishAnswer(briar, ash, true);
+  assert.equal(accepted.accepted, true);
+  assert.equal(ash.social.friends.some((row) => row.nameKey === "briar"), true);
+  assert.equal(briar.social.friends.some((row) => row.nameKey === "ash"), true);
+  assert.equal(requestFriend(ash, briar).ok, false);
+
+  briar.zoneId = "orchard";
+  assert.equal(friendTeleport(ash, briar, false).ok, false);
+  const locked = friendTeleport(ash, briar, true);
+  assert.equal(locked.ok, false);
+  assert.match(locked.error, /level 8/i);
+  ash.level = 8;
+  const hop = friendTeleport(ash, briar, true);
+  assert.equal(hop.ok, true);
+  assert.equal(ash.zoneId, "orchard");
+  assert.ok(Math.abs(ash.body.x - (briar.body.x - 40)) < 2);
+  assert.match(friendTeleport(ash, briar, true).error, /resting/i);
+
+  const saved = JSON.parse(JSON.stringify(ash));
+  normalize(saved);
+  assert.equal(saved.social.friends.some((row) => row.nameKey === "briar"), true);
+  assert.equal(removeFriend(saved, briar).removed, true);
+  assert.equal(briar.social.friends.some((row) => row.nameKey === "ash"), false);
+
+  const declined = requestFriend(cedar, briar);
+  assert.equal(declined.requested, true);
+  assert.equal(finishAnswer(briar, cedar, false).declined, true);
+  assert.equal(briar.social.incoming.length, 0);
+  assert.equal(cedar.social.outgoing.length, 0);
 });

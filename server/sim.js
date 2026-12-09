@@ -209,6 +209,7 @@ export function normalize(player) {
   player.cool ||= { swing: 0, skill: 0 };
   player.cool.slots ||= {};
   if (player.autoHunt == null) player.autoHunt = true;
+  ensureSocial(player);
   if (player.look) player.look = sanitizeLook(player.look);
   stampWeapons(player);
   ensurePaths(player);
@@ -993,6 +994,158 @@ export function retrain(player) {
   return ok();
 }
 
+const FRIEND_CAP = 100;
+const REQUEST_GAP_MS = 8000;
+const TELEPORT_COOLDOWN_MS = 30000;
+
+function socialList(rows) {
+  if (!Array.isArray(rows)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const row of rows) {
+    if (!row || typeof row.nameKey !== "string" || seen.has(row.nameKey)) continue;
+    seen.add(row.nameKey);
+    out.push({
+      nameKey: row.nameKey,
+      name: typeof row.name === "string" && row.name ? row.name : row.nameKey,
+      at: Math.max(0, Math.floor(row.at || row.since || 0)),
+      since: Math.max(0, Math.floor(row.since || row.at || 0)),
+    });
+    if (out.length >= FRIEND_CAP) break;
+  }
+  return out;
+}
+
+function ensureSocial(player) {
+  const social = player.social && typeof player.social === "object" ? player.social : {};
+  player.social = {
+    friends: socialList(social.friends),
+    incoming: socialList(social.incoming),
+    outgoing: socialList(social.outgoing),
+    lastRequestAt: Math.max(0, Math.floor(social.lastRequestAt || 0)),
+    teleportAt: Math.max(0, Math.floor(social.teleportAt || 0)),
+  };
+}
+
+function dropLink(list, nameKey) {
+  return list.filter((row) => row.nameKey !== nameKey);
+}
+
+function linkFriends(a, b) {
+  const now = Date.now();
+  a.social.incoming = dropLink(a.social.incoming, b.nameKey);
+  a.social.outgoing = dropLink(a.social.outgoing, b.nameKey);
+  b.social.incoming = dropLink(b.social.incoming, a.nameKey);
+  b.social.outgoing = dropLink(b.social.outgoing, a.nameKey);
+  if (!a.social.friends.some((row) => row.nameKey === b.nameKey)) {
+    a.social.friends.push({ nameKey: b.nameKey, name: b.name, since: now });
+  }
+  if (!b.social.friends.some((row) => row.nameKey === a.nameKey)) {
+    b.social.friends.push({ nameKey: a.nameKey, name: a.name, since: now });
+  }
+}
+
+export function requestFriend(player, target) {
+  ensureSocial(player);
+  if (!target?.nameKey) return fail("No hero by that name.");
+  if (target.nameKey === player.nameKey) return fail("You can't add yourself.");
+  if (!target.classId) return fail("That hero hasn't chosen a path yet.");
+  ensureSocial(target);
+  if (player.social.friends.some((row) => row.nameKey === target.nameKey)) return fail("You're already friends.");
+  if (player.social.incoming.some((row) => row.nameKey === target.nameKey)) {
+    if (player.social.friends.length >= FRIEND_CAP || target.social.friends.length >= FRIEND_CAP) {
+      return fail("A friend list is full.");
+    }
+    linkFriends(player, target);
+    return ok({ accepted: true, name: target.name, nameKey: target.nameKey });
+  }
+  const now = Date.now();
+  if (now - player.social.lastRequestAt < REQUEST_GAP_MS) return fail("Wait a moment before another request.");
+  if (player.social.outgoing.some((row) => row.nameKey === target.nameKey)) return fail("That request is already out.");
+  if (player.social.friends.length >= FRIEND_CAP) return fail("Your friend list is full.");
+  if (player.social.outgoing.length >= FRIEND_CAP) return fail("Too many requests are waiting.");
+  if (target.social.friends.length >= FRIEND_CAP || target.social.incoming.length >= FRIEND_CAP) {
+    return fail("Their friend list is full.");
+  }
+  player.social.lastRequestAt = now;
+  player.social.outgoing.push({ nameKey: target.nameKey, name: target.name, at: now });
+  target.social.incoming.push({ nameKey: player.nameKey, name: player.name, at: now });
+  return ok({ requested: true, name: target.name, nameKey: target.nameKey });
+}
+
+export function finishAnswer(player, target, accept) {
+  ensureSocial(player);
+  ensureSocial(target);
+  if (!player.social.incoming.some((row) => row.nameKey === target.nameKey)) return fail("That request isn't waiting.");
+  if (!accept) {
+    player.social.incoming = dropLink(player.social.incoming, target.nameKey);
+    target.social.outgoing = dropLink(target.social.outgoing, player.nameKey);
+    return ok({ declined: true, name: target.name, nameKey: target.nameKey });
+  }
+  if (player.social.friends.length >= FRIEND_CAP || target.social.friends.length >= FRIEND_CAP) {
+    return fail("A friend list is full.");
+  }
+  linkFriends(player, target);
+  return ok({ accepted: true, name: target.name, nameKey: target.nameKey });
+}
+
+export function removeFriend(player, target) {
+  ensureSocial(player);
+  if (!target?.nameKey) return fail("No hero by that name.");
+  if (!player.social.friends.some((row) => row.nameKey === target.nameKey)) return fail("They aren't on your list.");
+  player.social.friends = dropLink(player.social.friends, target.nameKey);
+  ensureSocial(target);
+  target.social.friends = dropLink(target.social.friends, player.nameKey);
+  return ok({ removed: true, name: target.name, nameKey: target.nameKey });
+}
+
+export function friendTeleport(player, target, online) {
+  ensureSocial(player);
+  if (!target?.nameKey) return fail("No hero by that name.");
+  if (!player.social.friends.some((row) => row.nameKey === target.nameKey)) return fail("They aren't on your list.");
+  if (!online) return fail("They're offline right now.");
+  const zone = ZONE_BY_ID.get(target.zoneId);
+  if (!zone) return fail("That grove isn't on the map.");
+  if (player.level < zone.minLevel) return fail(`Reach level ${zone.minLevel} before visiting ${zone.name}.`);
+  const now = Date.now();
+  const wait = TELEPORT_COOLDOWN_MS - (now - (player.social.teleportAt || 0));
+  if (wait > 0) return fail(`Teleport is resting. Try again in ${Math.ceil(wait / 1000)}s.`);
+  const moved = travel(player, zone.id);
+  if (!moved.ok) return moved;
+  if (player.body && target.body) {
+    player.body.x = Math.max(8, (target.body.x || 40) - 40);
+    player.body.y = target.body.y;
+    player.body.vx = 0;
+    player.body.vy = 0;
+  }
+  player.social.teleportAt = now;
+  return ok({ zoneId: zone.id, zoneName: zone.name });
+}
+
+export function socialView(player, presence = null) {
+  ensureSocial(player);
+  const get = presence?.get || (() => null);
+  const online = presence?.online || (() => false);
+  const rowFor = (entry) => {
+    const other = get(entry.nameKey);
+    const zone = other ? ZONE_BY_ID.get(other.zoneId) : null;
+    return {
+      name: other?.name || entry.name,
+      nameKey: entry.nameKey,
+      online: online(entry.nameKey),
+      level: other ? overallLevel(other) : 1,
+      classLevel: other?.level || 1,
+      className: other?.classId ? (CLASSES[other.classId]?.name || "") : "",
+      zoneName: zone?.name || "Away",
+    };
+  };
+  return {
+    incoming: player.social.incoming.map((entry) => ({ name: entry.name, nameKey: entry.nameKey })),
+    outgoing: player.social.outgoing.map((entry) => entry.name),
+    friends: player.social.friends.map(rowFor),
+  };
+}
+
 export function travel(player, zoneId) {
   const zone = ZONE_BY_ID.get(zoneId);
   if (!zone) return fail("Unknown grove.");
@@ -1080,7 +1233,7 @@ function shopFor(player) {
   return rows;
 }
 
-export function viewPlayer(player) {
+export function viewPlayer(player, presence = null) {
   const derived = player.classId ? derive(player) : null;
   return {
     name: player.name,
@@ -1122,6 +1275,7 @@ export function viewPlayer(player) {
     autoHunt: player.autoHunt !== false,
     look: player.classId ? resolveLook(player) : null,
     lookChosen: !!player.look,
+    social: socialView(player, presence),
     effectId: resolveEffect(player)?.id || null,
     loadout: player.classId ? loadoutView(player) : [],
   };

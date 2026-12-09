@@ -736,6 +736,11 @@ nav button {
   font-weight: 800;
 }
 .menu-glyph { font-size: 22px; line-height: 1; }
+.friend-form { display: flex; gap: 8px; margin-bottom: 10px; }
+.friend-form input { margin: 0; }
+.friend-form button { min-width: 72px; min-height: 52px; border-radius: 14px; border: 3px solid var(--line); background: var(--gold); color: #2a2112; font-weight: 800; }
+.friend-card .row-actions { margin-top: 8px; }
+.friend-card .row-actions button { min-height: 44px; }
 .menu-grid .dot { top: 8px; right: 8px; }
 nav {
   position: absolute;

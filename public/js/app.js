@@ -403,7 +403,11 @@ function updateDots() {
   $("dot-skills").classList.toggle("hidden", !(S.me?.skillPoints > 0));
   $("dot-town").classList.toggle("hidden", S.unread <= 0);
   $("dot-town").textContent = S.unread > 0 ? String(Math.min(9, S.unread)) : "";
-  const alert = ["dot-hero", "dot-skills", "dot-town"].some((id) => !$(id).classList.contains("hidden"));
+  $("dot-friends")?.classList.toggle("hidden", !S.friendPing);
+  const alert = ["dot-hero", "dot-skills", "dot-town", "dot-friends"].some((id) => {
+    const dot = $(id);
+    return dot && !dot.classList.contains("hidden");
+  });
   $("dot-menu")?.classList.toggle("hidden", !alert);
 }
 
@@ -747,6 +751,36 @@ function renderWorld() {
   }));
 }
 
+function renderFriends() {
+  const root = $("friend-list");
+  if (!root || !$("panel-friends")?.classList.contains("active")) return;
+  const social = S.me?.social || { incoming: [], friends: [] };
+  const incoming = (social.incoming || []).map((ask) => el("article", { class: "card friend-card" },
+    el("div", { class: "card-top" }, el("b", { text: ask.name }), el("span", { text: "Request" })),
+    el("div", { class: "row-actions" },
+      el("button", { type: "button", class: "primary slim", text: "Accept", onclick: () => send({ t: "friend-answer", name: ask.name, accept: true }) }),
+      el("button", { type: "button", class: "ghost slim", text: "Decline", onclick: () => send({ t: "friend-answer", name: ask.name, accept: false }) }),
+    ),
+  ));
+  const friends = (social.friends || []).map((friend) => el("article", { class: "card friend-card" },
+    el("div", { class: "card-top" },
+      el("b", { text: friend.name }),
+      el("span", { text: friend.online ? "Online" : "Offline" }),
+    ),
+    el("div", { text: `Lv ${friend.level} · ${friend.className || "Hero"} ${friend.classLevel}` }),
+    el("div", { class: "fine", text: friend.zoneName || "Away" }),
+    el("div", { class: "row-actions" },
+      friend.online
+        ? el("button", { type: "button", class: "primary slim", text: "Teleport", onclick: () => send({ t: "friend-warp", name: friend.name }) })
+        : null,
+      el("button", { type: "button", class: "ghost slim", text: "Remove", onclick: () => send({ t: "friend-remove", name: friend.name }) }),
+    ),
+  ));
+  fill(root, incoming.length || friends.length
+    ? [...incoming, ...friends]
+    : [el("p", { class: "fine", text: "No friends yet. Add a hero by name." })]);
+}
+
 function renderBoard(board) {
   if (!board) return;
   const list = $("board-list");
@@ -926,6 +960,7 @@ function applyFull(player) {
   renderSkills();
   renderBag();
   renderWorld();
+  renderFriends();
 }
 
 function applyTick(msg) {
@@ -960,6 +995,10 @@ function applyTick(msg) {
   S.mobs = msg.mobs || [];
   S.map = S.catalog?.maps?.[self.zoneId] || null;
   S.here = msg.here || 1;
+  if (msg.social) {
+    S.me.social = msg.social;
+    renderFriends();
+  }
   S.online = msg.online || 1;
   S.auto = self.auto !== false;
   reconcile(self);
@@ -1019,6 +1058,16 @@ function onMessage(msg) {
     if (msg.player.classId) show("game");
   } else if (msg.t === "tick") applyTick(msg);
   else if (msg.t === "fx" && msg.kind === "swap") noteClassSwap(msg.id, msg.from, msg.to);
+  else if (msg.t === "fx" && msg.kind === "warp") {
+    S.warpUntil = performance.now() + 700;
+    if (msg.zoneName) toast(`You step into ${msg.zoneName}.`);
+  } else if (msg.t === "notice") {
+    if (msg.message) toast(msg.message);
+    S.friendPing = true;
+    if (msg.social && S.me) S.me.social = msg.social;
+    updateDots();
+    renderFriends();
+  }
   else if (msg.t === "chat") addChat(msg.msg, false);
   else if (msg.t === "board") renderBoard(msg.board);
   else if (msg.t === "err") {
@@ -1047,6 +1096,7 @@ const SHEET_TITLES = {
   bag: "Inventory",
   world: "World",
   social: "World Chat",
+  friends: "Friends",
 };
 
 function sheetButtons() {
@@ -1082,6 +1132,11 @@ function activate(tab) {
     S.unread = 0;
     updateDots();
     $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  }
+  if (tab === "friends") {
+    S.friendPing = false;
+    updateDots();
+    renderFriends();
   }
   window.AcornUI?.onSheetOpen(tab);
 }
@@ -1270,6 +1325,7 @@ function snapshot() {
     effects: effectsMode(),
     speedUntil: S.speedUntil,
     levelFx: S.levelFx,
+    warpUntil: S.warpUntil || 0,
     reduce: S.reduce,
   };
 }
@@ -1508,6 +1564,13 @@ setInterval(() => {
   placeNpc();
   sendInput(false);
 }, 80);
+$("friend-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = $("friend-name").value;
+  if (!name.trim()) return;
+  send({ t: "friend-ask", name });
+  $("friend-name").value = "";
+});
 $("btn-npc").addEventListener("click", () => openClassPanel());
 $("class-close").addEventListener("click", () => closeClassPanel());
 $("class-panel").addEventListener("click", (event) => {
