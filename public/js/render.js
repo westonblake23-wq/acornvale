@@ -47,6 +47,7 @@ function drawnClass(key, classId) {
   if (row?.holdClass && performance.now() < row.holdUntil) return row.holdClass;
   return classId;
 }
+import { framesReady } from "./hero-frames.js";
 import { heroBody } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
@@ -173,9 +174,11 @@ function paintHero(ctx, hero, now, effects, space) {
   const feetX = hero.x + 13;
   const feetY = hero.y + 40;
   const fxKey = hero.id || hero.name;
+  const animClass = ANIM_CLASS[drawnClass(fxKey, hero.classId)] || "Warrior";
+  const framed = framesReady(animClass);
   ctx.save();
   if (climbing) ctx.translate(0, -4);
-  if (airborne) {
+  if (airborne && !framed) {
     ctx.translate(feetX, feetY);
     ctx.rotate(hero.vy < -80 ? -0.15 : 0.08);
     ctx.translate(-feetX, -feetY);
@@ -184,7 +187,11 @@ function paintHero(ctx, hero, now, effects, space) {
     x: feetX,
     feetY,
     facing: hero.facing < 0 ? -1 : 1,
-    class: ANIM_CLASS[drawnClass(fxKey, hero.classId)] || "Warrior",
+    class: animClass,
+    frameBody: framed,
+    vx: hero.vx || 0,
+    onGround: hero.onGround !== false,
+    onLadder: !!hero.onLadder,
     scale: LOOK_SCALE,
     time: now,
     _fx: fxRow(fxKey)?.hero._fx,

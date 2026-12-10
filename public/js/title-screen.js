@@ -622,6 +622,7 @@
     };
     applyWeaponMetrics(M, a);
     try {
+      a.frameBody = !!(M.AcornLook.framesReady && M.AcornLook.framesReady(h.cls));
       a.drawBody = M.AcornLook.heroBody(HA, h.cls, pose, age, a);
       HA.drawHeroAnim(ctx, a, pose, age, h.look);
     } catch (e) {

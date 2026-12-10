@@ -2949,7 +2949,9 @@
     var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
     function weaponPose(o) { if (W) o.weapon = W.pub; return o; }   // the body drawer sees pose.weapon = { id, tier 1..5, tierName, element, glow, accent, trail, tip }
     function renderBody(c, pp) {
-      c.save(); applyBodyTransform(c, pp);
+      c.save();
+      // Painted frames carry their own motion. The procedural lunge would play it twice.
+      if (!hero.frameBody) applyBodyTransform(c, pp);
       if (bodyFn) bodyFn(c, 0, 0, look, 1, tSec, weaponPose({
         bob: M.upperBob ? Math.min(0, pp.upDy) : 0, lean: 0, squash: 1, flash: 0,           // lean / squash / flash / whole-body bob are applied by this module
         headTilt: hp.headTilt, armFront: hp.armFront, armBack: hp.armBack, legSpread: hp.legSpread, blink: hp.blink,

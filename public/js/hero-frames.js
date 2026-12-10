@@ -1,0 +1,287 @@
+// Painted hero frames. One atlas set per class, played at the manifest's 30 fps.
+// Feet land on (0, 0). Facing right; the caller mirrors. If a sheet is missing, paintFrames
+// returns false and the paper doll draws instead.
+
+const CLASS_IDS = { warrior: "warrior", mage: "mage", archer: "archer", thief: "thief" };
+const GOD_IDS = new Set(["god-scythe", "god-staff", "heavenly-bow", "god-daggers"]);
+const TRAINING_CLIPS = { idle: "training/idle", attack: "training/attack", hurt: "training/hurt" };
+const PX = 50 / 420;
+
+const packs = {};
+const tintCache = new Map();
+const TINT_MAX = 8;
+
+export function classIdOf(cls) {
+  const key = String(cls || "").toLowerCase();
+  return CLASS_IDS[key] || null;
+}
+
+export function usesTraining(weapon) {
+  if (!weapon) return true;
+  const id = String(weapon.id || weapon.templateId || weapon.itemId || "").toLowerCase();
+  if (GOD_IDS.has(id)) return false;
+  if (weapon.tier === "god" || weapon.tierName === "god" || weapon.tierIndex === 4) return false;
+  if (weapon.tier === 5 || weapon.tier === "5") return false;
+  return true;
+}
+
+/** Which manifest clip plays for this game state. Training clips exist for idle, attack and hurt only. */
+export function clipFor(poseName, opts = {}) {
+  const air = !!opts.air;
+  const speed = Math.abs(Number(opts.speed) || 0);
+  let name = "idle";
+  if (poseName === "attack") name = "attack";
+  else if (poseName === "skill") name = "skill";
+  else if (poseName === "hit" || poseName === "hurt") name = "hurt";
+  else if (poseName === "down" || poseName === "death") name = "death";
+  else if (air) name = "jump";
+  else if (speed > 25) name = "walk";
+  if (opts.training && TRAINING_CLIPS[name]) return TRAINING_CLIPS[name];
+  return name;
+}
+
+export function frameIndex(anim, timeMs) {
+  const frames = anim && anim.frames;
+  const n = frames ? frames.length : 0;
+  if (!n) return 0;
+  const ms = anim.frame_ms || (anim.duration_ms && anim.duration_ms / n) || 1000 / 30;
+  const t = Math.max(0, Number(timeMs) || 0);
+  if (anim.loop) return Math.floor(t / ms) % n;
+  return Math.min(n - 1, Math.floor(t / ms));
+}
+
+function hexOf(rgb) {
+  const n = (c) => Math.max(0, Math.min(255, Math.round(c)));
+  return "#" + [n(rgb[0]), n(rgb[1]), n(rgb[2])].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+function rgbOf(hex) {
+  const n = parseInt(String(hex).slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+
+/** Old saves keep hair, skin, eyes and outfitColor. outfitColor tints primary until a channel is chosen. Hairstyle is ignored. */
+export function colorsFor(look, defaults) {
+  const d = defaults || {};
+  const hex = (value, fallback) => (typeof value === "string" && HEX6.test(value) ? value.toLowerCase() : fallback);
+  const base = {
+    primary: hexOf(d.primary || [128, 128, 128]),
+    secondary: hexOf(d.secondary || [128, 128, 128]),
+    accent: hexOf(d.accent || [180, 140, 60]),
+    hair: hexOf(d.hair || [90, 50, 30]),
+    skin: hexOf(d.skin || [245, 200, 160]),
+    eye: hexOf(d.eye || [40, 40, 40]),
+  };
+  const L = look || {};
+  return {
+    primary: hex(L.outfitPrimary, hex(L.outfitColor, base.primary)),
+    secondary: hex(L.outfitSecondary, base.secondary),
+    accent: hex(L.outfitAccent, base.accent),
+    hair: hex(L.hair, base.hair),
+    skin: hex(L.skin, base.skin),
+    eye: hex(L.eyes, base.eye),
+  };
+}
+
+export function framesReady(cls) {
+  const id = classIdOf(cls);
+  return !!(id && packs[id] && packs[id].status === "ready");
+}
+
+export function frameDefaults(cls) {
+  const id = classIdOf(cls);
+  const pack = id && packs[id];
+  if (!pack || !pack.manifest) return null;
+  const d = pack.manifest.customization.defaults;
+  return colorsFor({}, d);
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(url));
+    img.src = url;
+  });
+}
+
+export function preload(cls) {
+  const id = classIdOf(cls);
+  if (!id) return Promise.resolve(false);
+  if (packs[id] && (packs[id].status === "ready" || packs[id].status === "loading")) return packs[id].promise;
+  if (typeof document === "undefined") return Promise.resolve(false);
+  const pack = { status: "loading", promise: null };
+  packs[id] = pack;
+  const root = `/heroes/${id}`;
+  pack.promise = fetch(`${root}/manifest.json`)
+    .then((res) => { if (!res.ok) throw new Error("manifest"); return res.json(); })
+    .then(async (manifest) => {
+      const [body, mask, mask2, hair] = await Promise.all([
+        loadImage(`${root}/body.webp`),
+        loadImage(`${root}/mask.webp`),
+        loadImage(`${root}/mask2.webp`),
+        loadImage(`${root}/hair.webp`),
+      ]);
+      pack.manifest = manifest;
+      pack.body = body;
+      pack.mask = mask;
+      pack.mask2 = mask2;
+      pack.hair = hair;
+      pack.status = "ready";
+      return true;
+    })
+    .catch(() => { pack.status = "failed"; return false; });
+  return pack.promise;
+}
+
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0, s = 0;
+  const d = max - min;
+  if (d > 1e-5) {
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h /= 6;
+  }
+  return [h, s, l];
+}
+function hslToRgb(h, s, l) {
+  let r, g, b;
+  if (s <= 0) r = g = b = l;
+  else {
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const hue = (t) => {
+      t = (t % 1 + 1) % 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    r = hue(h + 1 / 3); g = hue(h); b = hue(h - 1 / 3);
+  }
+  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+function channelShift(targetHex, defaultHex) {
+  const t = rgbToHsl(...rgbOf(targetHex));
+  const d = rgbToHsl(...rgbOf(defaultHex));
+  const scale = t[1] / Math.max(0.12, d[1]);
+  return { h: t[0], scale };
+}
+
+function paintAtlas(pack, colors) {
+  const w = pack.body.naturalWidth || pack.body.width;
+  const h = pack.body.naturalHeight || pack.body.height;
+  const body = document.createElement("canvas");
+  body.width = w; body.height = h;
+  const hair = document.createElement("canvas");
+  hair.width = w; hair.height = h;
+  const bg = body.getContext("2d", { willReadFrequently: true });
+  const hg = hair.getContext("2d", { willReadFrequently: true });
+  bg.drawImage(pack.body, 0, 0);
+  const scratch = document.createElement("canvas");
+  scratch.width = w; scratch.height = h;
+  const sg = scratch.getContext("2d", { willReadFrequently: true });
+  const read = (img) => { sg.clearRect(0, 0, w, h); sg.drawImage(img, 0, 0); return sg.getImageData(0, 0, w, h).data; };
+  const pix = bg.getImageData(0, 0, w, h);
+  const data = pix.data;
+  const mask = read(pack.mask);
+  const mask2 = read(pack.mask2);
+  const hairPx = read(pack.hair);
+  const defs = pack.manifest.customization.defaults;
+  const shifts = [
+    channelShift(colors.primary, hexOf(defs.primary)),
+    channelShift(colors.secondary, hexOf(defs.secondary)),
+    channelShift(colors.accent, hexOf(defs.accent)),
+    channelShift(colors.hair, hexOf(defs.hair)),
+    channelShift(colors.skin, hexOf(defs.skin)),
+    channelShift(colors.eye, hexOf(defs.eye)),
+  ];
+  const apply = (r, g, b, shift) => {
+    const hsl = rgbToHsl(r, g, b);
+    const s = Math.max(0, Math.min(1, hsl[1] * shift.scale));
+    const rgb = hslToRgb(shift.h, s, hsl[2]);
+    return rgb;
+  };
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 8) continue;
+    const weights = [mask[i], mask[i + 1], mask[i + 2], mask2[i], mask2[i + 1], mask2[i + 2]];
+    let best = 16, bi = -1;
+    for (let k = 0; k < 6; k += 1) if (weights[k] > best) { best = weights[k]; bi = k; }
+    if (bi < 0) continue;
+    const rgb = apply(data[i], data[i + 1], data[i + 2], shifts[bi]);
+    data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
+  }
+  bg.putImageData(pix, 0, 0);
+  const hairImg = hg.getImageData(0, 0, w, h);
+  const hd = hairImg.data;
+  const hairShift = shifts[3];
+  for (let i = 0; i < hd.length; i += 4) {
+    const a = hairPx[i + 3];
+    if (a < 8) continue;
+    const rgb = apply(hairPx[i], hairPx[i + 1], hairPx[i + 2], hairShift);
+    hd[i] = rgb[0]; hd[i + 1] = rgb[1]; hd[i + 2] = rgb[2]; hd[i + 3] = a;
+  }
+  hg.putImageData(hairImg, 0, 0);
+  return { body, hair };
+}
+
+function tinted(pack, colors) {
+  const id = pack.manifest.character;
+  const key = [id, colors.primary, colors.secondary, colors.accent, colors.hair, colors.skin, colors.eye].join("|");
+  if (tintCache.has(key)) return tintCache.get(key);
+  const made = paintAtlas(pack, colors);
+  tintCache.set(key, made);
+  if (tintCache.size > TINT_MAX) tintCache.delete(tintCache.keys().next().value);
+  return made;
+}
+
+function drawKey(ctx, atlas, key, frame, foot, scale) {
+  if (!key) return;
+  const [a, b, tx, c, d, ty] = frame.affine || [1, 0, 0, 0, 1, 0];
+  const [rx, ry, rw, rh] = key.rect;
+  const [trimX, trimY] = key.trim;
+  const destW = rw / scale, destH = rh / scale;
+  ctx.save();
+  ctx.translate(tx * PX, ty * PX);
+  ctx.transform(a, c, b, d, 0, 0);
+  ctx.scale(PX, PX);
+  ctx.translate(-foot[0], -foot[1]);
+  ctx.drawImage(atlas, rx, ry, rw, rh, trimX, trimY, destW, destH);
+  ctx.restore();
+}
+
+export function paintFrames(ctx, look, pose) {
+  const P = pose || {};
+  const id = classIdOf(P.cls);
+  if (!id) return false;
+  const pack = packs[id];
+  if (!pack || pack.status !== "ready") {
+    if (!pack || pack.status === "failed") preload(id);
+    else if (pack.status !== "loading") preload(id);
+    return false;
+  }
+  try {
+    const training = usesTraining(P.weapon);
+    const name = clipFor(P.poseName, { training, air: P.air, speed: P.speed });
+    const anim = pack.manifest.animations[name] || pack.manifest.animations.idle;
+    if (!anim) return false;
+    const timed = anim.loop ? (Number(P.t) || 0) * 1000 : (Number(P.age) || 0);
+    const frame = anim.frames[frameIndex(anim, timed)];
+    const key = pack.manifest.keys[frame.key];
+    if (!key) return false;
+    const colors = colorsFor(look, pack.manifest.customization.defaults);
+    const sheets = tinted(pack, colors);
+    const foot = pack.manifest.foot_anchor;
+    const scale = pack.manifest.scale || 0.5;
+    drawKey(ctx, sheets.body, key, frame, foot, scale);
+    drawKey(ctx, sheets.hair, key, frame, foot, scale);
+    return true;
+  } catch {
+    return false;
+  }
+}

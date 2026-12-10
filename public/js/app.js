@@ -1,6 +1,7 @@
 import { SKILLS } from "./hero-anim.js";
 import { skillIconEl } from "./skill-icons.js";
 import { skillReadyEvent } from "./skill-ready.js";
+import { frameDefaults, preload as preloadFrames } from "./hero-frames.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
@@ -48,26 +49,53 @@ const S = {
 
 const lookUi = { look: null, tab: null, frame: 0 };
 
-const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "eyeStyle", "uniform", "outfit", "outfitColor"];
+const FRAME_COLORS = ["outfitPrimary", "outfitSecondary", "outfitAccent"];
+const LOOK_ORDER = ["skin", "hair", "eyes", ...FRAME_COLORS];
 const LOOK_LABELS = {
-  body: "Body",
   skin: "Skin",
-  hairStyle: "Hair",
-  hair: "Hair Color",
+  hair: "Hair",
   eyes: "Eyes",
-  eyeStyle: "Eye Shape",
-  uniform: "Uniform",
-  outfit: "Outfit",
-  outfitColor: "Outfit Color",
+  outfitPrimary: "Primary",
+  outfitSecondary: "Second",
+  outfitAccent: "Accent",
 };
-const CUSTOM_COLOR = new Set(["hair", "eyes", "outfitColor"]);
+const CUSTOM_COLOR = new Set(["skin", "hair", "eyes", ...FRAME_COLORS]);
 
 function lookKeys() {
-  const known = LOOK_ORDER.filter((key) => Object.prototype.hasOwnProperty.call(LOOK_OPTIONS, key));
-  return [...known, ...Object.keys(LOOK_OPTIONS).filter((key) => !known.includes(key))];
+  return LOOK_ORDER.slice();
+}
+
+function nearestHex(options, hex) {
+  const n = parseInt(String(hex).slice(1), 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  let best = options[0], score = Infinity;
+  for (const option of options) {
+    const v = parseInt(option.slice(1), 16);
+    const dr = r - ((v >> 16) & 255), dg = g - ((v >> 8) & 255), db = b - (v & 255);
+    const dist = dr * dr + dg * dg + db * db;
+    if (dist < score) { score = dist; best = option; }
+  }
+  return best;
+}
+
+function channelColor(look, key) {
+  if (look?.[key] && /^#[0-9a-fA-F]{6}$/.test(look[key])) return look[key].toLowerCase();
+  const painted = frameDefaults(S.me?.classId);
+  if (key === "outfitPrimary") return (look?.outfitColor || painted?.primary || "#c0392b").toLowerCase();
+  if (painted) {
+    if (key === "outfitSecondary") return painted.secondary;
+    if (key === "outfitAccent") return painted.accent;
+    if (key === "hair") return painted.hair;
+    if (key === "skin") return nearestHex(LOOK_OPTIONS.skin, painted.skin);
+    if (key === "eyes") return painted.eye;
+  }
+  if (key === "outfitSecondary") return "#f4efe4";
+  if (key === "outfitAccent") return "#e8b44a";
+  return "#888888";
 }
 
 function lookChoices(key, look) {
+  if (FRAME_COLORS.includes(key)) return LOOK_OPTIONS.outfitColor;
   if (key === "outfit") return outfitsFor(look?.body);
   const spec = LOOK_OPTIONS[key];
   if (Array.isArray(spec)) return spec;
@@ -103,11 +131,12 @@ function renderLookUi() {
     text: lookLabel(key),
   })));
   const options = lookChoices(lookUi.tab, lookUi.look);
+  const picked = (FRAME_COLORS.includes(lookUi.tab) ? channelColor(lookUi.look, lookUi.tab) : lookUi.look[lookUi.tab] || "").toLowerCase();
   const swatches = options.map((value) => {
     const swatch = typeof value === "string" && value.startsWith("#");
     return el("button", {
       type: "button",
-      class: lookUi.look[lookUi.tab] === value ? "look-opt on" : "look-opt",
+      class: picked === String(value).toLowerCase() ? "look-opt on" : "look-opt",
       "data-look-value": value,
       style: swatch ? `background:${value}` : "",
       "aria-label": String(value),
@@ -115,11 +144,14 @@ function renderLookUi() {
     });
   });
   if (CUSTOM_COLOR.has(lookUi.tab)) {
-    const current = String(lookUi.look[lookUi.tab] || "#000000");
-    const custom = !options.includes(current);
+    const current = channelColor(lookUi.look, lookUi.tab);
+    const custom = !options.map((value) => String(value).toLowerCase()).includes(current);
     const picker = el("input", { type: "color", value: /^#[0-9a-fA-F]{6}$/.test(current) ? current : "#000000" });
     picker.addEventListener("input", (event) => {
-      lookUi.look = sanitizeLook({ ...lookUi.look, [lookUi.tab]: event.target.value });
+      const patch = { [lookUi.tab]: event.target.value };
+      if (lookUi.tab === "outfitPrimary") patch.outfitColor = event.target.value;
+      if (lookUi.tab === "skin") patch.skin = nearestHex(LOOK_OPTIONS.skin, event.target.value);
+      lookUi.look = sanitizeLook({ ...lookUi.look, ...patch });
       localStorage.setItem(LOOK_KEY, JSON.stringify(lookUi.look));
     });
     picker.addEventListener("change", () => renderLookUi());
@@ -156,9 +188,10 @@ function startLookLoop() {
     ctx.beginPath();
     ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
     ctx.fill();
-    const shown = classShowcase(S.me?.classId) || {};
-    const preview = lookUi.tab === "uniform" ? { ...shown, worn: { hat: false, top: false, shoes: false } } : shown;
-    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000, preview);
+    const shown = classShowcase(S.me?.classId) || { cls: "Warrior", weapon: { id: "training-blade", tier: "starter" } };
+    drawChibiLook(ctx, 110, 214, lookUi.look, 1.55, ts / 1000, {
+      ...shown, worn: { hat: false, top: false, shoes: false }, poseName: "idle", ground: true,
+    });
   };
   lookUi.frame = requestAnimationFrame(loop);
 }
@@ -168,6 +201,7 @@ function openLook() {
   const starting = S.me?.lookChosen ? S.me.look : (cached || S.me?.look || DEFAULT_LOOK);
   lookUi.look = sanitizeLook(starting);
   lookUi.tab = lookKeys()[0] || null;
+  preloadFrames(S.me?.classId || "warrior").then(() => { if (S.lookOpen) renderLookUi(); });
   show("look");
   renderLookUi();
 }
@@ -1904,14 +1938,16 @@ $("job-logout").addEventListener("click", signOut);
 
 $("look-tabs").addEventListener("click", (event) => {
   const key = event.target.dataset.lookKey;
-  if (!key || !Object.prototype.hasOwnProperty.call(LOOK_OPTIONS, key)) return;
+  if (!key || !lookKeys().includes(key)) return;
   lookUi.tab = key;
   renderLookUi();
 });
 $("look-opts").addEventListener("click", (event) => {
   const value = event.target.closest("button")?.dataset.lookValue;
   if (!value || !lookUi.tab) return;
-  lookUi.look = sanitizeLook({ ...lookUi.look, [lookUi.tab]: value });
+  const patch = { [lookUi.tab]: value };
+  if (lookUi.tab === "outfitPrimary") patch.outfitColor = value;
+  lookUi.look = sanitizeLook({ ...lookUi.look, ...patch });
   renderLookUi();
 });
 $("look-random").addEventListener("click", () => {

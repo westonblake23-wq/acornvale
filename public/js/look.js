@@ -1,4 +1,5 @@
 import { paintDoll } from "./hero-doll.js";
+import { framesReady, paintFrames } from "./hero-frames.js";
 // Acornvale character look: data + renderer. Plain JS, no deps.
 // v5: layered illustrated paper doll (hero-doll.js). Same look fields as v3, plus optional uniform.
 // look = { body, skin, hair, hairStyle, eyes, eyeStyle, outfit, outfitColor, uniform }
@@ -60,6 +61,11 @@ import { paintDoll } from "./hero-doll.js";
     const ok = outfitsFor(out.body);
     if (!ok.includes(out.outfit)) out.outfit = ok[0];
     out.uniform = LOOK_OPTIONS.uniform.includes(look && look.uniform) ? look.uniform : (out.body === 'female' ? 'sailor' : 'gakuran');
+    // Additive. Old saves omit these; outfitColor still tints the painted primary until one is chosen.
+    for (const key of ['outfitPrimary', 'outfitSecondary', 'outfitAccent']) {
+      const v = look && look[key];
+      if (typeof v === 'string' && HEX6.test(v)) out[key] = v.toLowerCase();
+    }
     return out;
   }
   function randomLook() {
@@ -191,7 +197,7 @@ import { paintDoll } from "./hero-doll.js";
     const CLS = typeof P.cls === 'string' && GEAR_REST[P.cls] ? P.cls : null;
     const worn = { hat: !!(P.worn && P.worn.hat), top: !!(P.worn && P.worn.top), shoes: !!(P.worn && P.worn.shoes) };
     const gearKnown = !!(P.worn && typeof P.worn === 'object');
-    paintDoll(ctx, L, {
+    const dollPose = {
       bob,
       lean: num(P.lean, 0),
       headTilt: num(P.headTilt, 0),
@@ -217,7 +223,12 @@ import { paintDoll } from "./hero-doll.js";
       uni: LOOK_OPTIONS.uniform.includes(L.uniform) ? L.uniform : (L.body === 'female' ? 'sailor' : 'gakuran'),
       t: t || 0,
       weapon: CLS && P.weapon != null ? weaponLookFor(P.weapon, CLS) : null,
-    });
+      poseName: typeof P.poseName === 'string' ? P.poseName : 'idle',
+      age: num(P.age, 0),
+      speed: num(P.speed, 0),
+      air: P.air === true,
+    };
+    if (!paintFrames(ctx, L, dollPose)) paintDoll(ctx, L, dollPose);
     ctx.restore();
     if (realCtx) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -254,6 +265,12 @@ import { paintDoll } from "./hero-doll.js";
       const ex = Object.assign({}, extra), w = hero && hero.weapon;
       if (w != null && !(pose && pose.weapon != null)) ex.weapon = w;
       if (hero && hero.worn && !(pose && pose.worn)) ex.worn = hero.worn;
+      ex.poseName = poseName || 'idle';
+      ex.age = ageMs || 0;
+      if (hero) {
+        ex.speed = hero.vx || 0;
+        ex.air = hero.onGround === false && !hero.onLadder;
+      }
       return drawChibiLook(ctx, x, y, look, scale, t, Object.assign({}, pose || { bob: 0 }, ex));
     };
   }
@@ -287,7 +304,7 @@ import { paintDoll } from "./hero-doll.js";
   };
 
 const CLASS_GEAR = Object.keys(GEAR_REST);
-const api = { LOOK_OPTIONS, OUTFITS_BY_BODY, DEFAULT_LOOK, outfitsFor, sanitizeLook, randomLook, drawChibiLook, heroBody, CLASS_GEAR, BODY_METRICS, WEAPON_LOOKS, weaponLookFor, weaponMetrics };
+const api = { LOOK_OPTIONS, OUTFITS_BY_BODY, DEFAULT_LOOK, outfitsFor, sanitizeLook, randomLook, drawChibiLook, heroBody, CLASS_GEAR, BODY_METRICS, WEAPON_LOOKS, weaponLookFor, weaponMetrics, framesReady };
 globalThis.AcornLook = api;
 
 export {
@@ -304,4 +321,5 @@ export {
   WEAPON_LOOKS,
   weaponLookFor,
   weaponMetrics,
+  framesReady,
 };
