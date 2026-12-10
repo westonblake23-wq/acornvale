@@ -511,6 +511,7 @@
   // tapered glowing crescent along an arc; angles use the pose convention (0 = down, + = forward, PI = up)
   function crescent(ctx, cx, cy, R, aHead, aTail, W, pal, a, fy) {
     var layers = [[2.1, pal.outer, 0.32], [1.25, pal.mid, 0.85], [0.55, pal.core, 1]], N = 20;
+    if (DET.on && a > 0.02) detCrescentUnder(ctx, cx, cy, R, aHead, aTail, W, a, fy);
     glow(ctx, function () {
       for (var L = 0; L < layers.length; L++) {
         var lw = layers[L][0], col = layers[L][1], la = layers[L][2];
@@ -527,6 +528,7 @@
         ctx.closePath(); ctx.fill();
       }
     });
+    if (DET.on && a > 0.02) detCrescentOver(ctx, cx, cy, R, aHead, aTail, W, pal, a, fy);
   }
   function beam(ctx, x0, y0, x1, y1, w, pal, a) { // glowing straight streak (tapers at x0 tail)
     var dx = x1 - x0, dy = y1 - y0, len = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / len, ny = dx / len;
@@ -538,6 +540,7 @@
         ctx.lineTo(x1 - nx * hw, y1 - ny * hw); ctx.closePath(); ctx.fill();
       }
     });
+    if (DET.on && a > 0.02) detBeam(ctx, x0, y0, x1, y1, w, pal, a);
   }
   // deterministic spark shower. u0 = effect progress at which it spawns.
   function sparks(ctx, pal, ox, oy, u, u0, n, seed, o) {
@@ -547,6 +550,7 @@
         var r = rng(seed * 131 + i * 17 + 7), an = lerp(o.a0, o.a1, r()), sp = lerp(o.s0, o.s1, r()), life = o.life * (0.6 + r() * 0.5);
         if (tau > life) continue; var k = tau / life;
         var x = ox + Math.cos(an) * sp * tau, y = oy + Math.sin(an) * sp * tau + 0.5 * 320 * tau * tau;
+        if (DET.on && DET.budget > 0) { DET.budget--; var vx = Math.cos(an) * sp, vy = Math.sin(an) * sp + 320 * tau; ctx.globalAlpha = clamp01((1 - k) * 0.7); ctx.strokeStyle = pal.spark; ctx.lineWidth = Math.max(0.5, o.size * 0.32); ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - vx * 0.035, y - vy * 0.035); ctx.stroke(); }
         star4(ctx, x, y, o.size * (1 - k * 0.7) * (0.6 + r() * 0.7), r() * 3 + tau * 8, i % 3 ? pal.spark : pal.core, 1 - k);
       }
     });
@@ -563,13 +567,362 @@
   }
   function impact(ctx, pal, x, y, u, u0, size, fy) {
     var k = seg(u, u0, u0 + 0.22); if (k <= 0 || k >= 1) return;
-    var e = EASE.out(k);
+    var e = EASE.out(k), rmf = DET.rm ? 0.45 : 1;
     glow(ctx, function () {
-      radial(ctx, x, y, size * (1.1 + e), pal.core, (1 - k) * 0.9);
+      radial(ctx, x, y, size * (1.1 + e), pal.core, (1 - k) * 0.9 * rmf);
       burst(ctx, x, y, size * (0.5 + 1.1 * e), 8, 0.4, pal.mid, (1 - k) * 0.95);
       burst(ctx, x, y, size * (0.3 + 0.7 * e), 8, 0.0, pal.core, (1 - k));
       ring(ctx, x, y, size * (0.4 + 1.4 * e), 1.6 * (1 - k) + 0.3, pal.core, 1 - k, fy);
     });
+    if (DET.on) detImpact(ctx, x, y, size, k, pal.mid, ((x * 31 + y * 17) | 0) + ((u0 * 100) | 0), fy);
+  }
+
+  // ---------------------------------------------------------------- DETAIL PASS (v12): anime cel-shaded layering on top of every effect
+  // Style: matches the hero / dragon style sheet. Bold dark ink rims, hard-edged (cel) light bands, black / red / gold accents on cores and rims.
+  // Adds: additive inner core + outer bloom, ink-rimmed slash smears with tapered ends and afterimage echoes, speed lines, 1-2 frame white impact
+  // frames, shockwave rings, fine sparks / embers with gravity and motion streaks, element detail (fire embers + heat shimmer, ice shards,
+  // petals / leaves, smoky wisps), soft ground light.
+  // FULL mode only (DET.on). Low / fallback (hero.lowFx, effectsLow, effects:'low', skillFxScale <= 2) skips all of it, so it draws exactly
+  // the v11 effects and stays cheap. prefers-reduced-motion (matchMedia, read at most once a second): no white frames / flashing.
+  // Every extra particle draws from a per-layer budget (DET_BUDGET). Glow dots use cached unit radial gradients (one per colour per context).
+  var DET = { on: false, rm: false, budget: 0 };
+  var DET_BUDGET = 110;
+  var DINK = '#14060c', DGOLD = '#ffc94a', DGOLD_HI = '#fff0b8', DRED = '#c0142e', DRED_HI = '#ff4d5e';
+  var RMQ = { v: false, at: -1e9 };
+  function reducedMotion() {
+    var t = nowMs(); if (t >= RMQ.at && t - RMQ.at < 1000) return RMQ.v; RMQ.at = t;
+    var g = typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : null;
+    try { RMQ.v = !!(g && typeof g.matchMedia === 'function' && g.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (err) { RMQ.v = false; }
+    return RMQ.v;
+  }
+  function detBegin(low, k) { DET.on = !low && !(k > 0 && k <= 2); DET.rm = reducedMotion(); DET.budget = DET_BUDGET; }
+  function detTake(n) { if (DET.budget < n) return false; DET.budget -= n; return true; }
+  var GCACHE = typeof WeakMap !== 'undefined' ? new WeakMap() : null, GFALL = { n: 0, m: {} };
+  function gradFor(ctx, col) {
+    var m; if (GCACHE) { m = GCACHE.get(ctx); if (!m) { m = { n: 0, m: {} }; try { GCACHE.set(ctx, m); } catch (err) { m = GFALL; } } } else m = GFALL;
+    var g = m.m[col]; if (g) return g;
+    if (m.n > 64) { m.m = {}; m.n = 0; }
+    g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    g.addColorStop(0, alpha(col, 1)); g.addColorStop(0.28, alpha(col, 0.62)); g.addColorStop(0.6, alpha(col, 0.18)); g.addColorStop(1, alpha(col, 0));
+    m.m[col] = g; m.n++; return g;
+  }
+  // soft glow dot from a cached unit gradient (no per-call gradient allocation)
+  function softDot(ctx, x, y, r, col, a) {
+    if (!(a > 0.004) || !(r > 0.05) || !isFinite(x) || !isFinite(y)) return;
+    ctx.save(); ctx.translate(x, y); ctx.scale(r, r); ctx.globalAlpha = clamp01(a); ctx.fillStyle = gradFor(ctx, col);
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, 6.2832); ctx.fill(); ctx.restore();
+  }
+  // soft additive light pool on the floor (flattened)
+  function groundLight(ctx, x, y, r, col, a) {
+    if (!(a > 0.01)) return;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(x, y); ctx.scale(1, 0.24);
+    softDot(ctx, 0, 0, r, col, a * 0.75); softDot(ctx, 0, 0, r * 0.42, DGOLD_HI, a * 0.35); ctx.restore();
+  }
+  // anime speed lines: tapered wedges radiating from (cx, cy) between r0 and r1 inside the angle fan [rot - spread/2, rot + spread/2]
+  function speedLines(ctx, cx, cy, r0, r1, n, rot, spread, col, a, seed, w) {
+    if (!(a > 0.02) || !detTake(Math.ceil(n / 3))) return;
+    var r = rng(seed * 7919 + 13), i;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = clamp01(a); ctx.fillStyle = col; ctx.beginPath();
+    for (i = 0; i < n; i++) {
+      var an = spread >= 6.28 ? (i + r() * 0.7) / n * 6.2832 + rot : rot + (r() - 0.5) * spread, ca = Math.cos(an), sa = Math.sin(an);
+      var a0 = r0 * (0.75 + r() * 0.5), a1 = r1 * (0.6 + r() * 0.55), hw = (w || 1.4) * (0.45 + r() * 0.8);
+      ctx.moveTo(cx + ca * a0 - sa * hw, cy + sa * a0 + ca * hw); ctx.lineTo(cx + ca * a1, cy + sa * a1); ctx.lineTo(cx + ca * a0 + sa * hw, cy + sa * a0 - ca * hw); ctx.closePath();
+    }
+    ctx.fill(); ctx.restore();
+  }
+  // parallel speed streaks along a direction (dashes, beams, arrows): band of width `band` centred on (x, y), streaks length `len` pointing back
+  function streaks(ctx, x, y, dx, dy, len, band, n, col, a, seed, w) {
+    if (!(a > 0.02) || !detTake(Math.ceil(n / 3))) return;
+    var L = Math.sqrt(dx * dx + dy * dy) || 1, ux = dx / L, uy = dy / L, nx = -uy, ny = ux, r = rng(seed * 6007 + 5), i;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = clamp01(a); ctx.fillStyle = col; ctx.beginPath();
+    for (i = 0; i < n; i++) {
+      var o = (r() - 0.5) * band, sx = x + nx * o + ux * (r() - 0.5) * len * 0.6, sy = y + ny * o + uy * (r() - 0.5) * len * 0.6, l = len * (0.45 + r() * 0.7), hw = (w || 1) * (0.5 + r() * 0.7);
+      ctx.moveTo(sx + nx * hw, sy + ny * hw); ctx.lineTo(sx - ux * l, sy - uy * l); ctx.lineTo(sx - nx * hw, sy - ny * hw); ctx.closePath();
+    }
+    ctx.fill(); ctx.restore();
+  }
+  // cel shockwave: dark ink ring + hard gold band + bright core hairline (flattened by fy)
+  function shockRing(ctx, x, y, r, w, col, a, fy) {
+    if (!(a > 0.02) || !(r > 0.3)) return;
+    ctx.save(); ctx.translate(x, y); if (fy) ctx.scale(1, fy);
+    ctx.lineWidth = w * 1.9; ctx.strokeStyle = DINK; ctx.globalAlpha = clamp01(a * 0.42); ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.2832); ctx.stroke();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineWidth = w; ctx.strokeStyle = col; ctx.globalAlpha = clamp01(a * 0.9); ctx.stroke();
+    ctx.lineWidth = Math.max(0.5, w * 0.35); ctx.strokeStyle = DGOLD_HI; ctx.globalAlpha = clamp01(a); ctx.stroke();
+    ctx.lineWidth = Math.max(0.4, w * 0.45); ctx.strokeStyle = col; ctx.globalAlpha = clamp01(a * 0.45); ctx.beginPath(); ctx.arc(0, 0, r * 0.78, 0, 6.2832); ctx.stroke();
+    ctx.restore();
+  }
+  // 1-2 frame white impact frame (skipped with reduced motion)
+  function whiteFrame(ctx, x, y, r, k) {
+    if (DET.rm || k >= 1) return;
+    var a = (1 - k) * (1 - k);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    softDot(ctx, x, y, r, '#ffffff', a * 0.9); ctx.globalAlpha = clamp01(a); ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, r * 0.22 * (1 - k * 0.5), 0, 6.2832); ctx.fill();
+    ctx.restore();
+  }
+  // embers: tiny hot dots with motion streaks and gravity. cols: [hot, mid]. up < 0 = rise (fire), > 0 = fall
+  function embers(ctx, x, y, R, u, n, seed, cols, a, g) {
+    if (!(a > 0.02)) return; n = Math.min(n, DET.budget); if (n <= 0) return; DET.budget -= n;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    for (var i = 0; i < n; i++) {
+      var r = rng(seed * 313 + i * 41 + 9), ph = (u * (1.2 + r() * 0.9) + r()) % 1, an = r() * 6.2832, sp = R * (0.5 + r() * 0.9);
+      var px = x + Math.cos(an) * sp * ph, py = y + Math.sin(an) * sp * ph * 0.7 + g * R * ph * ph, vx = Math.cos(an) * sp, vy = Math.sin(an) * sp * 0.7 + 2 * g * R * ph;
+      var aa = a * Math.sin(ph * Math.PI) * (0.6 + 0.4 * r()), sz = 0.6 + r() * 0.9;
+      ctx.globalAlpha = clamp01(aa * 0.8); ctx.strokeStyle = cols[1]; ctx.lineWidth = sz; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - vx * 0.06, py - vy * 0.06); ctx.stroke();
+      ctx.globalAlpha = clamp01(aa); ctx.fillStyle = cols[0]; ctx.beginPath(); ctx.arc(px, py, sz * 0.75, 0, 6.2832); ctx.fill();
+    }
+    ctx.restore();
+  }
+  function petalShape(ctx, x, y, s, rot, col, a) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = clamp01(a); ctx.fillStyle = col; ctx.strokeStyle = DINK; ctx.lineWidth = 0.5;
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.quadraticCurveTo(s * 0.9, -s * 0.2, s * 0.15, s); ctx.lineTo(0, s * 0.7); ctx.lineTo(-s * 0.15, s); ctx.quadraticCurveTo(-s * 0.9, -s * 0.2, 0, -s);
+    ctx.fill(); ctx.stroke(); ctx.globalAlpha = clamp01(a * 0.7); ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(-s * 0.2, -s * 0.35, s * 0.16, s * 0.32, 0.3, 0, 6.2832); ctx.fill(); ctx.restore();
+  }
+  function iceShard(ctx, x, y, s, rot, a) {   // cel: light face + shadow face + ink rim + white glint
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = clamp01(a); ctx.lineJoin = 'round';
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.42, 0); ctx.lineTo(0, s * 0.8); ctx.lineTo(-s * 0.42, 0); ctx.closePath();
+    ctx.fillStyle = '#bfefff'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.42, 0); ctx.lineTo(0, s * 0.8); ctx.closePath(); ctx.fillStyle = '#5fb8e8'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.42, 0); ctx.lineTo(0, s * 0.8); ctx.lineTo(-s * 0.42, 0); ctx.closePath(); ctx.strokeStyle = DINK; ctx.lineWidth = 0.55; ctx.stroke();
+    ctx.globalAlpha = clamp01(a * 0.9); ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(-s * 0.08, -s * 0.7); ctx.lineTo(-s * 0.26, -s * 0.05); ctx.lineTo(-s * 0.12, -s * 0.05); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  // smoky wisp: a dark curling stroke with a coloured rim light
+  function wisp(ctx, x, y, len, ph, col, a) {
+    var i, pts = [];
+    for (i = 0; i <= 6; i++) { var t = i / 6; pts.push([x + Math.sin(t * 4 + ph * 6.28) * len * 0.22 * t, y - t * len]); }
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (i = 1; i < pts.length; i += 2) softDot(ctx, pts[i][0], pts[i][1], len * (0.16 + i * 0.03), '#140a1c', a * 0.4);   // soft dark smoke
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = clamp01(a * 0.55); ctx.strokeStyle = col; ctx.lineWidth = Math.max(0.5, len * 0.035); ctx.stroke();
+    ctx.restore();
+  }
+  // element detail around (x, y) with radius R. env 0..1 = intensity. u drives the cycle (deterministic, no Math.random)
+  function elemFx(ctx, el, x, y, R, u, env, seed, pal, n) {
+    if (!(env > 0.02) || !el) return;
+    var i, r, cnt = Math.min(n || 8, DET.budget); if (cnt <= 0) return; DET.budget -= cnt;
+    if (el === 'fire' || el === 'blood') {
+      var hot = el === 'blood' ? DRED_HI : '#ffd36b', mid = el === 'blood' ? DRED : '#ff6a1a';
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < cnt; i++) {   // rising embers that flicker
+        r = rng(seed * 211 + i * 37 + 1); var ph = (u * (1.4 + r()) + r()) % 1, ex = x + (r() - 0.5) * R * 1.6 + Math.sin(ph * 9 + i) * R * 0.08, ey = y + R * 0.3 - ph * R * 1.5;
+        var fa = env * Math.sin(ph * Math.PI) * (0.55 + 0.45 * Math.abs(Math.sin(u * 50 + i * 2)));
+        softDot(ctx, ex, ey, 1.6 + r() * 1.6, mid, fa * 0.8); ctx.globalAlpha = clamp01(fa); ctx.fillStyle = hot; ctx.beginPath(); ctx.arc(ex, ey, 0.55 + r() * 0.5, 0, 6.2832); ctx.fill();
+      }
+      ctx.globalAlpha = clamp01(env * 0.14); ctx.strokeStyle = '#fff4d6'; ctx.lineWidth = 0.9;   // heat shimmer
+      for (i = 0; i < 3; i++) {
+        ctx.beginPath(); for (var k = 0; k <= 8; k++) { var t = k / 8, sx = x + (i - 1) * R * 0.45 + Math.sin(t * 7 + u * 40 + i * 2) * R * 0.06, sy = y + R * 0.2 - t * R * 1.2; if (k) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (el === 'ice') {
+      for (i = 0; i < cnt; i++) {   // shards thrown out and falling with gravity, white glints
+        r = rng(seed * 223 + i * 43 + 3); var ph2 = (u * (1.1 + r() * 0.6) + r()) % 1, an = -0.3 - r() * 2.5, sp = R * (0.6 + r() * 0.8);
+        var ix = x + Math.cos(an) * sp * ph2, iy = y + Math.sin(an) * sp * ph2 + R * 1.4 * ph2 * ph2, ia = env * Math.sin(ph2 * Math.PI);
+        iceShard(ctx, ix, iy, 2 + r() * 2.2, an + ph2 * 5, ia);
+        if (i % 3 === 0) glow(ctx, function () { star4(ctx, ix, iy, 2.4, u * 6, '#ffffff', ia * Math.abs(Math.sin(u * 30 + i))); });
+      }
+    } else if (el === 'nature') {
+      for (i = 0; i < cnt; i++) {   // sakura petals and leaves drifting on a swirl, gentle gravity
+        r = rng(seed * 227 + i * 47 + 5); var ph3 = (u * (0.8 + r() * 0.5) + r()) % 1, an3 = r() * 6.2832 + ph3 * 3;
+        var lx = x + Math.cos(an3) * R * (0.4 + ph3 * 0.8), ly = y - R * 0.2 + Math.sin(an3) * R * 0.35 + ph3 * R * 0.6, la = env * Math.sin(ph3 * Math.PI);
+        if (i % 3 === 2) { ctx.globalAlpha = clamp01(la); leafShape(ctx, lx, ly, 1.8 + r(), ph3 * 8 + i, i % 2 ? '#7ed957' : '#e8a33a'); ctx.globalAlpha = 1; }
+        else petalShape(ctx, lx, ly, 2.3 + r() * 1.2, ph3 * 7 + i, i % 2 ? '#ffc3d2' : '#ff93b4', la);
+      }
+    } else if (el === 'shadow' || el === 'venom') {
+      var rim = el === 'venom' ? '#9dff6a' : (pal && pal.mid) || '#a77bff';
+      for (i = 0; i < Math.ceil(cnt / 2); i++) {   // smoky wisps curling up
+        r = rng(seed * 229 + i * 53 + 7); var ph4 = (u * (0.9 + r() * 0.5) + r()) % 1;
+        wisp(ctx, x + (r() - 0.5) * R * 1.4, y + R * 0.35 - ph4 * R * 0.5, R * (0.35 + r() * 0.35), ph4 + i, rim, env * Math.sin(ph4 * Math.PI));
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < Math.floor(cnt / 2); i++) {   // red / rim-coloured motes
+        r = rng(seed * 233 + i * 59 + 11); var ph5 = (u * 1.3 + r()) % 1, mx = x + (r() - 0.5) * R * 1.5, my = y + R * 0.3 - ph5 * R;
+        ctx.globalAlpha = clamp01(env * Math.sin(ph5 * Math.PI)); ctx.fillStyle = i % 2 ? DRED_HI : rim; ctx.beginPath(); ctx.arc(mx, my, 0.7 + r() * 0.5, 0, 6.2832); ctx.fill();
+      }
+      ctx.restore();
+    } else if (el === 'earth') {
+      for (i = 0; i < cnt; i++) {   // dust puffs + pebbles with gravity + gold embers
+        r = rng(seed * 239 + i * 61 + 13); var ph6 = (u * 1.2 + r()) % 1, an6 = -0.4 - r() * 2.3, sp6 = R * (0.5 + r());
+        var px = x + Math.cos(an6) * sp6 * ph6, py = y + Math.sin(an6) * sp6 * ph6 + R * 1.6 * ph6 * ph6, pa = env * (1 - ph6);
+        if (i % 2) { ctx.save(); ctx.globalAlpha = clamp01(pa * 0.4); ctx.fillStyle = '#d8bf96'; ctx.beginPath(); ctx.arc(px, py, 2 + ph6 * 3, 0, 6.2832); ctx.fill(); ctx.restore(); }
+        else { ctx.save(); ctx.translate(px, py); ctx.rotate(ph6 * 6 + i); ctx.globalAlpha = clamp01(pa); ctx.fillStyle = '#6b4a2b'; ctx.strokeStyle = DINK; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.moveTo(-1.4, -1); ctx.lineTo(1.5, -0.8); ctx.lineTo(0.9, 1.3); ctx.lineTo(-1.2, 1); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
+      }
+      embers(ctx, x, y, R * 0.9, u, 5, seed + 17, [DGOLD_HI, DGOLD], env * 0.9, 0.9);
+    } else if (el === 'wind') {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+      for (i = 0; i < Math.ceil(cnt / 2); i++) {   // curved wind streaks
+        r = rng(seed * 241 + i * 67 + 17); var ph7 = (u * 1.6 + r()) % 1, wy = y + (r() - 0.5) * R * 1.2, wx = x - R * 0.6 + ph7 * R * 1.6, wl = R * (0.35 + r() * 0.4);
+        ctx.globalAlpha = clamp01(env * Math.sin(ph7 * Math.PI) * 0.7); ctx.strokeStyle = i % 2 ? '#ffffff' : (pal && pal.mid) || '#6df0a4'; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx - wl * 0.5, wy - wl * 0.18, wx - wl, wy + wl * 0.05); ctx.stroke();
+      }
+      ctx.restore();
+      for (i = 0; i < Math.floor(cnt / 2); i++) { r = rng(seed * 251 + i * 71 + 19); var ph8 = (u * 1.3 + r()) % 1; ctx.globalAlpha = clamp01(env * Math.sin(ph8 * Math.PI)); leafShape(ctx, x - R * 0.5 + ph8 * R * 1.5, y + (r() - 0.5) * R + Math.sin(ph8 * 6) * 3, 1.7, ph8 * 9 + i, i % 2 ? '#7ed957' : '#e8a33a'); ctx.globalAlpha = 1; }
+    } else {   // 'light' / 'arcane': gold motes rising + twinkles
+      var c1 = el === 'arcane' ? ((pal && pal.spark) || '#d9b8ff') : DGOLD_HI, c2 = DGOLD;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < cnt; i++) {
+        r = rng(seed * 257 + i * 73 + 23); var ph9 = (u * (1 + r() * 0.6) + r()) % 1, gx = x + (r() - 0.5) * R * 1.6, gy = y + R * 0.3 - ph9 * R * 1.3, ga = env * Math.sin(ph9 * Math.PI);
+        if (i % 3 === 0) star4(ctx, gx, gy, 1.8 + r() * 1.6, u * 5 + i, i % 2 ? c1 : '#ffffff', ga * Math.abs(Math.sin(u * 24 + i)));
+        else { softDot(ctx, gx, gy, 2 + r() * 1.5, c2, ga * 0.6); ctx.globalAlpha = clamp01(ga); ctx.fillStyle = c1; ctx.beginPath(); ctx.arc(gx, gy, 0.6, 0, 6.2832); ctx.fill(); }
+      }
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // full impact accent: white frame (1-2 frames), radial speed lines, cel shockwave, embers with gravity
+  function detImpact(ctx, x, y, size, k, col, seed, fy, el) {
+    if (k <= 0 || k >= 1 || !detTake(3)) return;
+    var e = EASE.out(k);
+    whiteFrame(ctx, x, y, size * 2.2, k / 0.3);
+    ctx.save(); ctx.translate(x, y); if (fy) ctx.scale(1, Math.max(0.45, fy));   // ground impacts: flattened speed lines
+    speedLines(ctx, 0, 0, size * (0.9 + 0.8 * e), size * (2.2 + 1.2 * e), 12, 0, 6.3, k < 0.4 ? '#ffffff' : DGOLD_HI, (1 - k) * 0.6, seed, size * 0.045 + 0.35);
+    ctx.restore();
+    shockRing(ctx, x, y, size * (0.5 + 2.0 * e), (2.4 * (1 - k) + 0.4) * Math.max(0.6, size / 12), col, 1 - k, fy);
+    embers(ctx, x, y, size * 2.2, k * 0.55, 7, seed + 3, el === 'ice' ? ['#ffffff', '#8fe0ff'] : el === 'shadow' ? [DRED_HI, DRED] : [DGOLD_HI, '#ff7a1a'], 1 - k * 0.6, 0.8);
+  }
+  // crescent detail: drawn UNDER the glow bands (dark ink rim = cel outline; same footprint so effect extents do not grow)
+  function detCrescentUnder(ctx, cx, cy, R, aHead, aTail, W, a, fy) {
+    var N = 16, i, t, an, w;
+    ctx.save(); ctx.globalAlpha = clamp01(a * 0.6); ctx.fillStyle = DINK; ctx.beginPath();
+    for (i = 0; i <= N; i++) { t = i / N; an = lerp(aHead, aTail, t); w = W * 2.1 * Math.sin(Math.PI * Math.pow(t, 0.7)); var r = R + w * 0.55; if (i) ctx.lineTo(cx + Math.sin(an) * r, cy + Math.cos(an) * r * (fy || 1)); else ctx.moveTo(cx + Math.sin(an) * r, cy + Math.cos(an) * r * (fy || 1)); }
+    for (i = N; i >= 0; i--) { t = i / N; an = lerp(aHead, aTail, t); w = W * 2.1 * Math.sin(Math.PI * Math.pow(t, 0.7)); var r2 = R - w * 0.45; ctx.lineTo(cx + Math.sin(an) * r2, cy + Math.cos(an) * r2 * (fy || 1)); }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  // crescent detail OVER the bands: hard white core sliver, gold rim hairline, afterimage echoes (inside the arc), inner speed lines
+  function detCrescentOver(ctx, cx, cy, R, aHead, aTail, W, pal, a, fy) {
+    var N = 16, i, t, an, w, j, f = fy || 1;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp01(a); ctx.fillStyle = '#ffffff'; ctx.beginPath();   // hard cel core
+    for (i = 0; i <= N; i++) { t = i / N; an = lerp(aHead, aTail, t * 0.8); w = W * 0.22 * Math.sin(Math.PI * Math.pow(t, 0.6)); var r = R + w * 0.5; if (i) ctx.lineTo(cx + Math.sin(an) * r, cy + Math.cos(an) * r * f); else ctx.moveTo(cx + Math.sin(an) * r, cy + Math.cos(an) * r * f); }
+    for (i = N; i >= 0; i--) { t = i / N; an = lerp(aHead, aTail, t * 0.8); w = W * 0.22 * Math.sin(Math.PI * Math.pow(t, 0.6)); var r2 = R - w * 0.5; ctx.lineTo(cx + Math.sin(an) * r2, cy + Math.cos(an) * r2 * f); }
+    ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = clamp01(a * 0.85); ctx.strokeStyle = DGOLD; ctx.lineWidth = Math.max(0.6, W * 0.09); ctx.lineCap = 'round'; ctx.beginPath();   // gold rim
+    for (i = 0; i <= N; i++) { t = i / N; an = lerp(aHead, aTail, t * 0.9); w = W * 1.25 * Math.sin(Math.PI * Math.pow(t * 0.9, 0.7)); var r3 = R + w * 0.55; if (i) ctx.lineTo(cx + Math.sin(an) * r3, cy + Math.cos(an) * r3 * f); else ctx.moveTo(cx + Math.sin(an) * r3, cy + Math.cos(an) * r3 * f); }
+    ctx.stroke();
+    var dA = (aTail - aHead) * 0.14;   // afterimage echoes: earlier copies of the head, slightly inside the arc
+    for (j = 1; j <= 2; j++) {
+      ctx.globalAlpha = clamp01(a * (j === 1 ? 0.32 : 0.16)); ctx.fillStyle = pal.mid; ctx.beginPath();
+      var Rj = R * (1 - 0.06 * j), h = aHead + dA * j;
+      for (i = 0; i <= 10; i++) { t = i / 10; an = lerp(h, aTail, t); w = W * 0.9 * Math.sin(Math.PI * Math.pow(t, 0.7)); var r4 = Rj + w * 0.5; if (i) ctx.lineTo(cx + Math.sin(an) * r4, cy + Math.cos(an) * r4 * f); else ctx.moveTo(cx + Math.sin(an) * r4, cy + Math.cos(an) * r4 * f); }
+      for (i = 10; i >= 0; i--) { t = i / 10; an = lerp(h, aTail, t); w = W * 0.9 * Math.sin(Math.PI * Math.pow(t, 0.7)); var r5 = Rj - w * 0.4; ctx.lineTo(cx + Math.sin(an) * r5, cy + Math.cos(an) * r5 * f); }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = clamp01(a * 0.7); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(0.5, W * 0.06);   // speed lines along the inside of the arc
+    for (j = 0; j < 3; j++) {
+      var rr = R - W * (0.55 + j * 0.28), s0 = 0.08 + j * 0.12, s1 = s0 + 0.32 - j * 0.06; ctx.beginPath();
+      for (i = 0; i <= 6; i++) { an = lerp(aHead, aTail, lerp(s0, s1, i / 6)); var px = cx + Math.sin(an) * rr, py = cy + Math.cos(an) * rr * f; if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // beam detail: ink edges, white-hot core line, gold rims, parallel speed streaks
+  function detBeam(ctx, x0, y0, x1, y1, w, pal, a) {
+    var dx = x1 - x0, dy = y1 - y0, len = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / len, ny = dx / len, hw = w * 1.3;
+    ctx.save(); ctx.lineCap = 'round';
+    ctx.globalAlpha = clamp01(a * 0.5); ctx.strokeStyle = DINK; ctx.lineWidth = Math.max(0.6, w * 0.16);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 + nx * hw, y1 + ny * hw); ctx.moveTo(x0, y0); ctx.lineTo(x1 - nx * hw, y1 - ny * hw); ctx.stroke();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp01(a * 0.8); ctx.strokeStyle = DGOLD; ctx.lineWidth = Math.max(0.5, w * 0.08);
+    ctx.beginPath(); ctx.moveTo(x0 + (x1 - x0) * 0.2, y0 + (y1 - y0) * 0.2); ctx.lineTo(x1 + nx * hw * 0.75, y1 + ny * hw * 0.75); ctx.moveTo(x0 + (x1 - x0) * 0.2, y0 + (y1 - y0) * 0.2); ctx.lineTo(x1 - nx * hw * 0.75, y1 - ny * hw * 0.75); ctx.stroke();
+    ctx.globalAlpha = clamp01(a); ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(0.6, w * 0.22);
+    ctx.beginPath(); ctx.moveTo(x0 + dx * 0.35, y0 + dy * 0.35); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.restore();
+    streaks(ctx, x1 - dx * 0.25, y1 - dy * 0.25, dx, dy, Math.min(len * 0.5, 40), w * 2.6, 6, pal.core || '#ffffff', a * 0.7, (x0 * 13 + y0 * 7) | 0, Math.max(0.5, w * 0.08));
+  }
+  // per-skill element / ground-light profile: el, [ox, oy] centre (K=1 units from the skill scale origin, + = up), R, envelope [u0, u1], hit u, dash
+  var SKILL_DET = {
+    'Warrior:crescent':  { el: 'fire',   c: [0, 30], R: 30, env: [0.2, 0.85] },
+    'Warrior:whirlwind': { el: 'fire',   c: [0, 20], R: 30, env: [0.1, 0.95] },
+    'Warrior:quake':     { el: 'earth',  c: [0, 6],  R: 34, env: [0.45, 1] },
+    'Warrior:uppercut':  { el: 'fire',   c: [0, 30], R: 22, env: [0.3, 1] },
+    'Warrior:aegis':     { el: 'light',  c: [0, 24], R: 24, env: [0.1, 1], hit: 0.48, hc: [0, 24] },
+    'Mage:bloom':        { el: 'arcane', c: [0, 22], R: 26, env: [0.25, 1] },
+    'Mage:meteor':       { el: 'fire',   c: [0, 14], R: 30, env: [0.5, 1] },
+    'Mage:spirits':      { el: 'nature', c: [10, 30], R: 34, env: [0.1, 1] },
+    'Mage:frost':        { el: 'ice',    c: [0, 20], R: 30, env: [0.3, 1], hit: 0.72, hc: [0, 14] },
+    'Mage:vortex':       { el: 'shadow', c: [0, 20], R: 30, env: [0.15, 1], hit: 0.72, hc: [0, 18] },
+    'Archer:gale':       { el: 'wind',   c: [24, 24], R: 30, env: [0.35, 0.8], dash: [1, 0] },
+    'Archer:rain':       { el: 'nature', c: [0, 10], R: 30, env: [0.45, 1] },
+    'Archer:pierce':     { el: 'light',  c: [16, 26], R: 28, env: [0.1, 0.95], dash: [1, 0] },
+    'Archer:ricochet':   { el: 'light',  c: [20, 30], R: 30, env: [0.35, 0.9] },
+    'Archer:thornvines': { el: 'nature', c: [0, 12], R: 30, env: [0.4, 1] },
+    'Thief:flurry':      { el: 'shadow', c: [0, 22], R: 24, env: [0.1, 0.85], dash: [1, 0] },
+    'Thief:shadowstep':  { el: 'shadow', c: [-14, 20], R: 30, env: [0.1, 1], dash: [1, 0] },
+    'Thief:kunai':       { el: 'shadow', c: [16, 18], R: 26, env: [0.3, 0.85] },
+    'Thief:smokebomb':   { el: 'venom',  c: [0, 14], R: 30, env: [0.5, 1], hit: 0.5, hc: [0, 8], flat: 0.4 },
+    'Thief:chaindash':   { el: 'shadow', c: [0, 20], R: 34, env: [0.2, 0.95], dash: [1, 0] }
+  };
+  function skillDetail(ctx, layer, p, pal, u, seed) {
+    var D = SKILL_DET[p.cls + ':' + p.sid]; if (!D) return;
+    var ox = WO[0], env = seg(u, D.env[0], D.env[0] + 0.1) * (1 - seg(u, D.env[1] - 0.12, D.env[1]));
+    var cx = ox + D.c[0], cy = GROUND - D.c[1];
+    if (layer === 'back') { groundLight(ctx, ox, GROUND, D.R * 1.5, pal.mid, env * 0.55); return; }
+    elemFx(ctx, D.el, cx, cy, D.R, u, env, seed + 101, pal, 10);
+    if (D.dash && env > 0.05) streaks(ctx, cx - D.R * 0.3, cy, D.dash[0], D.dash[1], D.R * 0.9, D.R * 1.1, 7, '#ffffff', env * 0.45, seed + 7, 0.8);
+    if (D.hit != null) {
+      var k = seg(u, D.hit, D.hit + 0.2);
+      if (k > 0 && k < 1) detImpact(ctx, ox + D.hc[0], GROUND - D.hc[1], 10, k, pal.mid, seed + 31, D.flat, D.el);
+    }
+  }
+  // tier 1-4 basic attack: element detail at the weapon tip (tier >= 2), streaks on the swing (tier >= 3), faint ground light
+  var TRAIL_EL = { flame: 'fire', frost: 'ice', leaf: 'nature', wisp: 'shadow' };
+  function attackDetail(ctx, layer, p, pal, u, seed) {
+    var W = p.W, lvl = W ? W.tier : 1, env = seg(u, 0.12, 0.3) * (1 - seg(u, 0.7, 0.95));
+    if (env <= 0.02) return;
+    if (layer === 'back') { groundLight(ctx, 6 + p.dx, GROUND, 18 + lvl * 3, pal.mid, env * (0.18 + 0.05 * lvl)); return; }
+    var T = p.wfx && p.wfx[0], tx = T ? T[2] : CUR.slashX + p.dx, ty = T ? T[3] : CUR.mid;
+    if (lvl >= 2) elemFx(ctx, (W && TRAIL_EL[W.trail]) || (W && W.element && W.element !== 'none' ? W.element : 'light'), tx, ty, 8 + lvl * 2, u, env * 0.9, seed + 41, pal, lvl * 2);
+    if (lvl >= 3 && p.wfx && p.wfx.length > 2) { var b = p.wfx[Math.min(p.wfx.length - 1, 3)]; streaks(ctx, tx, ty, tx - b[2], ty - b[3], 14 + lvl * 2, 8, 3 + lvl, '#ffffff', env * 0.5, seed + 9, 0.6); }
+  }
+  // god signature basic attack accents, kept close to the hero / anchor so the measured phone-fit extents (GOD_FIT_EXT) still hold
+  var GOD_DET = { scythe: { el: 'blood', hit: 0.36, col: DRED }, staff: { el: 'fire', hit: 0.32, col: DRED }, bow: { el: 'light', hit: 0.34, col: DGOLD }, daggers: { el: 'shadow', hit: 0.4, col: DRED } };
+  function godDetail(ctx, layer, p, u, seed) {
+    var W = p.W, gk = W.gkind || 'scythe', G = GOD_DET[gk] || GOD_DET.scythe, T = p.wfx && p.wfx[0]; if (!T) return;
+    var env = seg(u, 0.1, 0.25) * (1 - seg(u, 0.72, 0.95)), kk = WK > 0 ? WK : 1;
+    if (layer === 'back') { var Rs = 16 * Math.min(kk, 2), g0 = W2L([Rs * 0.9, GROUND]); groundLight(ctx, g0[0], g0[1], Rs / kk, G.col, env * 0.6); return; }
+    var a = W2L([T[2], T[3]]);
+    elemFx(ctx, G.el, a[0], a[1], 10, u, env, seed + 211, null, 9);
+    if (gk === 'staff') {   // cel detail on the forward beam (forward extent is not fitted for the staff): ink edges, gold rims, white-hot core, streaks
+      var fire = seg(u, 0.3, 0.4) * (1 - seg(u, 0.74, 1));
+      if (fire > 0.02) { var len = 40 + 190 * EASE.out(seg(u, 0.3, 0.62)); detBeam(ctx, a[0], a[1], a[0] + len, a[1], 13, { core: DGOLD_HI }, fire); }
+    }
+    var k = seg(u, G.hit, G.hit + 0.18);
+    if (k > 0 && k < 1) {
+      var s = 7;
+      whiteFrame(ctx, a[0], a[1], s * 2.4, k / 0.3);
+      speedLines(ctx, a[0], a[1], s * 0.8, s * (2 + 1.2 * EASE.out(k)), 12, 0, 6.3, k < 0.5 ? '#ffffff' : DGOLD_HI, (1 - k) * 0.85, seed + 5, 0.9);
+      shockRing(ctx, a[0], a[1], s * (0.5 + 1.6 * EASE.out(k)), 1.8 * (1 - k) + 0.4, G.col, 1 - k);
+    }
+  }
+  // one-shot accents (level-up / class swap)
+  function detLevelUp(ctx, layer, e, u, K) {
+    var fade = 1 - seg(u, 0.72, 1), rise = EASE.out(seg(u, 0, 0.22));
+    if (layer === 'back') { groundLight(ctx, 0, 0, 30 + 10 * K, DGOLD, rise * fade * 0.9); return; }
+    var k0 = seg(u, 0.0, 0.16);
+    if (k0 > 0 && k0 < 1) shockRing(ctx, 0, -1, (8 + (30 + 8 * K) * EASE.out(k0)), 2.6 * (1 - k0) + 0.5, DGOLD, 1 - k0, 0.3);
+    var sl = seg(u, 0.03, 0.12) * (1 - seg(u, 0.5, 0.8));
+    if (sl > 0) {   // vertical speed lines rushing up around the column
+      var cw = 12 + 6 * K;
+      streaks(ctx, -cw, -30 - 10 * K, 0, -1, 26 + 8 * K, 10, 4, DGOLD_HI, sl * 0.55, (e.seed | 0) + ((u * 20) | 0), 0.9);
+      streaks(ctx, cw, -30 - 10 * K, 0, -1, 26 + 8 * K, 10, 4, '#ffffff', sl * 0.55, (e.seed | 0) + 7 + ((u * 20) | 0), 0.9);
+    }
+    if (u > 0.15) embers(ctx, 0, -50 - 10 * K, 26 + 8 * K, u, 12, (e.seed | 0) + 3, [DGOLD_HI, DGOLD], fade, 1.2);
+    elemFx(ctx, 'light', 0, -30, 18 + 4 * K, u, rise * fade, (e.seed | 0) + 9, null, 8);
+    if (u < 0.12) whiteFrame(ctx, 0, -26, 28 + 6 * K, u / 0.08);
+  }
+  var SWAP_EL = { Warrior: 'fire', Mage: 'arcane', Archer: 'nature', Thief: 'shadow' };
+  function detClassSwap(ctx, layer, e, u, K) {
+    var mid = CLASS_SWAP_AT, B = PAL[e.to] || PAL.Warrior, A = PAL[e.from] || PAL.Warrior;
+    if (layer === 'back') { groundLight(ctx, 0, 0, 28 + 10 * K, u < mid ? A.mid : B.mid, seg(u, 0, 0.1) * (1 - seg(u, 0.85, 1)) * 0.8); return; }
+    if (u < mid) speedLines(ctx, 0, -24, 8 + 4 * K, (30 + 10 * K) * (1 - 0.5 * seg(u, 0, mid)), 16, u * 3, 6.3, A.core, seg(u, 0.1, 0.25) * (1 - seg(u, mid - 0.06, mid)) * 0.5, (e.seed | 0) + ((u * 14) | 0), 0.8);
+    var k = seg(u, mid, mid + 0.2);
+    if (k > 0 && k < 1) {
+      whiteFrame(ctx, 0, -26, 34 + 8 * K, k / 0.25);
+      speedLines(ctx, 0, -26, 10 + 3 * K, (34 + 12 * K) * (0.6 + 0.6 * EASE.out(k)), 18, 0, 6.3, k < 0.5 ? '#ffffff' : DGOLD_HI, (1 - k) * 0.9, (e.seed | 0) + 21, 1.2);
+      shockRing(ctx, 0, -2, 10 + (36 + 12 * K) * EASE.out(k), 3 * (1 - k) + 0.5, B.mid, 1 - k, 0.34);
+    }
+    if (u >= mid) { var bu = (u - mid) / (1 - mid); elemFx(ctx, SWAP_EL[e.to] || 'light', 0, -28, 20 + 5 * K, bu, (1 - seg(bu, 0.6, 1)), (e.seed | 0) + 13, B, 10); embers(ctx, 0, -26, 30 + 8 * K, bu * 0.7, 10, (e.seed | 0) + 5, [DGOLD_HI, B.mid], 1 - seg(bu, 0.5, 1), 1); }
   }
 
   // ---------------------------------------------------------------- EFFECTS
@@ -712,7 +1065,16 @@
     var W = p.W, pts = p.wfx, u = p.u, lvl = W.tier, n = pts.length; if (!n || lvl < 2) return;
     var act = seg(u, 0.06, 0.2) * (1 - seg(u, 0.78, 1)); if (act <= 0.02) return;
     var P = W.flair || PAL[p.cls], T = pts[0], tx = T[2], ty = T[3], i, k, r;
-    // 1. coloured trail along the swing (thicker and brighter with tier)
+    // 1. coloured trail along the swing (thicker and brighter with tier). Full detail: dark ink rim under it (cel outline)
+    if (n > 1 && DET.on) {
+      ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = DINK;
+      for (k = 0; k < n - 1; k++) {
+        var f0 = 1 - k / (n - 1), a0 = pts[k], b0 = pts[k + 1], q0 = k ? pts[k - 1] : a0;
+        ctx.globalAlpha = clamp01(act * f0 * 0.32); ctx.lineWidth = (1.2 + lvl * 0.9) * f0 + 2.2;
+        ctx.beginPath(); ctx.moveTo((q0[2] + a0[2]) / 2, (q0[3] + a0[3]) / 2); ctx.quadraticCurveTo(a0[2], a0[3], (a0[2] + b0[2]) / 2, (a0[3] + b0[3]) / 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
     if (n > 1) glow(ctx, function () {
       ctx.lineCap = 'round';
       for (k = 0; k < n - 1; k++) {
@@ -1271,6 +1633,7 @@
   // layer: 'back' (drawn before the body) or 'front' (after).  ctx is in hero-local space.
   function drawEffects(ctx, layer, p, seed) {
     CUR = p.M || buildMetrics(BODY_METRICS.builtin);
+    detBegin(!!p.lowFx, p.fxK);
     var cls = p.cls, pal = PAL[cls], u = p.u, Kk = p.K, pose = p.pose;
     var WPN = p.W || null, GODATK = pose === 'attack' && !!WPN && WPN.god;
     var FXK = pose === 'skill' ? (p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : GODATK ? (p.atkK > 0 ? p.atkK : p.fxK > 0 ? p.fxK : SKILL_FX_SCALE) : 1;
@@ -1294,6 +1657,7 @@
       else if (cls === 'Mage') mageFx(ctx, layer, p, pal, u, Kk, fadeOut, seed);
       else if (cls === 'Archer' && layer === 'front') archerFx(ctx, p, pal, u, Kk, fadeOut, seed);
       else if (cls === 'Thief' && layer === 'front') thiefFx(ctx, p, pal, u, Kk, fadeOut, seed);
+      if (DET.on) { if (GODATK) godDetail(ctx, layer, p, u, seed); else if (pose === 'skill') skillDetail(ctx, layer, p, pal, u, seed); else attackDetail(ctx, layer, p, pal, u, seed); }
       if (FXK !== 1) { ctx.restore(); WK = 1; WO = [0, GROUND]; }
       if (layer === 'front' && WPN && p.wfx) weaponFlair(ctx, p, seed);
     } else if (pose === 'hit' && layer === 'front') {
@@ -2770,7 +3134,7 @@
       }
     });
     // quick body flash
-    var bf = seg(u, 0.0, 0.05) * (1 - seg(u, 0.06, 0.3));
+    var bf = seg(u, 0.0, 0.05) * (1 - seg(u, 0.06, 0.3)) * (DET.rm ? 0.35 : 1);
     if (bf > 0) glow(ctx, function () { radial(ctx, 0, -26, 30 + 6 * K, '#ffffff', bf * 0.75); radial(ctx, 0, -26, 18, goldCore, bf * 0.6); });
     // "LEVEL UP!" pop above the head (+ optional level line, e.g. "Warrior 12")
     var tin = seg(u, 0.08, 0.3), tout = 1 - seg(u, 0.82, 1);
@@ -2827,7 +3191,7 @@
       return;
     }
     // midpoint flash / silhouette burst
-    var fl = seg(u, mid - 0.07, mid) * (1 - seg(u, mid, mid + 0.16));
+    var fl = seg(u, mid - 0.07, mid) * (1 - seg(u, mid, mid + 0.16)) * (DET.rm ? 0.35 : 1);
     if (fl > 0) glow(ctx, function () {
       radial(ctx, 0, -26, 26 + 7 * K, '#ffffff', fl * 0.95);
       burst(ctx, 0, -26, (20 + 7 * K) * (0.7 + 0.3 * fl), 12, u * 2, B.core, fl * 0.85);
@@ -2889,17 +3253,20 @@
   function drawQueuedFx(ctx, hero, nowMs, layer, facing) {
     var live; try { live = liveFx(hero, nowMs); } catch (err) { return 0; }
     if (!live) return 0;
-    var low = lowOf(hero), K = fxScaleOf(hero), n = 0;
+    var low = lowOf(hero), K = fxScaleOf(hero), n = 0, d0 = DET.on, d1 = DET.rm, d2 = DET.budget;
+    detBegin(low, K);
     for (var i = 0; i < live.length; i++) {
       var it = live[i];
       ctx.save();
       try {
         if (facing < 0) ctx.scale(-1, 1);    // inside drawHeroAnim's flipped frame: keep swirls / text un-mirrored
         if (it.e.kind === 'swap') drawClassSwap(ctx, layer, it.e, it.u, K, low); else drawLevelUp(ctx, layer, it.e, it.u, K, low);
+        if (DET.on) { if (it.e.kind === 'swap') detClassSwap(ctx, layer, it.e, it.u, K); else detLevelUp(ctx, layer, it.e, it.u, K); }
         n++;
       } catch (err) { /* skip this effect */ }
       ctx.restore();
     }
+    DET.on = d0; DET.rm = d1; DET.budget = d2;
     return n;
   }
   // For callers that draw heroes their own way. ctx is the canvas context in screen space (no hero transform).

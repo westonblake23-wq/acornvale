@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Acornvale UI polish v1.4.0  -  drop-in sheet / panel / nav / skill / bag / chat motion
+   Acornvale UI polish v1.5.0  -  drop-in sheet / panel / nav / skill / bag / chat motion
    Load AFTER /css/app.css:
      <link rel="stylesheet" href="/css/app.css">
      <link rel="stylesheet" href="/css/ui-polish.css">
@@ -694,6 +694,353 @@ nav button.aui-bounce {
   100% { opacity: 0; }
 }
 
+/* ==========================================================================
+   10. Lacquer skin (v1.5.0) - matches the hero / dragon style sheet:
+   bold ink lines, cel shading (hard bands, no soft gradients), black lacquer,
+   crimson + gold trim. Restyles the game's own classes only (no DOM changes).
+   Ornaments / textures are tiny inline SVGs (no image files). Nothing here
+   animates except the one-shot gold shine; Effects Low + reduced motion drop it.
+   To go back to the old look, ship ui-polish.v5.bak.css (v1.4.0).
+   ========================================================================== */
+:root {
+  --lq-ink: #070405;
+  --lq-black: #140d0e;
+  --lq-black-2: #1e1416;
+  --lq-black-3: #2a1c1e;
+  --lq-crimson: #a3142a;
+  --lq-crimson-hi: #d8283f;
+  --lq-crimson-lo: #5e0b17;
+  --lq-gold: #e8b54a;
+  --lq-gold-hi: #ffe08a;
+  --lq-gold-lo: #8a5a17;
+  --lq-paper: #f3e3bd;
+  --lq-wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23e8b54a' stroke-opacity='.075' stroke-width='1'%3E%3Cpath d='M-12 12a12 12 0 0 1 24 0M12 12a12 12 0 0 1 24 0M-8 12a8 8 0 0 1 16 0M16 12a8 8 0 0 1 16 0M-4 12a4 4 0 0 1 8 0M20 12a4 4 0 0 1 8 0'/%3E%3Cpath d='M0 24a12 12 0 0 1 24 0M4 24a8 8 0 0 1 16 0M8 24a4 4 0 0 1 8 0'/%3E%3C/g%3E%3C/svg%3E");
+  --lq-corner: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M4 46V14Q4 4 14 4H46' fill='none' stroke='%23070405' stroke-width='5'/%3E%3Cpath d='M4 46V14Q4 4 14 4H46' fill='none' stroke='%23e8b54a' stroke-width='2'/%3E%3Cpath d='M10 40V17Q10 10 17 10H40' fill='none' stroke='%23a3142a' stroke-width='1.6'/%3E%3Cpath d='M23 10q4 3 8 0M10 23q3 4 0 8' fill='none' stroke='%23e8b54a' stroke-width='1.3' stroke-linecap='round'/%3E%3Cg transform='translate(15.5 15.5)' fill='%23d8283f' stroke='%23070405' stroke-width='1.1' stroke-linejoin='round'%3E%3Cpath d='M0 0C-3.2-2.6-3.6-6.4-1.2-8.2L0-7 1.2-8.2C3.6-6.4 3.2-2.6 0 0Z' transform='rotate(0)'/%3E%3Cpath d='M0 0C-3.2-2.6-3.6-6.4-1.2-8.2L0-7 1.2-8.2C3.6-6.4 3.2-2.6 0 0Z' transform='rotate(72)'/%3E%3Cpath d='M0 0C-3.2-2.6-3.6-6.4-1.2-8.2L0-7 1.2-8.2C3.6-6.4 3.2-2.6 0 0Z' transform='rotate(144)'/%3E%3Cpath d='M0 0C-3.2-2.6-3.6-6.4-1.2-8.2L0-7 1.2-8.2C3.6-6.4 3.2-2.6 0 0Z' transform='rotate(216)'/%3E%3Cpath d='M0 0C-3.2-2.6-3.6-6.4-1.2-8.2L0-7 1.2-8.2C3.6-6.4 3.2-2.6 0 0Z' transform='rotate(288)'/%3E%3C/g%3E%3Ccircle cx='15.5' cy='15.5' r='2' fill='%23ffe08a' stroke='%23070405' stroke-width='.9'/%3E%3C/svg%3E");
+  --lq-coin: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='%23e8a92e' stroke='%23070405' stroke-width='1.3'/%3E%3Cpath d='M8 1.6A6.4 6.4 0 0 0 2.2 10.6L13.4 4.3A6.4 6.4 0 0 0 8 1.6Z' fill='%23ffd96a'/%3E%3Ccircle cx='8' cy='8' r='4.7' fill='none' stroke='%239a6512' stroke-width='.9'/%3E%3Crect x='6.3' y='6.3' width='3.4' height='3.4' fill='%233a1d06' stroke='%23070405' stroke-width='.7'/%3E%3Cpath d='M3.6 5.4l1.6-1.6' stroke='%23fff6d0' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E");
+  --bg: #171011;
+  --bg-deep: #0d0809;
+  --card: #261a1c;
+  --line: #070405;
+  --muted: #cdbba6;
+}
+body { background: var(--lq-black); }
+
+/* ---- panels: bottom sheet, modal, class master, iOS hint ---- */
+.sheet-card,
+.modal-card,
+.class-card,
+.ios-hint-card {
+  background-color: var(--lq-black);
+  background-image:
+    linear-gradient(180deg, rgba(255, 236, 200, .055) 0 46px, rgba(0, 0, 0, 0) 46px),
+    var(--lq-wave);
+  background-size: auto, 24px 24px;
+  border: 3px solid var(--lq-ink);
+  box-shadow:
+    inset 0 0 0 2px var(--lq-gold),
+    inset 0 0 0 4px var(--lq-ink),
+    inset 0 0 0 5px var(--lq-crimson),
+    inset 0 10px 24px rgba(0, 0, 0, .45),
+    0 -10px 34px rgba(0, 0, 0, .45);
+}
+.sheet-card { border-bottom: 0; border-radius: 22px 22px 0 0; }
+.sheet-card::before,
+.sheet-card::after,
+.modal-card::before,
+.modal-card::after,
+.class-card::before,
+.class-card::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  width: 44px;
+  height: 44px;
+  background: var(--lq-corner) no-repeat center / contain;
+  pointer-events: none;
+  z-index: 2;
+}
+.sheet-card::before, .modal-card::before, .class-card::before { left: 3px; }
+.sheet-card::after, .modal-card::after, .class-card::after { right: 3px; transform: scaleX(-1); }
+.modal-card, .class-card { position: relative; }
+.sheet-grab::before {
+  width: 54px;
+  height: 6px;
+  background: linear-gradient(180deg, var(--lq-gold-hi) 0 50%, var(--lq-gold) 50%);
+  box-shadow: 0 0 0 2px var(--lq-ink);
+}
+.sheet-head h2, .class-head h2, .modal-card h2, .ios-hint-card h2 {
+  color: var(--lq-paper);
+  text-shadow: 2px 2px 0 var(--lq-ink), -1px -1px 0 var(--lq-ink), 1px -1px 0 var(--lq-ink), -1px 1px 0 var(--lq-ink), 0 3px 0 var(--lq-crimson-lo);
+  letter-spacing: .01em;
+}
+#sheet-title::after {             /* small crimson + gold underline ornament */
+  content: "";
+  display: block;
+  width: 64px;
+  height: 4px;
+  margin-top: 4px;
+  background: linear-gradient(90deg, var(--lq-crimson) 0 70%, var(--lq-gold) 70% 100%);
+  box-shadow: 0 0 0 1.5px var(--lq-ink);
+  border-radius: 2px;
+}
+.sheet-id { color: var(--lq-gold); text-shadow: 1px 1px 0 var(--lq-ink); }
+.sheet-backdrop { background: rgba(6, 3, 4, .58); }
+
+/* ---- cards / rows / chips ---- */
+.card,
+.chat-line,
+.slot-chip,
+.stat-row,
+#board-list li,
+.class-row {
+  background-color: var(--lq-black-2);
+  background-image: linear-gradient(180deg, rgba(255, 240, 210, .07) 0 10px, rgba(0, 0, 0, 0) 10px);
+  border: 2px solid var(--lq-ink);
+  box-shadow: inset 0 0 0 1px rgba(232, 181, 74, .38), inset 3px 0 0 1px var(--lq-crimson), 0 2px 0 var(--lq-ink);
+}
+.card.here { border-color: var(--lq-gold); box-shadow: inset 0 0 0 1px var(--lq-gold-hi), inset 3px 0 0 1px var(--lq-crimson), 0 0 10px rgba(232, 181, 74, .45); }
+.card-top b, .slot-chip b { color: var(--lq-paper); }
+.slot-chip b { color: var(--lq-gold); }
+.derived span { background: var(--lq-black-3); border: 1.5px solid var(--lq-ink); box-shadow: inset 0 0 0 1px rgba(232, 181, 74, .25); }
+.points b, .power, .rank, .away-time { color: var(--lq-gold); text-shadow: 1px 1px 0 var(--lq-ink); }
+.rank-pip { background: var(--lq-black-3); box-shadow: 0 0 0 1.5px var(--lq-ink); }
+.rank-pip.on { background: linear-gradient(180deg, var(--lq-gold-hi) 0 50%, var(--lq-gold) 50%); }
+h3 { color: var(--lq-gold); text-shadow: 1px 1px 0 var(--lq-ink); }
+
+/* ---- buttons: cel bands, ink border, hard highlight ---- */
+.primary,
+.chat-form button,
+.friend-form button,
+.auto-toggle.on {
+  background: linear-gradient(180deg, var(--lq-gold-hi) 0 46%, #f2bd45 46% 78%, #d99a26 78%);
+  color: #2a1206;
+  border: 3px solid var(--lq-ink);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, .7), inset 0 -3px 0 var(--lq-gold-lo), 0 3px 0 var(--lq-ink);
+  text-shadow: 0 1px 0 rgba(255, 245, 210, .6);
+}
+.ghost,
+.tiny,
+.panel-close,
+.subtabs button,
+.plus,
+.look-tabs button,
+.spawn-chiprow button,
+.spawn-god,
+.house-row button,
+.storage-col button,
+.portal-tap {
+  background: linear-gradient(180deg, #3a2729 0 46%, var(--lq-black-3) 46%);
+  color: var(--lq-paper);
+  border: 3px solid var(--lq-ink);
+  box-shadow: inset 0 0 0 1px rgba(232, 181, 74, .55), inset 0 -3px 0 rgba(0, 0, 0, .35), 0 2px 0 var(--lq-ink);
+}
+.subtabs button { color: var(--muted); background: linear-gradient(180deg, #24181a 0 46%, #1a1112 46%); }
+.subtabs button.active,
+.look-tabs button.on,
+.spawn-chiprow button.on,
+.spawn-god.on,
+.autosell-toggle.on {
+  background: linear-gradient(180deg, #c42238 0 46%, var(--lq-crimson) 46% 80%, var(--lq-crimson-lo) 80%);
+  color: #fff4e0;
+  border-color: var(--lq-ink);
+  box-shadow: inset 0 0 0 1px var(--lq-gold), inset 0 2px 0 rgba(255, 190, 190, .45), 0 2px 0 var(--lq-ink);
+  text-shadow: 1px 1px 0 var(--lq-ink);
+}
+input, .dev-form input, .dev-form select {
+  background: var(--lq-ink);
+  border: 3px solid #2e2022;
+  box-shadow: inset 0 3px 0 rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(232, 181, 74, .18);
+  color: var(--lq-paper);
+}
+input:focus, .dev-form input:focus { border-color: var(--lq-gold); }
+
+/* menu grid tiles */
+.menu-grid button {
+  background: linear-gradient(180deg, #34232a 0 48%, #22161a 48% 82%, #170e10 82%);
+  border: 3px solid var(--lq-ink);
+  color: var(--lq-paper);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 181, 74, .7), inset 0 -4px 0 var(--lq-crimson-lo), 0 3px 0 var(--lq-ink);
+  text-shadow: 1px 1px 0 var(--lq-ink);
+}
+.menu-grid button::after {          /* thin crimson notch under the glyph */
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 9px;
+  width: 22px;
+  height: 3px;
+  margin-left: -11px;
+  background: var(--lq-crimson);
+  box-shadow: 0 0 0 1px var(--lq-ink);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.menu-grid button .menu-glyph {
+  color: var(--lq-gold);
+  text-shadow: 1.5px 1.5px 0 var(--lq-ink), -1px -1px 0 var(--lq-ink), 1px -1px 0 var(--lq-ink), -1px 1px 0 var(--lq-ink);
+}
+.menu-grid .effects-toggle.on,
+.effects-toggle.on {
+  background: linear-gradient(180deg, #c42238 0 48%, var(--lq-crimson) 48% 82%, var(--lq-crimson-lo) 82%);
+  color: #fff4e0;
+}
+.menu-grid .effects-toggle.on .menu-glyph { color: var(--lq-gold-hi); }
+
+/* item tiles keep their tier border colors */
+.item-tile {
+  background: linear-gradient(180deg, #2f2023 0 40%, var(--lq-black-2) 40%);
+  box-shadow: inset 0 0 0 1.5px rgba(7, 4, 5, .9), inset 0 -3px 0 rgba(0, 0, 0, .35), 0 2px 0 var(--lq-ink);
+}
+.item-tile b { color: var(--lq-paper); text-shadow: 1px 1px 0 var(--lq-ink); }
+.item-tile.tier-god { border-color: var(--lq-crimson-hi); box-shadow: inset 0 0 0 1.5px var(--lq-gold), 0 0 10px rgba(216, 40, 63, .5), 0 2px 0 var(--lq-ink); }
+
+/* ---- HUD ---- */
+header { background: linear-gradient(rgba(10, 5, 6, .86) 0 58%, rgba(10, 5, 6, 0)); }
+.zone-name {
+  color: var(--lq-paper);
+  text-shadow: 1.5px 1.5px 0 var(--lq-ink), -1px -1px 0 var(--lq-ink), 1px -1px 0 var(--lq-ink), -1px 1px 0 var(--lq-ink);
+}
+.level { color: var(--lq-gold); text-shadow: 1px 1px 0 var(--lq-ink); }
+.who, .here-count, .bar-labels { text-shadow: 1px 1px 0 var(--lq-ink); }
+.bar {
+  background: #0b0607;
+  border: 2px solid var(--lq-ink);
+  box-shadow: 0 0 0 1px rgba(232, 181, 74, .55), inset 0 2px 0 rgba(0, 0, 0, .6);
+  border-radius: 4px;
+}
+.bar > span { border-radius: 2px; }
+.bar.xp > span { background: linear-gradient(180deg, #c8f7a8 0 38%, #4fc47c 38% 78%, #2c8c55 78%); }
+.bar.hp > span { background: linear-gradient(180deg, #ff9aa6 0 38%, #e2263f 38% 78%, #a3142a 78%); }
+.bar.skill > span { background: linear-gradient(180deg, var(--lq-gold-hi) 0 45%, var(--lq-gold) 45%); }
+.gold { color: var(--lq-gold-hi); text-shadow: 1px 1px 0 var(--lq-ink), -1px 0 0 var(--lq-ink); position: relative; }
+.gold::before {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--lq-coin) no-repeat center / contain;
+  vertical-align: -3px;
+}
+.conn { background: var(--lq-black); border-color: var(--lq-ink); box-shadow: inset 0 0 0 1px var(--lq-gold); }
+
+/* controls: lacquer buttons with a gold inner line + hard top highlight band */
+#controls button {
+  border: 3px solid var(--lq-ink);
+  background:
+    linear-gradient(180deg, rgba(255, 236, 210, .16) 0 44%, rgba(0, 0, 0, 0) 44%),
+    rgba(22, 13, 15, .84);
+  color: var(--lq-paper);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 181, 74, .8), inset 0 -3px 0 rgba(0, 0, 0, .4), 0 3px 0 rgba(7, 4, 5, .7);
+  text-shadow: 1px 1px 0 var(--lq-ink);
+}
+#controls #btn-attack {
+  background: linear-gradient(180deg, #ff6f80 0 44%, #d01e37 44% 80%, #8e1024 80%);
+  color: #fff6e8;
+  border: 3px solid var(--lq-ink);
+  box-shadow: inset 0 0 0 2px var(--lq-gold), inset 0 3px 0 2px rgba(255, 210, 210, .35), 0 3px 0 rgba(7, 4, 5, .7), 0 0 12px rgba(216, 40, 63, .45);
+  text-shadow: 1px 1px 0 var(--lq-ink), -1px -1px 0 var(--lq-ink);
+}
+#controls #btn-jump {
+  background: linear-gradient(180deg, var(--lq-gold-hi) 0 44%, #f2bd45 44% 80%, #c98a1e 80%);
+  color: #2a1206;
+  text-shadow: 0 1px 0 rgba(255, 245, 210, .6);
+}
+.auto-toggle { border: 3px solid var(--lq-ink); background: linear-gradient(180deg, #3a2729 0 46%, var(--lq-black-3) 46%); color: var(--lq-paper); box-shadow: inset 0 0 0 1.5px rgba(232, 181, 74, .8), 0 3px 0 rgba(7, 4, 5, .7); }
+nav {
+  border-top: 3px solid var(--lq-ink);
+  background-color: var(--lq-black);
+  background-image: linear-gradient(180deg, var(--lq-gold) 0 2px, var(--lq-crimson) 2px 5px, var(--lq-ink) 5px 6px, rgba(0, 0, 0, 0) 6px), var(--lq-wave);
+  background-size: auto, 24px 24px;
+}
+#btn-menu { color: var(--lq-paper); text-shadow: 1px 1px 0 var(--lq-ink); }
+#btn-menu .dock-glyph { color: var(--lq-gold); }
+.chat-peek {
+  background: linear-gradient(180deg, rgba(48, 32, 34, .92) 0 40%, rgba(22, 13, 15, .92) 40%);
+  border: 2px solid var(--lq-ink);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 181, 74, .75), inset 3px 0 0 1.5px var(--lq-crimson), 0 3px 0 rgba(7, 4, 5, .6);
+  color: var(--lq-paper);
+}
+.combat-log { text-shadow: 1px 1px 0 var(--lq-ink); }
+.dot { box-shadow: 0 0 0 1.5px var(--lq-ink); background: var(--lq-crimson-hi); }
+
+/* toasts: parchment slip with ink border + crimson tab */
+.toast {
+  background: linear-gradient(180deg, #fff6dc 0 45%, var(--lq-paper) 45%);
+  color: #2a1206;
+  border: 2.5px solid var(--lq-ink);
+  box-shadow: inset 4px 0 0 var(--lq-crimson), inset 0 -2px 0 rgba(138, 90, 23, .35), 0 3px 0 var(--lq-ink), 0 8px 20px rgba(0, 0, 0, .3);
+  padding-left: 18px;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ---- skill-slot frames: bevel + engraved edge (on top of 8c) ---- */
+#controls .skill-btn.ap-framed,
+.skill-btn.ap-framed {
+  border-color: var(--lq-ink);
+  background:
+    radial-gradient(circle at 50% 30%, rgba(var(--ap-glow-rgb), .30), rgba(var(--ap-glow-rgb), 0) 62%),
+    linear-gradient(180deg, #2c1e21 0 50%, #140c0e 50%);
+  box-shadow:
+    0 0 0 1.5px var(--lq-gold),
+    0 0 0 3px var(--lq-ink),
+    0 0 9px 3px rgba(var(--ap-glow-rgb), .45),
+    0 4px 0 rgba(7, 4, 5, .7);
+}
+.skill-btn.ap-framed > .ap-rim {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, .22) 0 30%, rgba(255, 255, 255, 0) 30%);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(var(--ap-glow-rgb), .95),
+    inset 0 0 0 3px rgba(7, 4, 5, .55),
+    inset 1.5px 1.5px 0 3px rgba(255, 236, 190, .28),
+    inset -1.5px -1.5px 0 3px rgba(0, 0, 0, .45);
+}
+.skill-btn.ap-framed.ready {
+  box-shadow:
+    0 0 0 1.5px var(--lq-gold-hi),
+    0 0 0 3px var(--lq-ink),
+    0 0 13px 4px rgba(var(--ap-glow-rgb), .8),
+    0 4px 0 rgba(7, 4, 5, .7);
+}
+/* plain (unframed) skill buttons + DEV's .skill-icon starter art */
+#controls .skill-btn:not(.ap-framed) { background: linear-gradient(180deg, #2c1e21 0 50%, #140c0e 50%); }
+
+/* one-shot gold shine when the gold counter bumps (coin burst landing) */
+#gold.aui-gold-bump::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0) 0 30%, rgba(255, 250, 220, .95) 30% 52%, rgba(255, 255, 255, 0) 52%);
+  pointer-events: none;
+  animation: lq-shine 420ms ease-out both;
+}
+@keyframes lq-shine {
+  from { transform: translate3d(-120%, 0, 0) skewX(-16deg); opacity: 1; }
+  to   { transform: translate3d(320%, 0, 0) skewX(-16deg); opacity: 0; }
+}
+/* coin burst coins: mon coin (square hole), ink outline, cel band */
+.aui-coin > i {
+  background: var(--lq-coin) no-repeat center / contain;
+  border: 0;
+  box-shadow: none;
+}
+.aui-coin > i::after { left: 22%; top: 14%; width: 14%; height: 34%; background: rgba(255, 255, 255, .85); border-radius: 2px; }
+.aui-coin-land { border-color: var(--lq-gold-hi); box-shadow: 0 0 0 2px var(--lq-ink), 0 0 10px 2px rgba(255, 205, 80, .8); }
+.aui-coin-toast { color: var(--lq-gold-hi); text-shadow: 2px 2px 0 var(--lq-ink), -1px -1px 0 var(--lq-ink), 1px -1px 0 var(--lq-ink), -1px 1px 0 var(--lq-ink), 0 0 10px rgba(216, 40, 63, .55); }
+.aui-coin-toast .aui-coin-sold { color: var(--lq-paper); }
+
+/* existing polish accents re-tinted to the sheet's gold */
+nav button.active::before { border-color: var(--lq-gold); }
+
+/* Effects Low: no wave texture, no halos, no shine */
+.ap-fx-low .sheet-card, .ap-fx-low .modal-card, .ap-fx-low .class-card, .ap-fx-low nav { background-image: linear-gradient(180deg, rgba(255, 236, 200, .055) 0 46px, rgba(0, 0, 0, 0) 46px); }
+.ap-fx-low nav { background-image: linear-gradient(180deg, var(--lq-gold) 0 2px, var(--lq-crimson) 2px 5px, var(--lq-ink) 5px 6px, rgba(0, 0, 0, 0) 6px); }
+.ap-fx-low #controls #btn-attack { box-shadow: inset 0 0 0 2px var(--lq-gold), 0 3px 0 rgba(7, 4, 5, .7); }
+.ap-fx-low #gold.aui-gold-bump::after { display: none; }
+
 /* --------------------------------------------------------------------------
    9. Reduced motion: keep the UI usable, drop all movement.
    -------------------------------------------------------------------------- */
@@ -732,5 +1079,6 @@ nav button.aui-bounce {
   /* coin burst: no coins, no bumps; text toast fades only */
   .aui-coin, .aui-coin-land { display: none; }
   #gold.aui-gold-bump { animation: none; }
+  #gold.aui-gold-bump::after { display: none; }
   .aui-coin-toast { animation-name: aui-coin-toast-fade; }
 }

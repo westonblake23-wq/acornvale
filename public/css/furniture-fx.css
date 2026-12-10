@@ -128,3 +128,23 @@
   .affx-buy-toast { animation-name: affx-buy-fade; }
   #gold.affx-gold-spend { animation: none; }
 }
+
+/* ---------------------------------------------------------------- v1.1.0 lacquer finish
+   Matches the hero / dragon style sheet: ink outline, cel bands, black + crimson + gold. */
+.affx-coin > i {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7.1' fill='%23e8a92e' stroke='%23070405' stroke-width='1.3'/%3E%3Cpath d='M8 1.6A6.4 6.4 0 0 0 2.2 10.6L13.4 4.3A6.4 6.4 0 0 0 8 1.6Z' fill='%23ffd96a'/%3E%3Ccircle cx='8' cy='8' r='4.7' fill='none' stroke='%239a6512' stroke-width='.9'/%3E%3Crect x='6.3' y='6.3' width='3.4' height='3.4' fill='%233a1d06' stroke='%23070405' stroke-width='.7'/%3E%3Cpath d='M3.6 5.4l1.6-1.6' stroke='%23fff6d0' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / contain;
+  border: 0;
+  box-shadow: none;
+}
+.affx-coin > i::after { left: 22%; top: 14%; width: 14%; height: 34%; border-radius: 2px; background: rgba(255, 255, 255, .85); }
+.affx-buy-amount {
+  color: #ffe08a;
+  text-shadow: 2px 2px 0 #070405, -1px -1px 0 #070405, 1px -1px 0 #070405, -1px 1px 0 #070405, 0 0 10px rgba(216, 40, 63, .55);
+}
+.affx-buy-label {
+  color: #fff4dc;
+  background: linear-gradient(180deg, #c42238 0 48%, #a3142a 48% 80%, #5e0b17 80%);
+  border: 2px solid #070405;
+  box-shadow: inset 0 0 0 1px #e8b54a, 0 3px 0 #070405, 0 0 12px rgba(216, 40, 63, .45);
+  text-shadow: 1px 1px 0 #070405;
+}

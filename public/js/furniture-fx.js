@@ -1,5 +1,5 @@
 /*!
- * Acornvale furniture FX (furniture-fx.js) v1.0.0
+ * Acornvale furniture FX (furniture-fx.js) v1.1.0
  * Juice for the player-house furniture system. No dependencies. Classic <script> or ES module;
  * attaches window.AcornFurnFX.
  *
@@ -180,9 +180,11 @@
     var wall = box.place === "wall";
     var baseY = wall ? box.top + box.h * 0.55 : box.baseY;   // wall pieces: poof around the middle
     var spread = Math.max(18, Math.min(70, box.w * 0.55));
-    var nDust = low ? 3 : 6;
-    var nSpark = low ? 3 : 8;
-    var nPetal = low ? 2 : 5;
+    var nDust = low ? 3 : 7;
+    var nSpark = low ? 3 : 12;
+    var nPetal = low ? 2 : 6;
+    var nMote = low ? 0 : 12;     // v1.1: fine dust motes
+    var nStreak = low ? 0 : 6;    // v1.1: thin glint streaks
     var room = cfg.maxParticles - particleCount();
     var i, a;
     for (i = 0; i < nDust && room-- > 0; i++) {
@@ -190,11 +192,11 @@
       parts.push({
         kind: "dust",
         x: box.cx + rnd(-spread, spread) * 0.8, y: baseY - rnd(0, 4),
-        vx: Math.cos(a) * rnd(18, 46) * (Math.random() < 0.5 ? -1 : 1) * 0.9,
+        vx: Math.cos(a) * rnd(40, 80) * (Math.random() < 0.5 ? -1 : 1),
         vy: -rnd(10, 34),
-        r0: rnd(7, 11), r1: rnd(20, 32),
+        r0: rnd(4, 7), r1: rnd(12, 20),
         delay: rnd(0, 60), life: rnd(520, 760),
-        tone: Math.random() < 0.5 ? "warm" : "cream",
+        tone: Math.random() < 0.5 ? "warm" : "cream", lowDraw: !!low,
       });
     }
     for (i = 0; i < nSpark && room-- > 0; i++) {
@@ -204,7 +206,7 @@
         kind: "spark",
         x: box.cx + rnd(-spread, spread) * 0.5, y: baseY - rnd(2, 14),
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-        size: rnd(4.5, 8.5), rot: rnd(0, TAU), vr: rnd(-6, 6),
+        size: rnd(2.6, 6), rot: rnd(0, TAU), vr: rnd(-6, 6),
         delay: rnd(0, 120), life: rnd(520, 900),
         tone: Math.random() < 0.35 ? "pink" : "gold",
       });
@@ -218,6 +220,24 @@
         size: rnd(6, 9.5), rot: rnd(0, TAU), vr: rnd(-5, 5),
         sway: rnd(1.6, 3.2), phase: rnd(0, TAU),
         delay: rnd(40, 200), life: rnd(900, 1250),
+      });
+    }
+    for (i = 0; i < nMote && room-- > 0; i++) {
+      parts.push({
+        kind: "mote",
+        x: box.cx + rnd(-spread, spread), y: baseY - rnd(0, 10),
+        vx: rnd(-26, 26), vy: -rnd(22, 70),
+        size: rnd(1, 2.2), delay: rnd(0, 160), life: rnd(700, 1100), phase: rnd(0, TAU),
+      });
+    }
+    for (i = 0; i < nStreak && room-- > 0; i++) {
+      a = -Math.PI / 2 + rnd(-1.1, 1.1);
+      var spd = rnd(140, 230);
+      parts.push({
+        kind: "streak",
+        x: box.cx + rnd(-spread, spread) * 0.3, y: baseY - rnd(4, 16),
+        vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
+        size: rnd(9, 15), delay: rnd(0, 60), life: rnd(260, 380),
       });
     }
     return { parts: parts, baseY: baseY, spread: spread };
@@ -277,6 +297,19 @@
     ctx.beginPath();
     ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
     ctx.fill();
+    // v1.1: ink under-ring + thin crimson inner ring (style sheet: ink line, crimson + gold)
+    ctx.globalCompositeOperation = "source-over";
+    ctx.lineWidth = 7 - 3.4 * u;
+    ctx.strokeStyle = "rgba(7, 4, 5," + (0.55 * alpha).toFixed(3) + ")";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, TAU);
+    ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(216, 40, 63," + (0.85 * alpha).toFixed(3) + ")";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx * 0.86, ry * 0.86, 0, 0, TAU);
+    ctx.stroke();
+    ctx.globalCompositeOperation = "lighter";
     // gold ring
     ctx.lineWidth = 5 - 2.6 * u;
     ctx.strokeStyle = "rgba(255, 214, 106," + (0.95 * alpha).toFixed(3) + ")";
@@ -335,15 +368,22 @@
       y = q.y + q.vy * s + 8 * s * s;
       var r = q.r0 + (q.r1 - q.r0) * easeOut(u);
       alpha = (u < 0.12 ? u / 0.12 : 1 - (u - 0.12) / 0.88) * 0.8;
+      // v1.1 cel puff: flat light body, hard shadow crescent, thin ink rim, tiny highlight
       ctx.save();
-      var g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      var col = q.tone === "warm" ? "214, 186, 150" : "244, 232, 210";
-      g.addColorStop(0, "rgba(" + col + "," + alpha.toFixed(3) + ")");
-      g.addColorStop(1, "rgba(" + col + ",0)");
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, TAU);
-      ctx.fill();
+      var light = q.tone === "warm" ? "#efd9b8" : "#fbf1dc", shade = q.tone === "warm" ? "#c9a47a" : "#dcc7a4";
+      ctx.globalAlpha = alpha * 0.62;
+      ctx.fillStyle = light;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+      ctx.fillStyle = shade; ctx.beginPath(); ctx.arc(x + r * 0.28, y + r * 0.42, r * 0.92, 0, TAU); ctx.fill();
+      ctx.restore();
+      if (!q.lowDraw) {
+        ctx.globalAlpha = alpha * 0.4;
+        ctx.lineWidth = 1.2; ctx.strokeStyle = "#3a1d10";
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+        ctx.globalAlpha = alpha * 0.8; ctx.fillStyle = "#fffaf0";
+        ctx.beginPath(); ctx.ellipse(x - r * 0.38, y - r * 0.42, r * 0.22, r * 0.12, -0.5, 0, TAU); ctx.fill();
+      }
       ctx.restore();
       return;
     }
@@ -367,6 +407,25 @@
       ctx.restore();
       return;
     }
+    if (q.kind === "mote") {
+      x = q.x + q.vx * s + Math.sin(t / 220 + q.phase) * 4;
+      y = q.y + q.vy * s + 20 * s * s;
+      alpha = (u < 0.15 ? u / 0.15 : 1 - (u - 0.15) / 0.85) * 0.9;
+      ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = "#fff3d0";
+      ctx.fillRect(x - q.size / 2, y - q.size / 2, q.size, q.size);
+      ctx.restore();
+      return;
+    }
+    if (q.kind === "streak") {
+      x = q.x + q.vx * s; y = q.y + q.vy * s;
+      alpha = 1 - u;
+      var len = q.size * (1 - 0.5 * u), sp2 = Math.sqrt(q.vx * q.vx + q.vy * q.vy) || 1;
+      ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.globalAlpha = alpha;
+      ctx.strokeStyle = "#ffe9a0"; ctx.lineWidth = 1.6; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - q.vx / sp2 * len, y - q.vy / sp2 * len); ctx.stroke();
+      ctx.restore();
+      return;
+    }
     // petal / leaf: pops up, then flutters down
     x = q.x + q.vx * s + Math.sin(t / 1000 * q.sway * TAU * 0.5 + q.phase) * 9;
     y = q.y + q.vy * s + 95 * s * s;
@@ -378,21 +437,28 @@
     ctx.scale(1, Math.max(0.25, Math.abs(flip)));
     ctx.globalAlpha = alpha;
     if (q.kind === "petal") {
-      ctx.fillStyle = "#ffb3cf";
-      ctx.beginPath();
-      ctx.moveTo(0, -q.size);
-      ctx.quadraticCurveTo(q.size * 0.95, -q.size * 0.4, 0, q.size);
-      ctx.quadraticCurveTo(-q.size * 0.95, -q.size * 0.4, 0, -q.size);
-      ctx.fill();
-      ctx.fillStyle = "#ff8fba";
-      ctx.beginPath();
-      ctx.ellipse(0, q.size * 0.25, q.size * 0.22, q.size * 0.45, 0, 0, TAU);
-      ctx.fill();
+      // v1.1: sakura petal with the notch, hard shadow half, ink outline
+      var z = q.size;
+      var petalPath = function () {
+        ctx.beginPath();
+        ctx.moveTo(0, z);
+        ctx.bezierCurveTo(-z * 0.95, z * 0.35, -z * 0.8, -z * 0.75, -z * 0.28, -z);
+        ctx.lineTo(0, -z * 0.72);
+        ctx.lineTo(z * 0.28, -z);
+        ctx.bezierCurveTo(z * 0.8, -z * 0.75, z * 0.95, z * 0.35, 0, z);
+        ctx.closePath();
+      };
+      ctx.fillStyle = "#ffc4d6"; petalPath(); ctx.fill();
+      ctx.save(); petalPath(); ctx.clip(); ctx.fillStyle = "#ef8aa8"; ctx.fillRect(0, -z, z, z * 2); ctx.restore();
+      ctx.lineWidth = 1.1; ctx.strokeStyle = "#5a1426"; ctx.lineJoin = "round"; petalPath(); ctx.stroke();
     } else {
       ctx.fillStyle = "#8ccf5a";
       ctx.beginPath();
       ctx.ellipse(0, 0, q.size * 0.55, q.size * 1.05, 0.5, 0, TAU);
       ctx.fill();
+      ctx.save(); ctx.clip(); ctx.fillStyle = "#4f9a3a"; ctx.fillRect(0, -q.size * 1.2, q.size, q.size * 2.4); ctx.restore();
+      ctx.lineWidth = 1.1; ctx.strokeStyle = "#1f3a12";
+      ctx.beginPath(); ctx.ellipse(0, 0, q.size * 0.55, q.size * 1.05, 0.5, 0, TAU); ctx.stroke();
       ctx.strokeStyle = "#3f7d2c";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -787,7 +853,7 @@
   }
 
   var api = {
-    version: "1.0.0",
+    version: "1.1.0",
     draw: draw,
     bounce: bounce,
     applyBounce: applyBounce,

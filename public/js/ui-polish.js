@@ -2,6 +2,8 @@
  * Acornvale UI polish - window.AcornUI
  * No dependencies. Classic script or module; attaches window.AcornUI.
  * Pairs with ui-polish.css. Every helper is a safe no-op if its element is missing.
+ * v1.5.0: lacquer skin (black lacquer, ink borders, crimson + gold cel trim) lives in ui-polish.css
+ *         section 10. JS API and events unchanged; only the version string moved.
  *
  *   AcornUI.onSheetOpen(tab)        call at the end of activate(tab)
  *   AcornUI.onSheetClose(done?)     call INSTEAD of hiding in closeSheet(); hides after the slide-down
@@ -1208,7 +1210,7 @@
 
 
   var api = {
-    version: "1.4.0",
+    version: "1.5.0",
     onSheetOpen: onSheetOpen,
     onSheetClose: onSheetClose,
     sparkleItem: sparkleItem,

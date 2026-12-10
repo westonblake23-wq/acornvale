@@ -1,5 +1,5 @@
 /*!
- * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.4.0)
+ * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.5.0)
  * Pairs with title-screen.css. Classic script, no dependencies, no external images.
  *
  *   AcornTitle.show({ onStart, version, ...art/behaviour options })   -> handle { hide, ready, element }
@@ -19,7 +19,7 @@
 (function (root) {
   "use strict";
   var doc = root.document;
-  var VERSION = "1.4.0";
+  var VERSION = "1.5.0";
   var TAU = Math.PI * 2;
 
   var DEFAULTS = {
@@ -125,9 +125,11 @@
     var leafCols = [["#ff9a3c", "#c85a1c"], ["#e0553a", "#8f2a1c"], ["#ffd56a", "#c9902a"], ["#9fd05a", "#4f8f3a"], ["#ffb25a", "#b8641c"]];
     leafCols.forEach(function (c) {
       var cv = makeCanvas(40, 40), g = cv.getContext("2d"); g.scale(2, 2);
-      var grad = g.createLinearGradient(2, 10, 18, 10); grad.addColorStop(0, c[0]); grad.addColorStop(1, c[1]);
-      g.fillStyle = grad; g.strokeStyle = "rgba(60,25,8,.85)"; g.lineWidth = 1.2; g.lineJoin = "round";
-      g.beginPath(); g.moveTo(2, 10); g.quadraticCurveTo(10, -1, 18, 10); g.quadraticCurveTo(10, 21, 2, 10); g.closePath(); g.fill(); g.stroke();
+      // v1.5 cel shading: flat base + hard shadow band, bold ink outline
+      var leafPath = function () { g.beginPath(); g.moveTo(2, 10); g.quadraticCurveTo(10, -1, 18, 10); g.quadraticCurveTo(10, 21, 2, 10); g.closePath(); };
+      g.fillStyle = c[0]; leafPath(); g.fill();
+      g.save(); leafPath(); g.clip(); g.fillStyle = c[1]; g.fillRect(0, 10.6, 20, 12); g.fillStyle = "rgba(255,255,255,.35)"; g.fillRect(5, 4.2, 6, 1.4); g.restore();
+      g.strokeStyle = "#2a0d06"; g.lineWidth = 1.4; g.lineJoin = "round"; leafPath(); g.stroke();
       g.strokeStyle = "rgba(60,25,8,.55)"; g.lineWidth = 0.9; g.beginPath(); g.moveTo(3, 10); g.lineTo(17, 10); g.moveTo(9, 10); g.lineTo(12, 5.5); g.moveTo(9, 10); g.lineTo(12, 14.5); g.stroke();
       out.leaves.push(cv);
     });
@@ -146,6 +148,26 @@
     sg.fillStyle = "#fffbe8"; sg.beginPath();
     sg.moveTo(12, 1); sg.quadraticCurveTo(12.8, 11.2, 23, 12); sg.quadraticCurveTo(12.8, 12.8, 12, 23); sg.quadraticCurveTo(11.2, 12.8, 1, 12); sg.quadraticCurveTo(11.2, 11.2, 12, 1); sg.fill();
     out.spark = s;
+    // v1.5: fine 4-point glint (crisp core + hairline cross), used for the extra fine sparkles
+    var f = makeCanvas(32, 32), fg = f.getContext("2d"); fg.scale(2, 2);
+    fg.strokeStyle = "rgba(255,246,214,.75)"; fg.lineWidth = 0.6; fg.beginPath(); fg.moveTo(8, 0.5); fg.lineTo(8, 15.5); fg.moveTo(0.5, 8); fg.lineTo(15.5, 8); fg.stroke();
+    fg.fillStyle = "#fffdf2"; fg.beginPath(); fg.moveTo(8, 3); fg.quadraticCurveTo(8.5, 7.5, 13, 8); fg.quadraticCurveTo(8.5, 8.5, 8, 13); fg.quadraticCurveTo(7.5, 8.5, 3, 8); fg.quadraticCurveTo(7.5, 7.5, 8, 3); fg.fill();
+    out.fine = f;
+    // v1.5: sakura petals, cel-shaded (base + hard shadow band), ink outline
+    out.petals = [["#ffc4d2", "#ef8aa5"], ["#ffd8e2", "#f39ab2"], ["#ff9fb6", "#d9567a"]].map(function (c) {
+      var cv = makeCanvas(36, 36), g = cv.getContext("2d"); g.scale(2, 2);
+      var path = function () { g.beginPath(); g.moveTo(9, 16.5); g.bezierCurveTo(2.5, 12, 2.5, 4.5, 6.5, 2); g.lineTo(9, 4.2); g.lineTo(11.5, 2); g.bezierCurveTo(15.5, 4.5, 15.5, 12, 9, 16.5); g.closePath(); };
+      g.fillStyle = c[0]; path(); g.fill();
+      g.save(); path(); g.clip(); g.fillStyle = c[1]; g.beginPath(); g.moveTo(9, 4); g.lineTo(18, 6); g.lineTo(18, 18); g.lineTo(9, 18); g.closePath(); g.fill();
+      g.fillStyle = "rgba(255,255,255,.6)"; g.fillRect(5.2, 5.5, 1.3, 4); g.restore();
+      g.strokeStyle = "#5a1426"; g.lineWidth = 1.2; g.lineJoin = "round"; path(); g.stroke();
+      return cv;
+    });
+    // v1.5: out-of-focus foreground bokeh (soft disc + faint rim), drawn big and faint near the edges
+    var b = makeCanvas(96, 96), bg = b.getContext("2d");
+    var bgr = bg.createRadialGradient(48, 48, 0, 48, 48, 46); bgr.addColorStop(0, "rgba(255,190,205,.55)"); bgr.addColorStop(0.72, "rgba(255,170,190,.42)"); bgr.addColorStop(0.9, "rgba(255,226,236,.6)"); bgr.addColorStop(1, "rgba(255,200,215,0)");
+    bg.fillStyle = bgr; bg.beginPath(); bg.arc(48, 48, 46, 0, TAU); bg.fill();
+    out.bokeh = b;
     sprites = out;
     return out;
   }
@@ -206,9 +228,11 @@
     for (var i = 0; i < word.length; i++) {
       var w = adv[i] * F, cx = (xx + w / 2).toFixed(1), ch = word[i];
       groups += '<g class="at-l" style="--i:' + i + '">' +
-        '<text x="' + cx + '" y="' + (Y + 7) + '"' + common + ' fill="#24110a" stroke="#24110a" stroke-width="15">' + ch + "</text>" +
-        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#3a1d08" stroke="#3a1d08" stroke-width="13">' + ch + "</text>" +
-        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#c2701a" stroke="#c2701a" stroke-width="8.5">' + ch + "</text>" +
+        '<text x="' + cx + '" y="' + (Y + 7) + '"' + common + ' fill="#070405" stroke="#070405" stroke-width="16">' + ch + "</text>" +
+        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#070405" stroke="#070405" stroke-width="15">' + ch + "</text>" +
+        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#a3142a" stroke="#a3142a" stroke-width="11.5">' + ch + "</text>" +
+        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#070405" stroke="#070405" stroke-width="7.5">' + ch + "</text>" +
+        '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="#e8b54a" stroke="#e8b54a" stroke-width="4.5">' + ch + "</text>" +
         '<text x="' + cx + '" y="' + Y + '"' + common + ' fill="url(#at-g-fill)">' + ch + "</text>" +
         '<text x="' + (+cx - 0.8) + '" y="' + (Y - 0.8) + '"' + common + ' fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.3">' + ch + "</text>" +
         "</g>";
@@ -219,7 +243,7 @@
     for (var j = 0; j < word.length; j++) { var w2 = adv[j] * F; maskText += '<text x="' + (xx + w2 / 2).toFixed(1) + '" y="' + Y + '"' + common + ' fill="#fff">' + word[j] + "</text>"; xx += w2 + GAP; }
     return '<svg viewBox="0 0 400 130" role="img" aria-label="Acornvale" focusable="false">' +
       "<defs>" +
-      '<linearGradient id="at-g-fill" gradientUnits="userSpaceOnUse" x1="0" y1="46" x2="0" y2="92"><stop offset="0" stop-color="#fff8cf"/><stop offset=".32" stop-color="#ffe27c"/><stop offset=".62" stop-color="#ffc233"/><stop offset="1" stop-color="#e8861a"/></linearGradient>' +
+      '<linearGradient id="at-g-fill" gradientUnits="userSpaceOnUse" x1="0" y1="46" x2="0" y2="92"><stop offset="0" stop-color="#fff6d0"/><stop offset=".4" stop-color="#fff6d0"/><stop offset=".4" stop-color="#ffd15a"/><stop offset=".72" stop-color="#ffd15a"/><stop offset=".72" stop-color="#f0a22a"/><stop offset="1" stop-color="#e08a1a"/></linearGradient>' +
       '<linearGradient id="at-g-shine" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
       '<mask id="at-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="400" height="130">' + maskText + "</mask>" +
       "</defs>" + groups +
@@ -228,9 +252,9 @@
   }
   function emblemSVG() {
     return '<svg viewBox="0 0 64 72" aria-hidden="true" focusable="false"><defs>' +
-      '<linearGradient id="at-e-nut" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffdc8c"/><stop offset=".55" stop-color="#e9a043"/><stop offset="1" stop-color="#b3641e"/></linearGradient>' +
-      '<linearGradient id="at-e-cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9743a"/><stop offset="1" stop-color="#6d3b17"/></linearGradient></defs>' +
-      '<g stroke="#3a1d08" stroke-width="3" stroke-linejoin="round">' +
+      '<linearGradient id="at-e-nut" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffdc8c"/><stop offset=".45" stop-color="#ffdc8c"/><stop offset=".45" stop-color="#e9a043"/><stop offset=".8" stop-color="#e9a043"/><stop offset=".8" stop-color="#b3641e"/></linearGradient>' +
+      '<linearGradient id="at-e-cap" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9743a"/><stop offset=".55" stop-color="#b9743a"/><stop offset=".55" stop-color="#6d3b17"/></linearGradient></defs>' +
+      '<g stroke="#070405" stroke-width="3.2" stroke-linejoin="round">' +
       '<path d="M33 8 C36 1 46 0 52 3 C50 11 41 14 33 8Z" fill="#5bb24f"/>' +
       '<rect x="29.5" y="5" width="5" height="12" rx="2.5" fill="#6d3b17"/>' +
       '<path d="M13 35 C13 53 22 66 32 69.5 C42 66 51 53 51 35Z" fill="url(#at-e-nut)"/>' +
@@ -432,7 +456,11 @@
   function initParticles() {
     var low = S.low || S.reduced;
     var nLeaf = low ? 8 : 15, nAcorn = low ? 2 : 5, nSpark = low ? 10 : 24;
-    var r = rng(2026), P = { leaves: [], acorns: [], sparks: [] };
+    var r = rng(2026), P = { leaves: [], acorns: [], sparks: [], petals: [], fine: [], bokeh: [] };
+    var nPetal = low ? 6 : 16, nFine = low ? 8 : 30, nBokeh = low ? 0 : 2;
+    for (var pi = 0; pi < nPetal; pi++) P.petals.push({ x: r(), y: r(), vy: 34 + r() * 34, vx: 26 + r() * 30, sway: 0.8 + r() * 1.2, ph: r() * TAU, rot: r() * TAU, vr: (r() - 0.5) * 3.2, size: 8 + r() * 8, spr: pi % 3, far: pi % 3 === 0 });
+    for (var fi = 0; fi < nFine; fi++) P.fine.push({ x: r(), y: r() * 0.95, f: 1.2 + r() * 2.2, ph: r() * TAU, size: 3 + r() * 5 });
+    for (var bi = 0; bi < nBokeh; bi++) P.bokeh.push({ x: [0.04, 0.97][bi], y: [0.93, 0.88][bi], ph: r() * TAU, size: 80 + r() * 40 });
     for (var i = 0; i < nLeaf; i++) P.leaves.push({ x: r(), y: r(), vy: 22 + r() * 30, vx: 12 + r() * 22, sway: 0.7 + r() * 1.1, ph: r() * TAU, rot: r() * TAU, vr: (r() - 0.5) * 2.4, size: 11 + r() * 12, spr: i % 5, far: i % 3 === 0 });
     for (var j = 0; j < nAcorn; j++) P.acorns.push({ x: r(), y: r(), vy: 38 + r() * 26, vx: 4 + r() * 8, ph: r() * TAU, rot: r() * TAU, vr: (r() - 0.5) * 3, size: 15 + r() * 7 });
     for (var k = 0; k < nSpark; k++) P.sparks.push({ x: r(), y: r() * 0.9, f: 0.9 + r() * 1.6, ph: r() * TAU, size: 6 + r() * 11 });
@@ -445,6 +473,13 @@
       l.y += l.vy * dt / H; l.x += (l.vx + Math.sin(t * l.sway + l.ph) * 18) * dt / W; l.rot += l.vr * dt;
       if (l.y > 1.06) { l.y = -0.06; l.x = Math.random(); }
       if (l.x > 1.06) l.x = -0.06;
+    }
+    for (var pi = 0; pi < P.petals.length; pi++) {
+      var p = P.petals[pi];
+      p.dx = (p.vx + Math.sin(t * p.sway + p.ph) * 26); p.dy = p.vy + Math.cos(t * p.sway * 0.7 + p.ph) * 10;
+      p.y += p.dy * dt / H; p.x += p.dx * dt / W; p.rot += p.vr * dt;
+      if (p.y > 1.06) { p.y = -0.06; p.x = Math.random() * 0.9 - 0.1; }
+      if (p.x > 1.08) p.x = -0.08;
     }
     for (var j = 0; j < P.acorns.length; j++) {
       var a = P.acorns[j];
@@ -468,6 +503,64 @@
       var a = P.acorns[j], sz = a.size * S.u;
       ctx.save(); ctx.translate(a.x * W, a.y * H); ctx.rotate(Math.sin(a.rot) * 0.6); ctx.drawImage(sp.acorn, -sz * 0.42, -sz * 0.5, sz * 0.84, sz); ctx.restore();
     }
+  }
+  // v1.5: petals with a cheap motion blur (2 fading ghost copies behind the velocity); far ones smaller + dimmer
+  function drawPetals(ctx, far) {
+    var P = S.P, W = S.W, H = S.H, sp = sprites, t = S.t / 1000, still = S.reduced, ghosts = (S.low || still) ? 0 : 2;
+    if (!P.petals) return;
+    for (var i = 0; i < P.petals.length; i++) {
+      var p = P.petals[i]; if (p.far !== far) continue;
+      var sz = p.size * S.u * (far ? 0.7 : 1.1), flip = 0.35 + 0.65 * Math.abs(Math.sin(t * 1.7 + p.ph)), img = sp.petals[p.spr];
+      var x = p.x * W, y = p.y * H, vx = (p.dx || 30) * 0.045, vy = (p.dy || 40) * 0.045;
+      for (var g = ghosts; g >= 0; g--) {
+        ctx.save(); ctx.translate(x - vx * g, y - vy * g); ctx.rotate(p.rot - g * 0.08); ctx.scale(1, flip);
+        ctx.globalAlpha = (far ? 0.55 : 0.95) * (g === 0 ? 1 : 0.22 / g);
+        ctx.drawImage(img, -sz / 2, -sz / 2, sz, sz); ctx.restore();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawFine(ctx) {
+    var P = S.P, W = S.W, H = S.H, sp = sprites, t = S.t / 1000, still = S.reduced;
+    if (!P.fine) return;
+    for (var k = 0; k < P.fine.length; k++) {
+      var s = P.fine[k], v = still ? 0.5 : Math.pow(Math.max(0, Math.sin(t * s.f + s.ph)), 4);
+      if (v < 0.04) continue;
+      var sz = s.size * S.u * (0.6 + 0.6 * v);
+      ctx.globalAlpha = v; ctx.drawImage(sp.fine, s.x * W - sz / 2, s.y * H - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawBokeh(ctx) {
+    var P = S.P, W = S.W, H = S.H, sp = sprites, t = S.t / 1000;
+    if (!P.bokeh || !P.bokeh.length || S.reduced) return;
+    for (var i = 0; i < P.bokeh.length; i++) {
+      var b = P.bokeh[i], sz = b.size * S.u, x = b.x * W + Math.sin(t * 0.21 + b.ph) * 10 * S.u, y = b.y * H + Math.cos(t * 0.17 + b.ph) * 8 * S.u;
+      ctx.globalAlpha = 0.16 + 0.06 * Math.sin(t * 0.4 + b.ph); ctx.drawImage(sp.bokeh, x - sz / 2, y - sz / 2, sz, sz);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // v1.5: soft light rays over the key art (screen blend, built once per size)
+  function buildKeyRays() {
+    var W = S.W, H = S.H, cv = makeCanvas(Math.max(1, Math.round(W)), Math.max(1, Math.round(H))), g = cv.getContext("2d");
+    var ox = W * 1.04, oy = -H * 0.1, len = H * 1.3;
+    var spokes = [[1.98, 0.035], [2.1, 0.022], [2.22, 0.04], [2.36, 0.025]];
+    for (var i = 0; i < spokes.length; i++) {
+      var ang = spokes[i][0], wd = spokes[i][1];
+      var gr = g.createLinearGradient(ox, oy, ox + Math.cos(ang) * len, oy + Math.sin(ang) * len);
+      gr.addColorStop(0, "rgba(255,226,170,.42)"); gr.addColorStop(0.5, "rgba(255,190,130,.1)"); gr.addColorStop(1, "rgba(255,170,120,0)");
+      g.fillStyle = gr; g.beginPath(); g.moveTo(ox, oy);
+      g.lineTo(ox + Math.cos(ang - wd) * len, oy + Math.sin(ang - wd) * len); g.lineTo(ox + Math.cos(ang + wd) * len, oy + Math.sin(ang + wd) * len); g.closePath(); g.fill();
+    }
+    cv.__w = W; cv.__h = H;
+    return cv;
+  }
+  function drawKeyRays(ctx, t) {
+    if (S.low || !S.opts.rays) return;
+    if (!S.keyRays || S.keyRays.__w !== S.W || S.keyRays.__h !== S.H) S.keyRays = buildKeyRays();
+    ctx.save(); ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = S.reduced ? 0.35 : 0.3 + 0.12 * Math.sin(t / 2600);
+    ctx.drawImage(S.keyRays, 0, 0, S.W, S.H); ctx.restore();
   }
   function drawSparks(ctx) {
     var P = S.P, W = S.W, H = S.H, sp = sprites, t = S.t / 1000, still = S.reduced;
@@ -794,6 +887,7 @@
     if (keyArt) {
       ctx.clearRect(0, 0, S.W, S.H);
       drawStars(ctx, t);
+      drawKeyRays(ctx, t);
     } else drawBackdrop(ctx, t);
     // world dip-cycle
     if (S.dip) renderDip(ctx, t);
@@ -802,13 +896,13 @@
       ctx.save(); ctx.globalAlpha = a; ctx.translate(S.rays.__ox, S.rays.__oy); ctx.rotate(sw); ctx.translate(-S.rays.__ox, -S.rays.__oy);
       ctx.drawImage(S.rays, 0, 0, S.W, S.H); ctx.restore();
     }
-    if (S.opts.particles) { drawLeaves(ctx, true); }
+    if (S.opts.particles) { drawLeaves(ctx, true); drawPetals(ctx, true); }
     if (S.heroes.length) {
       scheduleFx(t);
       var order = S.heroes.slice().sort(function (a, b) { return a.y - b.y; });
       for (var i = 0; i < order.length; i++) { ctx.save(); paintHero(ctx, order[i], t); ctx.restore(); }
     }
-    if (S.opts.particles) { drawLeaves(ctx, false); drawAcorns(ctx); drawSparks(ctx); }
+    if (S.opts.particles) { drawLeaves(ctx, false); drawPetals(ctx, false); drawAcorns(ctx); drawSparks(ctx); drawFine(ctx); drawBokeh(ctx); }
   }
 
   function renderDip(ctx, t) {
