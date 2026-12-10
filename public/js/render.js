@@ -1,6 +1,7 @@
 import * as HeroAnim from "./hero-anim.js";
 import * as WorldBG from "./world-bg.js";
 import { drawFurniture } from "./furniture.js";
+import { drawPlatformLayer } from "./platforms.js";
 
 let houseBg = null;
 let houseBgReady = false;
@@ -357,41 +358,6 @@ function plate(ctx, x, y, name, level, elite) {
     ctx.fillText("ELITE", x, y + 18);
   }
   ctx.restore();
-}
-
-function drawPlatforms(ctx, map, zone) {
-  for (const ladder of map.ladders) {
-    ctx.strokeStyle = "#8a5a3a";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(ladder.x + 2, ladder.y);
-    ctx.lineTo(ladder.x + 2, ladder.y + ladder.h);
-    ctx.moveTo(ladder.x + ladder.w - 2, ladder.y);
-    ctx.lineTo(ladder.x + ladder.w - 2, ladder.y + ladder.h);
-    ctx.stroke();
-    ctx.strokeStyle = "#f2d2a8";
-    for (let y = ladder.y + 8; y < ladder.y + ladder.h; y += 10) {
-      ctx.beginPath();
-      ctx.moveTo(ladder.x + 2, y);
-      ctx.lineTo(ladder.x + ladder.w - 2, y);
-      ctx.stroke();
-    }
-  }
-  for (const platform of map.platforms) {
-    roundRect(ctx, platform.x, platform.y, platform.w, 22, 8);
-    ctx.fillStyle = zone?.ground || "#3d9a45";
-    ctx.fill();
-    ink(ctx, 2.5);
-    ctx.fillStyle = zone?.accent || "#d8ef9a";
-    roundRect(ctx, platform.x, platform.y, platform.w, 8, 6);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,.45)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(platform.x + 8, platform.y + 4);
-    ctx.lineTo(platform.x + platform.w - 10, platform.y + 4);
-    ctx.stroke();
-  }
 }
 
 function drawDoor(ctx, portal, sign) {
@@ -777,7 +743,13 @@ function draw(ctx, snap, now, view, cam, dt) {
   } else {
     renderState.chest = null;
   }
-  drawPlatforms(ctx, map, zone);
+  const deck = {
+    low,
+    reduce: !!snap.reduce,
+    viewX: shot.x,
+    viewW: view.w,
+  };
+  drawPlatformLayer(ctx, map, zone, now, { ...deck, layer: "world" });
   for (const mob of snap.mobs || []) {
     drawMonster(ctx, mob, now);
     plate(ctx, mob.x + mob.w / 2, mob.y - 28, mob.name, mob.elite ? "!" : "", mob.elite);
@@ -818,6 +790,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     ctx.restore();
   }
   const selfTag = fitTag(heroTagY(self), self.bubble ? 24 : 0);
+  drawPlatformLayer(ctx, map, zone, now, { ...deck, layer: "front" });
   plate(ctx, self.x + 13, selfTag, self.name, rankLabel(self), false);
   bar(ctx, self.x, selfTag + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
   if (self.bubble) {

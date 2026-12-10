@@ -1,0 +1,361 @@
+{
+ "zone": "guild",
+ "name": "Guild Hall / House",
+ "version": "platforms-v1",
+ "px_per_unit": 2,
+ "format": "WebP (alpha), authored @2x for dpr 2; dev may draw at 1 css px per game unit",
+ "surface": {
+  "top_y_px": 20,
+  "top_y_units": 10.0,
+  "note": "Walkable surface line = this y offset from the top of every platform/ground piece. Draw the piece at (platform.x, platform.y - 10 units). Grass/snow bumps rise up to ~4px (2u) above the line; the hero stands on the line."
+ },
+ "draw_height_units": 56.0,
+ "piece_h_px": 112,
+ "body": {
+  "solid_bottom_y_px": 46,
+  "hang_fade_end_y_px": 110,
+  "note": "Body is ~13u thick under the surface line; short roots/icicles/moss hang below and fade to 0 alpha by the bottom of the image, so nothing hard-cuts."
+ },
+ "assembly": {
+  "period_px": 256,
+  "cap_px": 56,
+  "right_cap_phases": [
+   0,
+   64,
+   128,
+   192
+  ],
+  "steps": [
+   "x0=platform.x*2, W=platform.w*2 (px)",
+   "draw left_cap at x0",
+   "Lm = W-2*cap; Lq = max(64, round(Lm/64)*64); sx = Lm/Lq  (horizontal stretch 0.9-1.1, invisible)",
+   "draw nfull=Lq//256 mid tiles (random pick of mid, mid_b, mid_c, never the same twice in a row) each scaled by sx",
+   "if q=Lq%256 > 0: draw mid_base cropped to its first q px (also scaled by sx)",
+   "draw right_cap (q=0) or right_cap_p<q> at x0+W-cap"
+  ],
+  "note": "All mid variants and mid_base share identical edges (variation window is zero at tile edges), so any order is seamless; right_cap_p64/128/192 continue the tile at that phase, so the platform end never shows a seam.",
+  "ground": "ground, ground_b, ground_c, ground_base are plain horizontally tileable (any order). Draw at (x, ground.y-10u)."
+ },
+ "pieces": {
+  "ground": {
+   "file": "ground.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 2.8
+  },
+  "ground_b": {
+   "file": "ground_b.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 2.9
+  },
+  "ground_base": {
+   "file": "ground_base.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 2.4
+  },
+  "ground_c": {
+   "file": "ground_c.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 2.8
+  },
+  "ladder": {
+   "file": "ladder.webp",
+   "w_px": 40,
+   "h_px": 40,
+   "w_u": 20.0,
+   "h_u": 20.0,
+   "kb": 0.7
+  },
+  "left_cap": {
+   "file": "left_cap.webp",
+   "w_px": 56,
+   "h_px": 112,
+   "w_u": 28.0,
+   "h_u": 56.0,
+   "kb": 1.1
+  },
+  "mid": {
+   "file": "mid.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 3.1
+  },
+  "mid_b": {
+   "file": "mid_b.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 3.1
+  },
+  "mid_base": {
+   "file": "mid_base.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 2.7
+  },
+  "mid_c": {
+   "file": "mid_c.webp",
+   "w_px": 256,
+   "h_px": 112,
+   "w_u": 128.0,
+   "h_u": 56.0,
+   "kb": 3.0
+  },
+  "right_cap": {
+   "file": "right_cap.webp",
+   "w_px": 56,
+   "h_px": 112,
+   "w_u": 28.0,
+   "h_u": 56.0,
+   "kb": 1.2
+  },
+  "right_cap_p128": {
+   "file": "right_cap_p128.webp",
+   "w_px": 56,
+   "h_px": 112,
+   "w_u": 28.0,
+   "h_u": 56.0,
+   "kb": 1.2
+  },
+  "right_cap_p192": {
+   "file": "right_cap_p192.webp",
+   "w_px": 56,
+   "h_px": 112,
+   "w_u": 28.0,
+   "h_u": 56.0,
+   "kb": 1.2
+  },
+  "right_cap_p64": {
+   "file": "right_cap_p64.webp",
+   "w_px": 56,
+   "h_px": 112,
+   "w_u": 28.0,
+   "h_u": 56.0,
+   "kb": 1.3
+  }
+ },
+ "ladder": {
+  "file": "ladder.webp",
+  "tile_w_px": 40,
+  "tile_h_px": 40,
+  "note": "Ladder art is 16u wide (+4px outline each side = 20u incl). Tile vertically (period 40px = 20u, rungs every 10u, matches the old rung spacing). Draw from ladder.y-4px, centred on ladder.x+ladder.w/2. Draw BEHIND platforms."
+ },
+ "foliage": {
+  "conventions": {
+   "anchor": "anchor_px = [x,y] inside the sprite: for bottom-anchored pieces it is the base centre (put it at the surface line + 1.5u so the base sinks into the turf); for top-anchored (hanging) pieces it is the attach point (put it ~2u above the platform underside).",
+   "layers": "back = draw before the hero/monsters; front = draw after (kept \u2264 ~8u tall so it never hides feet); hanging pieces (\"under\") draw after the platform, before the hero.",
+   "placement": "per kind: count = density_per_100u * (platform_w_u - 35)/100; random x between the caps, size mix s 55%/m 40%/l 5% for front pieces and s 35%/m 45%/l 20% for back; seed from platform id so it is stable.",
+   "wind": {
+    "model": "wind(t,x) = 0.65*sin(2\u03c0*f*0.55*t+ph) + 0.25*sin(2\u03c0*f*1.3*t+ph*1.7), scaled by (0.7+0.5*g), plus 1.2*g where g = max(0, sin(2\u03c0*t/3.6 - x*0.006))^3 (a gust wave travelling left\u2192right every 3.6s; x in canvas px at 2x).",
+    "bend_bottom_anchored": "per-row horizontal offset dx(y) = sway_amp_u * 2 (px@2x) * k(y) * wind, k(y) = clamp((anchor_y - y)/anchor_y, 0, 1)^1.5  (rows at the base stay put, the tip moves most). Canvas2D: slice the sprite into 6-8 horizontal strips, draw each strip shifted by dx(strip centre). WebGL: vertex shader  pos.x += amp*pow(1.0 - uv.y_from_base, 1.5)*wind.",
+    "bend_hanging": "anchor_type 'top' (vines, roots, icicles): k(y) = clamp((y - anchor_y)/(h - anchor_y), 0, 1)^1.3 \u2013 the top stays attached to the ledge, the free end swings.",
+    "flutter_only": "fallen petals/leaf piles: no bend; optionally nudge x by \u00b10.5u when a gust passes (g>0.6) and let 1-2 petals drift off the platform.",
+    "glow": "glow=true pieces (ember mushrooms, glow vines, ice/crystal): pulse brightness 1+0.10*sin(2\u03c0*0.8*t+ph); the halo is baked in, so draw with normal alpha blend (or 'lighter' at 40% for an extra bloom).",
+    "sparkle": "sparkle=true pieces: draw a 3px white 4-point star at a random point on the sprite top, alpha = max(0,sin(2\u03c0*0.7*t+ph))^6.",
+    "gust_idea": "Global wind(t) gust wave: every 3-5 s a gust travels across the map left\u2192right (the g term). Effects Low: drop to base term only, or freeze sway; hero running through (|dx|<14u) can add an extra kick of \u00b11u to tufts within 24u (optional push)."
+   }
+  },
+  "kinds": [
+   {
+    "kind": "potted_fern",
+    "layer": "back",
+    "anchor_type": "bottom",
+    "density_per_100u": 0.5,
+    "sway_amp_u": 1.2,
+    "sway_speed_hz": 0.8,
+    "flutter_only": false,
+    "glow": false,
+    "sparkle": false,
+    "sizes": {
+     "s": {
+      "file": "foliage/potted_fern_s.webp",
+      "w_px": 36,
+      "h_px": 38,
+      "anchor_px": [
+       18.0,
+       30.0
+      ],
+      "h_u": 19.0
+     },
+     "m": {
+      "file": "foliage/potted_fern_m.webp",
+      "w_px": 44,
+      "h_px": 47,
+      "anchor_px": [
+       22.0,
+       39.0
+      ],
+      "h_u": 23.5
+     },
+     "l": {
+      "file": "foliage/potted_fern_l.webp",
+      "w_px": 56,
+      "h_px": 60,
+      "anchor_px": [
+       28.0,
+       52.0
+      ],
+      "h_u": 30.0
+     }
+    }
+   },
+   {
+    "kind": "bonsai",
+    "layer": "back",
+    "anchor_type": "bottom",
+    "density_per_100u": 0.4,
+    "sway_amp_u": 0.75,
+    "sway_speed_hz": 0.7,
+    "flutter_only": false,
+    "glow": false,
+    "sparkle": false,
+    "sizes": {
+     "s": {
+      "file": "foliage/bonsai_s.webp",
+      "w_px": 38,
+      "h_px": 36,
+      "anchor_px": [
+       19.0,
+       28.0
+      ],
+      "h_u": 18.0
+     },
+     "m": {
+      "file": "foliage/bonsai_m.webp",
+      "w_px": 46,
+      "h_px": 43,
+      "anchor_px": [
+       23.0,
+       35.0
+      ],
+      "h_u": 21.5
+     },
+     "l": {
+      "file": "foliage/bonsai_l.webp",
+      "w_px": 58,
+      "h_px": 54,
+      "anchor_px": [
+       29.0,
+       46.0
+      ],
+      "h_u": 27.0
+     }
+    }
+   },
+   {
+    "kind": "sprout_pot",
+    "layer": "front",
+    "anchor_type": "bottom",
+    "density_per_100u": 0.5,
+    "sway_amp_u": 1.5,
+    "sway_speed_hz": 0.8,
+    "flutter_only": false,
+    "glow": false,
+    "sparkle": false,
+    "sizes": {
+     "s": {
+      "file": "foliage/sprout_pot_s.webp",
+      "w_px": 26,
+      "h_px": 31,
+      "anchor_px": [
+       13.0,
+       23.0
+      ],
+      "h_u": 15.5
+     },
+     "m": {
+      "file": "foliage/sprout_pot_m.webp",
+      "w_px": 30,
+      "h_px": 38,
+      "anchor_px": [
+       15.0,
+       30.0
+      ],
+      "h_u": 19.0
+     },
+     "l": {
+      "file": "foliage/sprout_pot_l.webp",
+      "w_px": 36,
+      "h_px": 46,
+      "anchor_px": [
+       18.0,
+       38.0
+      ],
+      "h_u": 23.0
+     }
+    }
+   },
+   {
+    "kind": "moss_rock",
+    "layer": "front",
+    "anchor_type": "bottom",
+    "density_per_100u": 0.4,
+    "sway_amp_u": 0.6,
+    "sway_speed_hz": 0.8,
+    "flutter_only": false,
+    "glow": false,
+    "sparkle": false,
+    "sizes": {
+     "s": {
+      "file": "foliage/moss_rock_s.webp",
+      "w_px": 28,
+      "h_px": 30,
+      "anchor_px": [
+       14.0,
+       21.0
+      ],
+      "h_u": 15.0
+     },
+     "m": {
+      "file": "foliage/moss_rock_m.webp",
+      "w_px": 32,
+      "h_px": 35,
+      "anchor_px": [
+       16.0,
+       26.0
+      ],
+      "h_u": 17.5
+     },
+     "l": {
+      "file": "foliage/moss_rock_l.webp",
+      "w_px": 38,
+      "h_px": 43,
+      "anchor_px": [
+       19.0,
+       34.0
+      ],
+      "h_u": 21.5
+     }
+    }
+   }
+  ]
+ },
+ "sizes_kb": {
+  "platform_pieces": 29.5,
+  "foliage": 13.2,
+  "total": 42.8
+ },
+ "previews": {
+  "before_after": "previews/before_after.png",
+  "tile_check": "previews/tile_check.png",
+  "stack": "previews/stack_after.png",
+  "video": "previews/sway_guild.mp4",
+  "foliage_sheet": "previews/foliage_sheet.png"
+ }
+}

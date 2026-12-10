@@ -1,0 +1,575 @@
+{
+ "zone": "clover",
+ "items": [
+  {
+   "file": "grass_tuft_s.webp",
+   "kind": "grass_tuft",
+   "size": "s",
+   "w": 38,
+   "h": 24,
+   "anchor": [
+    19.0,
+    16
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 7,
+   "sway_amp_u": 2.1,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "grass_tuft_m.webp",
+   "kind": "grass_tuft",
+   "size": "m",
+   "w": 46,
+   "h": 27,
+   "anchor": [
+    23.0,
+    19
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 7,
+   "sway_amp_u": 2.1,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "grass_tuft_l.webp",
+   "kind": "grass_tuft",
+   "size": "l",
+   "w": 56,
+   "h": 33,
+   "anchor": [
+    28.0,
+    24
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 7,
+   "sway_amp_u": 2.1,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "grass_tall_s.webp",
+   "kind": "grass_tall",
+   "size": "s",
+   "w": 32,
+   "h": 29,
+   "anchor": [
+    16.0,
+    21
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 3,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "grass_tall_m.webp",
+   "kind": "grass_tall",
+   "size": "m",
+   "w": 38,
+   "h": 34,
+   "anchor": [
+    19.0,
+    26
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 3,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "grass_tall_l.webp",
+   "kind": "grass_tall",
+   "size": "l",
+   "w": 46,
+   "h": 41,
+   "anchor": [
+    23.0,
+    33
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 3,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "clover_patch_s.webp",
+   "kind": "clover_patch",
+   "size": "s",
+   "w": 38,
+   "h": 30,
+   "anchor": [
+    19.0,
+    22
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.5,
+   "sway_amp_u": 1.2,
+   "sway_speed_hz": 1.2,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "clover_patch_m.webp",
+   "kind": "clover_patch",
+   "size": "m",
+   "w": 44,
+   "h": 35,
+   "anchor": [
+    22.0,
+    27
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.5,
+   "sway_amp_u": 1.2,
+   "sway_speed_hz": 1.2,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "clover_patch_l.webp",
+   "kind": "clover_patch",
+   "size": "l",
+   "w": 54,
+   "h": 43,
+   "anchor": [
+    27.0,
+    35
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.5,
+   "sway_amp_u": 1.2,
+   "sway_speed_hz": 1.2,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "daisy_s.webp",
+   "kind": "daisy",
+   "size": "s",
+   "w": 28,
+   "h": 37,
+   "anchor": [
+    14.0,
+    30
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.6,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "daisy_m.webp",
+   "kind": "daisy",
+   "size": "m",
+   "w": 34,
+   "h": 47,
+   "anchor": [
+    17.0,
+    39
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.6,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "daisy_l.webp",
+   "kind": "daisy",
+   "size": "l",
+   "w": 40,
+   "h": 59,
+   "anchor": [
+    20.0,
+    51
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.6,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "cosmos_s.webp",
+   "kind": "cosmos",
+   "size": "s",
+   "w": 30,
+   "h": 41,
+   "anchor": [
+    15.0,
+    33
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.4,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 0.95,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "cosmos_m.webp",
+   "kind": "cosmos",
+   "size": "m",
+   "w": 34,
+   "h": 51,
+   "anchor": [
+    17.0,
+    43
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.4,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 0.95,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "cosmos_l.webp",
+   "kind": "cosmos",
+   "size": "l",
+   "w": 42,
+   "h": 65,
+   "anchor": [
+    21.0,
+    57
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.4,
+   "sway_amp_u": 2.7,
+   "sway_speed_hz": 0.95,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "bellflower_s.webp",
+   "kind": "bellflower",
+   "size": "s",
+   "w": 30,
+   "h": 41,
+   "anchor": [
+    15.0,
+    33
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "bellflower_m.webp",
+   "kind": "bellflower",
+   "size": "m",
+   "w": 34,
+   "h": 51,
+   "anchor": [
+    17.0,
+    43
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "bellflower_l.webp",
+   "kind": "bellflower",
+   "size": "l",
+   "w": 40,
+   "h": 65,
+   "anchor": [
+    20.0,
+    57
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.0,
+   "sway_speed_hz": 1.0,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "reed_seed_s.webp",
+   "kind": "reed_seed",
+   "size": "s",
+   "w": 34,
+   "h": 46,
+   "anchor": [
+    17.0,
+    38
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.6,
+   "sway_speed_hz": 0.8,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "reed_seed_m.webp",
+   "kind": "reed_seed",
+   "size": "m",
+   "w": 34,
+   "h": 54,
+   "anchor": [
+    17.0,
+    46
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.6,
+   "sway_speed_hz": 0.8,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "reed_seed_l.webp",
+   "kind": "reed_seed",
+   "size": "l",
+   "w": 34,
+   "h": 66,
+   "anchor": [
+    17.0,
+    58
+   ],
+   "anchor_type": "bottom",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.6,
+   "sway_speed_hz": 0.8,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "petal_pile_s.webp",
+   "kind": "petal_pile",
+   "size": "s",
+   "w": 26,
+   "h": 18,
+   "anchor": [
+    13.0,
+    10
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.0,
+   "sway_amp_u": 0.0,
+   "sway_speed_hz": 0,
+   "flutter_only": true,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "petal_pile_m.webp",
+   "kind": "petal_pile",
+   "size": "m",
+   "w": 30,
+   "h": 19,
+   "anchor": [
+    15.0,
+    11
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.0,
+   "sway_amp_u": 0.0,
+   "sway_speed_hz": 0,
+   "flutter_only": true,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "petal_pile_l.webp",
+   "kind": "petal_pile",
+   "size": "l",
+   "w": 36,
+   "h": 22,
+   "anchor": [
+    18.0,
+    13
+   ],
+   "anchor_type": "bottom",
+   "layer": "front",
+   "density_per_100u": 2.0,
+   "sway_amp_u": 0.0,
+   "sway_speed_hz": 0,
+   "flutter_only": true,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_ivy_s.webp",
+   "kind": "hang_ivy",
+   "size": "s",
+   "w": 30,
+   "h": 39,
+   "anchor": [
+    15.0,
+    8
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 4.2,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_ivy_m.webp",
+   "kind": "hang_ivy",
+   "size": "m",
+   "w": 34,
+   "h": 47,
+   "anchor": [
+    17.0,
+    8
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 4.2,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_ivy_l.webp",
+   "kind": "hang_ivy",
+   "size": "l",
+   "w": 40,
+   "h": 59,
+   "anchor": [
+    20.0,
+    7
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 4.2,
+   "sway_speed_hz": 0.9,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_root_leaf_s.webp",
+   "kind": "hang_root_leaf",
+   "size": "s",
+   "w": 26,
+   "h": 30,
+   "anchor": [
+    13.0,
+    8
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.3,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_root_leaf_m.webp",
+   "kind": "hang_root_leaf",
+   "size": "m",
+   "w": 28,
+   "h": 36,
+   "anchor": [
+    14.0,
+    8
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.3,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  },
+  {
+   "file": "hang_root_leaf_l.webp",
+   "kind": "hang_root_leaf",
+   "size": "l",
+   "w": 32,
+   "h": 43,
+   "anchor": [
+    16.0,
+    8
+   ],
+   "anchor_type": "top",
+   "layer": "back",
+   "density_per_100u": 1.0,
+   "sway_amp_u": 3.3,
+   "sway_speed_hz": 1.1,
+   "flutter_only": false,
+   "glow": false,
+   "sparkle": false
+  }
+ ]
+}
