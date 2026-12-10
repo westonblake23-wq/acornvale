@@ -52,6 +52,9 @@ import { heroBody } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
 const LOOK_SCALE = 0.9;
+// In-world heroes only. Title, builder, monsters and NPCs keep their own sizes.
+const HERO_DRAW = 1.5;
+const WORLD_HERO_SCALE = LOOK_SCALE * HERO_DRAW;
 
 const LOOK = {
   puffhopper: ["#7dcc6a", "#e7f8c8", "ears"],
@@ -192,7 +195,8 @@ function paintHero(ctx, hero, now, effects, space) {
     vx: hero.vx || 0,
     onGround: hero.onGround !== false,
     onLadder: !!hero.onLadder,
-    scale: LOOK_SCALE,
+    scale: WORLD_HERO_SCALE,
+    frameScale: 50 / 420,
     time: now,
     _fx: fxRow(fxKey)?.hero._fx,
     id: hero.name || hero.id,
@@ -313,7 +317,7 @@ function bar(ctx, x, y, w, pct, color) {
 }
 
 function heroTopY(hero) {
-  return hero.y + 40 - 66 * LOOK_SCALE;
+  return hero.y + 40 - 66 * WORLD_HERO_SCALE;
 }
 
 function heroTagY(hero) {

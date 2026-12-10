@@ -247,6 +247,8 @@ function drawKey(ctx, atlas, key, frame, foot, scale) {
   const [trimX, trimY] = key.trim;
   const destW = rw / scale, destH = rh / scale;
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
   // tx/ty are absolute canvas px. Fold them about the foot so squash and rotate stay planted.
   ctx.translate((a * foot[0] + b * foot[1] + tx - foot[0]) * PX, (c * foot[0] + d * foot[1] + ty - foot[1]) * PX);
   ctx.transform(a, c, b, d, 0, 0);
