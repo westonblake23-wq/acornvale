@@ -2,7 +2,6 @@ import { SKILLS } from "./hero-anim.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
-import { startTitle, TITLE_VERSION } from "./title.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
 import * as WorldBG from "./world-bg.js";
 import { stepBody } from "./physics.js";
@@ -2126,15 +2125,6 @@ $("stage")?.addEventListener("pointerdown", (event) => {
   const y = ((event.clientY - rect.top) / rect.height) * (renderState.viewH || rect.height) + (renderState.camY || 0) - (renderState.drop || 0);
   send({ t: "house", op: "place", id: S.placeId, x, y, flip: false });
 });
-const titleVersion = document.querySelector(".title-version");
-if (titleVersion) titleVersion.textContent = TITLE_VERSION;
-const stopTitle = startTitle($("title-canvas"), { reduce: S.reduce });
-function dismissTitle() {
-  $("screen-title")?.classList.add("hidden");
-  stopTitle();
-  $("screen-title")?.removeEventListener("pointerdown", dismissTitle);
-}
-$("screen-title")?.addEventListener("pointerdown", dismissTitle);
 connect();
 
 if ("serviceWorker" in navigator) {

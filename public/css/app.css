@@ -96,51 +96,6 @@ h3 { margin: 12px 0 8px; font-size: 15px; }
 .status { min-height: 1.2em; color: #ffb4bc; font-weight: 700; }
 
 .screen { padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); }
-.screen-title {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  background: #1a1418;
-  cursor: pointer;
-}
-.screen-title.hidden { display: none; }
-#title-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.title-mark {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 12%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  text-align: center;
-  padding: 0 24px;
-  pointer-events: none;
-  text-shadow: 0 3px 0 #241810, 0 8px 24px rgba(0, 0, 0, .45);
-}
-.title-mark h1 { font-size: clamp(42px, 8vw, 92px); letter-spacing: 0.5px; }
-.title-mark img { width: min(72vw, 640px); height: auto; }
-.title-start {
-  font-size: clamp(18px, 3vw, 28px);
-  font-weight: 800;
-  color: #ffe7a8;
-  animation: title-pulse 1.6s ease-in-out infinite;
-}
-.title-version {
-  position: absolute;
-  right: 14px;
-  bottom: 12px;
-  font-size: 13px;
-  font-weight: 800;
-  color: rgba(255, 244, 220, .8);
-  pointer-events: none;
-}
-@keyframes title-pulse { 50% { opacity: 0.45; } }
-@media (orientation: landscape) {
-  .title-mark { bottom: 8%; }
-  .title-mark h1 { font-size: clamp(36px, 6vh, 72px); }
-}
 .house-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .house-row button, .storage-col button { min-height: 48px; }
 .storage-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

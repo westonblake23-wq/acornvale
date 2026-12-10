@@ -15,18 +15,10 @@
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/ui-polish.css">
+  <link rel="stylesheet" href="/css/title-screen.css">
 </head>
 <body>
   <div id="app">
-    <section id="screen-title" class="screen-title">
-      <canvas id="title-canvas" aria-hidden="true"></canvas>
-      <div class="title-mark">
-        <img id="title-logo" alt="" hidden>
-        <h1>Acornvale</h1>
-        <p class="title-start">Tap to Start</p>
-      </div>
-      <p class="title-version">v33</p>
-    </section>
     <section id="screen-login" class="screen">
       <div class="diorama" aria-hidden="true">
         <div class="sun"></div>
@@ -290,6 +282,8 @@
     <div id="toasts" aria-live="polite"></div>
   </div>
   <script src="/js/ui-polish.js"></script>
+  <script src="/js/title-screen.js"></script>
+  <script>AcornTitle.show({ version: "v34" });</script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>
