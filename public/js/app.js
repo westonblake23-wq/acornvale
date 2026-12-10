@@ -232,15 +232,32 @@ function mapFor(zoneId) {
 }
 
 let backdropKey = "";
+let backdropPending = "";
 function warmBackdrop(zoneId) {
   if (!zoneId) return;
   const low = effectsMode() === "low";
   const stage = $("stage");
   const viewH = Math.round(stage?.getBoundingClientRect().height || 480);
   const key = `${zoneId}|${low ? 1 : 0}|${viewH}`;
-  if (key === backdropKey) return;
-  backdropKey = key;
-  WorldBG.prewarm(zoneOf(zoneId) || { id: zoneId }, low, Math.min(2, window.devicePixelRatio || 1), viewH);
+  if (key === backdropKey || key === backdropPending) return;
+  const changing = backdropKey && !backdropKey.startsWith(`${zoneId}|`);
+  if (changing) S.warpUntil = Math.max(S.warpUntil || 0, performance.now() + 700);
+  const start = () => {
+    if (backdropKey === key) {
+      backdropPending = "";
+      return;
+    }
+    backdropKey = key;
+    backdropPending = "";
+    WorldBG.prewarm(zoneOf(zoneId) || { id: zoneId }, low, Math.min(2, window.devicePixelRatio || 1), viewH);
+  };
+  // The ink pass costs a frame or two. Paint the travel fade first, then build.
+  if (changing || (S.warpUntil || 0) > performance.now()) {
+    backdropPending = key;
+    requestAnimationFrame(() => requestAnimationFrame(start));
+    return;
+  }
+  start();
 }
 
 let autoSoldBatch = null;
