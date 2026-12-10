@@ -445,7 +445,7 @@ function pushEvent(event) {
     pushLine(`${event.name} hits you for ${event.amount}`);
     S.floaters.push({
       x: event.x || S.body?.x || 80,
-      y: (event.y || S.body?.y || 80) - 10 - 45, // clear the 2x hero; combat boxes stay put
+      y: (event.y || S.body?.y || 80) - 10 - 36, // clear the 1.8x hero; combat boxes stay put
       text: String(event.amount),
       color: "#ff8fb3",
       crit: false,

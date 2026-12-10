@@ -53,7 +53,7 @@ import { heroBody } from "./look.js";
 const FONT = "Fredoka, Inter, sans-serif";
 const LOOK_SCALE = 0.9;
 // In-world heroes only. Title, builder, monsters and NPCs keep their own sizes.
-const HERO_DRAW = 2;
+const HERO_DRAW = 1.8;
 const WORLD_HERO_SCALE = LOOK_SCALE * HERO_DRAW;
 
 const LOOK = {
