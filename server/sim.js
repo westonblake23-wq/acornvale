@@ -1005,6 +1005,14 @@ export function applyOffline(player, now, rng = Math.random) {
   return summary;
 }
 
+function grantTrainingWeapon(player) {
+  if (player.equipment?.weapon) return;
+  if ((player.inventory || []).some((item) => item && item.slot === "weapon")) return;
+  const found = classWeaponForTier(player.classId, "starter");
+  if (!found?.template) return;
+  player.equipment.weapon = makeItem(found.template, "common", Math.random, "starter");
+}
+
 function parkWeapon(player) {
   const weapon = player.equipment.weapon;
   if (weapon?.classId && weapon.classId !== player.classId) {
@@ -1030,6 +1038,7 @@ export function choosePath(player, classId) {
   player.loadout = Array.isArray(path.loadout) ? path.loadout.slice() : null;
   player.effectId = path.effectId || null;
   parkWeapon(player);
+  if (!previous) grantTrainingWeapon(player);
   player.hp = derive(player).maxHp;
   player.combat = freshCombat();
   migrateLoadout(player);
@@ -1471,6 +1480,11 @@ export function viewCombatant(player) {
     onGround: !!body?.onGround,
     onLadder: !!body?.onLadder,
     look: resolveLook(player),
+    worn: {
+      hat: !!player.equipment?.hat,
+      top: !!player.equipment?.top,
+      shoes: !!player.equipment?.shoes,
+    },
     auto: player.autoHunt !== false,
     loadout,
     skill: skill && shown

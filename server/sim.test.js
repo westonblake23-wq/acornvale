@@ -24,6 +24,7 @@ import {
   overallLevel,
   derive,
   equip,
+  unequip,
   retrain,
   rewardKill,
   retargetDrop,
@@ -85,6 +86,30 @@ test("higher groves stay locked until the level says so", () => {
   assert.equal(player.zoneId, "orchard");
 });
 
+test("a new hero is handed their class training weapon once", () => {
+  const ids = { warrior: "training-blade", mage: "petal-wand", archer: "twig-bow", thief: "pocket-pin" };
+  for (const [classId, templateId] of Object.entries(ids)) {
+    const player = createPlayer(classId);
+    assert.equal(player.equipment.weapon, null);
+    assert.equal(choosePath(player, classId).ok, true);
+    assert.equal(player.equipment.weapon.templateId, templateId);
+    assert.equal(player.equipment.weapon.tier, "starter");
+    assert.equal(heldWeapon(player).id, templateId);
+    assert.equal(heldWeapon(player).tier, "starter");
+  }
+  const fresh = createPlayer("Switch");
+  choosePath(fresh, "warrior");
+  const uid = fresh.equipment.weapon.uid;
+  assert.equal(choosePath(fresh, "mage").ok, true);
+  assert.equal(fresh.equipment.weapon, null);
+  assert.equal(fresh.inventory.some((item) => item.uid === uid), true);
+  const veteran = createPlayer("Vet");
+  veteran.inventory.push({ uid: "old", slot: "weapon", templateId: "briar-saber", classId: "warrior", tier: "mid" });
+  choosePath(veteran, "warrior");
+  assert.equal(veteran.equipment.weapon, null);
+  assert.equal(veteran.inventory.some((item) => item.uid === "old"), true);
+});
+
 test("stat points, skills, gear, and selling change the hero", () => {
   const player = hero("warrior");
   player.stats.points = 5;
@@ -99,12 +124,19 @@ test("stat points, skills, gear, and selling change the hero", () => {
   assert.equal(player.skillPoints, 0);
   assert.equal(upgradeSkill(player, "cleave").ok, false);
 
+  const starter = player.equipment.weapon;
+  assert.equal(starter?.templateId, "training-blade");
+  assert.equal(starter?.tier, "starter");
+  const armed = derive(player).atk;
+  assert.equal(unequip(player, "weapon").ok, true);
   const bare = derive(player).atk;
+  assert.ok(armed > bare, "the training blade should raise attack");
+  assert.equal(equip(player, starter.uid).ok, true);
+  assert.ok(derive(player).atk > bare);
   player.gold = 500;
   assert.equal(buy(player, "training-blade").ok, true);
   const item = player.inventory[0];
   assert.equal(equip(player, item.uid).ok, true);
-  assert.ok(derive(player).atk > bare);
   assert.equal(sell(player, item.uid).ok, false);
   assert.equal(player.gold < 500, true);
 
@@ -516,7 +548,7 @@ test("lower grade gear sells for its price and keeps the rest of the save", () =
   assert.equal(player.autoSellLower, false);
   const sold = sellLowerGrade(player);
   assert.equal(sold.ok, true);
-  assert.equal(sold.sold.count, 1);
+  assert.equal(sold.sold.count, 2);
   assert.equal(sold.sold.source, "button");
   assert.ok(sold.sold.gold > 0);
   assert.equal(player.gold, goldBefore + sold.sold.gold);

@@ -48,7 +48,7 @@ const S = {
 
 const lookUi = { look: null, tab: null, frame: 0 };
 
-const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "eyeStyle", "outfit", "outfitColor"];
+const LOOK_ORDER = ["body", "skin", "hairStyle", "hair", "eyes", "eyeStyle", "uniform", "outfit", "outfitColor"];
 const LOOK_LABELS = {
   body: "Body",
   skin: "Skin",
@@ -56,6 +56,7 @@ const LOOK_LABELS = {
   hair: "Hair Color",
   eyes: "Eyes",
   eyeStyle: "Eye Shape",
+  uniform: "Uniform",
   outfit: "Outfit",
   outfitColor: "Outfit Color",
 };
@@ -155,8 +156,9 @@ function startLookLoop() {
     ctx.beginPath();
     ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
     ctx.fill();
-    const shown = classShowcase(S.me?.classId);
-    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000, shown);
+    const shown = classShowcase(S.me?.classId) || {};
+    const preview = lookUi.tab === "uniform" ? { ...shown, worn: { hat: false, top: false, shoes: false } } : shown;
+    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000, preview);
   };
   lookUi.frame = requestAnimationFrame(loop);
 }
@@ -1136,11 +1138,11 @@ function formatAway(ms) {
   return `${h}h ${m}m`;
 }
 
-const CLASS_GOD = {
-  warrior: { cls: "Warrior", weapon: { id: "god-scythe", tier: "god", element: "none" } },
-  mage: { cls: "Mage", weapon: { id: "god-staff", tier: "god", element: "none" } },
-  archer: { cls: "Archer", weapon: { id: "heavenly-bow", tier: "god", element: "none" } },
-  thief: { cls: "Thief", weapon: { id: "god-daggers", tier: "god", element: "none" } },
+const CLASS_SHOW = {
+  warrior: { cls: "Warrior", weapon: { id: "training-blade", tier: "starter", element: "none" } },
+  mage: { cls: "Mage", weapon: { id: "petal-wand", tier: "starter", element: "none" } },
+  archer: { cls: "Archer", weapon: { id: "twig-bow", tier: "starter", element: "none" } },
+  thief: { cls: "Thief", weapon: { id: "pocket-pin", tier: "starter", element: "none" } },
 };
 const CLASS_SHOW_LOOK = {
   warrior: { body: "male", skin: "#f5c9a0", hair: "#c0392b", hairStyle: "spiky", eyes: "#c0392b", eyeStyle: "fierce", outfit: "tunic", outfitColor: "#c0392b" },
@@ -1150,7 +1152,7 @@ const CLASS_SHOW_LOOK = {
 };
 
 function classShowcase(classId) {
-  return CLASS_GOD[classId] || null;
+  return CLASS_SHOW[classId] || null;
 }
 
 function paintClassCanvas(canvas, classId, ts) {
@@ -1798,6 +1800,11 @@ function heroView(hero, pose, pos) {
     onGround: pos?.onGround ?? hero.onGround,
     onLadder: pos?.onLadder ?? hero.onLadder,
     look: hero.look || null,
+    worn: hero.worn || {
+      hat: !!hero.equipment?.hat,
+      top: !!hero.equipment?.top,
+      shoes: !!hero.equipment?.shoes,
+    },
     bubble: hero.bubble,
   };
 }

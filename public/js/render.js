@@ -194,6 +194,7 @@ function paintHero(ctx, hero, now, effects, space) {
     effects,
     skillFxScale: skillFxScale(effects),
     weapon: heldDrawWeapon(hero),
+    worn: hero.worn || null,
   };
   if (space) {
     // CSS px of the playfield. The camera dead zone moves the hero off the 46%/58% default, so pass the real feet.
