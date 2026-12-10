@@ -5,7 +5,7 @@ import { skillReadyEvent } from "./skill-ready.js";
 import { frameDefaults, framesReady, preload as preloadFrames } from "./hero-frames.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
-import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
+import { createStage, noteClassSwap, noteLevelUp, renderState, stagePixelRatio } from "./render.js";
 import * as WorldBG from "./world-bg.js";
 import { stepBody } from "./physics.js";
 
@@ -268,12 +268,34 @@ function mapFor(zoneId) {
 
 let backdropKey = "";
 let backdropPending = "";
+function showWorldRetry(zoneId, error) {
+  const box = $("world-retry");
+  if (!box) return;
+  const id = zoneId || "";
+  if (!box.classList.contains("hidden") && box.dataset.zone === id) return;
+  console.error("Acornvale world failed", id, error || "");
+  box.dataset.zone = id;
+  box.classList.remove("hidden");
+}
+
+function takeMap(zoneId) {
+  const map = mapFor(zoneId);
+  if (zoneId && !map) {
+    showWorldRetry(zoneId, new Error("This grove has no map."));
+    return null;
+  }
+  const box = $("world-retry");
+  if (map && box && box.dataset.zone === zoneId) box.classList.add("hidden");
+  return map;
+}
+
 function warmBackdrop(zoneId) {
   if (!zoneId) return;
   const low = effectsMode() === "low";
   const stage = $("stage");
   const viewH = Math.round(stage?.getBoundingClientRect().height || 480);
-  const key = `${zoneId}|${low ? 1 : 0}|${viewH}`;
+  const scale = stagePixelRatio();
+  const key = `${zoneId}|${viewH}|${scale}`;
   if (key === backdropKey || key === backdropPending) return;
   const changing = backdropKey && !backdropKey.startsWith(`${zoneId}|`);
   if (changing) S.warpUntil = Math.max(S.warpUntil || 0, performance.now() + 700);
@@ -284,7 +306,12 @@ function warmBackdrop(zoneId) {
     }
     backdropKey = key;
     backdropPending = "";
-    WorldBG.prewarm(zoneOf(zoneId) || { id: zoneId }, low, Math.min(2, window.devicePixelRatio || 1), viewH);
+    try {
+      WorldBG.prewarm(zoneOf(zoneId) || { id: zoneId }, low, scale, viewH);
+    } catch (error) {
+      backdropKey = "";
+      showWorldRetry(zoneId, error);
+    }
   };
   // The ink pass costs a frame or two. Paint the travel fade first, then build.
   if (changing || (S.warpUntil || 0) > performance.now()) {
@@ -1604,7 +1631,7 @@ function applyFull(player) {
   S.me = player;
   warmBackdrop(player?.zoneId);
   syncDev(player);
-  S.map = mapFor(player.zoneId) || S.map;
+  if (player?.zoneId) S.map = takeMap(player.zoneId);
   if ($("panel-house")?.classList.contains("active")) renderHouse();
   if ($("panel-storage")?.classList.contains("active")) renderStorage();
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
@@ -1650,7 +1677,7 @@ function applyTick(msg) {
   if (self.loadout) S.me.loadout = self.loadout;
   S.others = msg.others || [];
   S.mobs = msg.mobs || [];
-  S.map = mapFor(self.zoneId);
+  if (self.zoneId) S.map = takeMap(self.zoneId);
   S.here = msg.here || 1;
   if (msg.social) {
     S.me.social = msg.social;
@@ -2350,6 +2377,17 @@ $("btn-portal").addEventListener("click", () => {
 });
 
 $("combat-log").textContent = S.lines.join("\n");
+renderState.onWorldFault = (error) => showWorldRetry(S.me?.zoneId, error);
+$("world-retry-btn")?.addEventListener("click", () => {
+  const zoneId = $("world-retry")?.dataset.zone || S.me?.zoneId || "";
+  $("world-retry")?.classList.add("hidden");
+  renderState.worldFault = false;
+  backdropKey = "";
+  backdropPending = "";
+  if (!zoneId) return;
+  warmBackdrop(zoneId);
+  send({ t: "zone", id: zoneId });
+});
 createStage($("stage"), snapshot);
 $("btn-chest")?.addEventListener("click", () => activate("storage"));
 $("stage")?.addEventListener("pointerdown", (event) => {

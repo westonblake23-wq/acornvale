@@ -7,8 +7,7 @@
  *   AcornTitle.isShown() / setVersion(v) / flash(classOrIndex) / preload(opts) / state()
  *
  * Art is swappable (the hero, effects and particle layers never depend on it):
- *   logoSrc        URL of a logo image (PNG/SVG/WebP, transparent). Default: /img/title-logo.png if that file exists,
- *                  otherwise the drawn CSS/SVG ACORNVALE logo.
+ *   logoSrc        URL of a logo image (PNG/SVG/WebP, transparent). Default: the drawn CSS/SVG ACORNVALE logo.
  *   backgroundSrc  URL (or { portrait, landscape }) of a backdrop. Default: /img/title-bg.png if it exists, otherwise the
  *                  live game's anime world backdrop (world-bg.js, `world`, default "orchard"), otherwise a drawn sunset scene.
  *   autoArt:false / artBase  turn the /img/ probing off or point it elsewhere.
@@ -27,10 +26,10 @@
     version: "",              // small label under the prompt, e.g. "v32"
     tagline: "A tiny idle realm. Your hero keeps fighting while you live your day.",
     prompt: "",               // "" = "Tap to Start" on touch, "Click to Start" (+ "or press any key") with a mouse
-    logoSrc: "",              // custom logo image URL. "" = auto: /img/title-logo.png if it exists, else the drawn logo
+    logoSrc: "",              // custom logo image URL. "" = the drawn logo
     emblem: "auto",           // small acorn crest above the logo: "auto" (only with the drawn logo) | true | false
-    autoArt: true,            // false = never probe artBase for title-logo.png / title-bg.png
-    artBase: "/img/",         // where Art's drop-in files live (title-logo.png, title-bg.png)
+    autoArt: true,            // false = never probe artBase for a missing title-bg.png
+    artBase: "/img/",         // where an optional title-bg.png drop-in lives
     logoAlt: "Acornvale",
     backgroundSrc: { portrait: "/img/title-bg.jpg", landscape: "/img/title-bg-wide.jpg" },
     backgroundHorizon: 0,     // 0 = auto
@@ -88,6 +87,22 @@
   }
   function hasMouse() {
     try { return !!(root.matchMedia && root.matchMedia("(hover: hover) and (pointer: fine)").matches); } catch (e) { return false; }
+  }
+  function phoneLike() {
+    try {
+      if (root.navigator && (root.navigator.maxTouchPoints || 0) > 0) return true;
+      if (root.matchMedia && root.matchMedia("(pointer: coarse)").matches) return true;
+    } catch (e) { /* desktop */ }
+    return false;
+  }
+  function tightMemory() {
+    var mem = root.navigator && root.navigator.deviceMemory;
+    return typeof mem === "number" && mem > 0 && mem <= 4;
+  }
+  function startLow(o) {
+    if (o.effects === "low") return true;
+    if (o.adaptive === false) return false;
+    return phoneLike() || tightMemory();
   }
 
   /* ------------------------------------------------------------------ optional game modules */
@@ -291,7 +306,7 @@
   function probeArt(o) {
     var base = String(o.artBase || "/img/").replace(/\/?$/, "/");
     return Promise.all([
-      o.logoSrc || o.autoArt === false ? null : probeImage(base + "title-logo.png"),
+      o.logoSrc ? probeImage(o.logoSrc) : null,
       o.backgroundSrc || o.autoArt === false ? null : probeImage(base + "title-bg.png")
     ]).then(function (r) { return { logo: r[0], bg: r[1] }; });
   }
@@ -357,7 +372,7 @@
   function layout() {
     var r = S.root.getBoundingClientRect();
     var W = Math.max(1, Math.round(r.width)), H = Math.max(1, Math.round(r.height));
-    var dprMax = S.low ? 1.5 : 2;
+    var dprMax = (S.low || phoneLike()) ? 1.5 : 2;
     var dpr = Math.min(root.devicePixelRatio || 1, dprMax, Math.sqrt(2.4e6 / (W * H)));
     dpr = Math.max(1, Math.round(dpr * 100) / 100);
     S.W = W; S.H = H; S.dpr = dpr;
@@ -766,14 +781,6 @@
       node.style.top = top + "px";
     });
   }
-  function breatheKeyArt() {
-    if (!S.bgEls || S.reduced || S.low) return;
-    var z = 1 + 0.016 * (0.5 + 0.5 * Math.sin(S.t / 7000));
-    var drift = Math.sin(S.t / 9000) * 7;
-    var transform = "translateX(" + drift.toFixed(1) + "px) scale(" + z.toFixed(4) + ")";
-    S.bgEls.still.style.transform = transform;
-    S.bgEls.vid.style.transform = transform;
-  }
   function syncKeyArt() {
     if (!S.bgEls) return;
     var urls = keyArtUrls();
@@ -790,7 +797,7 @@
     }
     if (!S.videoOn) S.bgEls.still.classList.remove("at-off");
     placeKeyArtBox();
-    if (S.reduced || S.low) { stopKeyVideo(); return; }
+    if (S.reduced || S.low || phoneLike()) { stopKeyVideo(); return; }
     if (S.videoSrc === urls.video && (S.videoOn || S.videoArmed)) return;
     stopKeyVideo();
     S.videoSrc = urls.video;
@@ -933,14 +940,18 @@
     S.t += dt;
     var tt0 = root.performance.now();
     stepParticles(dt / 1000);
-    breatheKeyArt();
     maybeCycleWorld(S.t);
     render(S.t, dt);
     // adaptive quality: drop to the cheap mode if the frame cost stays high
     S.ema = S.ema ? S.ema * 0.95 + dt * 0.05 : dt;
     S.cost = S.cost ? S.cost * 0.9 + (root.performance.now() - tt0) * 0.1 : root.performance.now() - tt0;
     S.frames++;
-    if (!S.low && S.opts.adaptive && S.frames > 150 && S.t > 4000 && S.ema > 34) { S.low = true; initParticles(); layout(); }
+    if (!S.low && S.opts.adaptive && S.frames > 150 && S.t > 4000 && S.ema > 34) {
+      S.low = true;
+      if (S.root) S.root.classList.add("at-low");
+      initParticles();
+      layout();
+    }
   }
   function renderOnce() {
     if (!S || !S.ctx) return;
@@ -1013,10 +1024,11 @@
       opts: o, root: parts.root, canvas: parts.canvas, ctx: parts.canvas.getContext("2d", { alpha: true }), versionEl: parts.version,
       bgEls: { wrap: parts.bg, bleed: parts.bleed, still: parts.still, vid: parts.vid },
       mods: { WorldBG: null, HeroAnim: null, AcornLook: null }, heroes: [], reduced: reduced, reducedStatic: reduced,
-      low: o.effects === "low", world: (o.worlds && o.worlds[0]) || o.world, t: 0, goT: 0, last: 0, frames: 0, started: false, running: false,
+      low: startLow(o), world: (o.worlds && o.worlds[0]) || o.world, t: 0, goT: 0, last: 0, frames: 0, started: false, running: false,
       fx: { active: null, next: 0, idx: 0, n: 0 }, shownAt: root.performance.now(), hiding: null, dirty: true
     };
     S.handle = { element: parts.root, ready: readyP, hide: hide };
+    if (S.low) S.root.classList.add("at-low");
     buildSprites();
     initParticles();
     layout();

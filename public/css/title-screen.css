@@ -345,6 +345,14 @@
   object-position: center bottom;
   transform-origin: center bottom;
 }
+@keyframes at-breathe {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(6px, 0, 0) scale(1.016); }
+}
+.at-root.at-keyart:not(.at-reduced):not(.at-low) .at-bg-still,
+.at-root.at-keyart:not(.at-reduced):not(.at-low) .at-bg-vid {
+  animation: at-breathe 14s ease-in-out infinite;
+}
 .at-bg-vid { opacity: 0; }
 .at-bg-vid.at-on { opacity: 1; }
 .at-bg-still { opacity: 1; transition: opacity 280ms linear; }
@@ -386,7 +394,9 @@
   .at-root.at-keyart .at-logo { width: min(34vw, 460px); }
 }
 .at-root.at-reduced.at-keyart .at-bg-still,
-.at-root.at-reduced.at-keyart .at-bg-vid { transform: none; }
+.at-root.at-reduced.at-keyart .at-bg-vid,
+.at-root.at-low .at-bg-still,
+.at-root.at-low .at-bg-vid { transform: none; animation: none; }
 
 /* ---------------------------------------------------------------- v1.5.0 lacquer finish
    Matches the hero / dragon style sheet: bold ink line, cel (hard-band) shading, black + crimson + gold. */

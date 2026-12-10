@@ -3,13 +3,16 @@ import * as WorldBG from "./world-bg.js";
 import { drawFurniture } from "./furniture.js";
 import { drawPlatformLayer } from "./platforms.js";
 
-let houseBg = null;
-let houseBgReady = false;
-if (typeof Image === "function") {
-  houseBg = new Image();
-  houseBg.onload = () => { houseBgReady = houseBg.naturalWidth > 0; };
-  houseBg.onerror = () => { houseBgReady = false; };
-  houseBg.src = "/img/house-bg.png";
+export function stagePixelRatio() {
+  const raw = typeof window !== "undefined" ? (window.devicePixelRatio || 1) : 1;
+  let phone = false;
+  try {
+    phone = (navigator.maxTouchPoints || 0) > 0
+      || (typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches);
+  } catch {
+    phone = false;
+  }
+  return Math.min(phone ? 1.5 : 2, raw);
 }
 
 const fxState = new Map();
@@ -129,6 +132,8 @@ const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: 
 
 export const renderState = {
   autoLow: false,
+  worldFault: false,
+  onWorldFault: null,
   effects: "high",
   viewW: 390,
   viewH: 480,
@@ -452,10 +457,6 @@ function drawClassCounter(ctx, npc, now, low) {
 }
 
 function drawBareHouse(ctx, map, now) {
-  if (houseBgReady) {
-    ctx.drawImage(houseBg, 0, 0, map.w, map.h);
-    return;
-  }
   const wall = ctx.createLinearGradient(0, 0, 0, 486);
   wall.addColorStop(0, "#4a3028");
   wall.addColorStop(0.55, "#6b4636");
@@ -850,19 +851,32 @@ export function createStage(canvas, getSnapshot) {
   const view = { w: 390, h: 480 };
   const cam = { x: 0, y: 0, ready: false, zone: null, last: 0 };
   const samples = [];
+  let goodSince = 0;
   function frame(now) {
     if (!running) return;
+    requestAnimationFrame(frame);
+    try {
     const dt = cam.last ? Math.min(80, now - cam.last) : 16;
     cam.last = now;
     samples.push(dt);
     if (samples.length > 40) samples.shift();
     if (samples.length >= 20) {
       const avg = samples.reduce((sum, value) => sum + value, 0) / samples.length;
-      if (avg > 25) renderState.autoLow = true;
-      else if (avg < 20) renderState.autoLow = false;
+      if (avg > 25) {
+        renderState.autoLow = true;
+        goodSince = 0;
+      } else if (renderState.autoLow && avg < 20) {
+        if (!goodSince) goodSince = now;
+        if (now - goodSince >= 10000) {
+          renderState.autoLow = false;
+          goodSince = 0;
+        }
+      } else {
+        goodSince = 0;
+      }
     }
     const rect = canvas.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = stagePixelRatio();
     const w = Math.max(1, Math.round(rect.width * dpr));
     const h = Math.max(1, Math.round(rect.height * dpr));
     if (canvas.width !== w || canvas.height !== h) {
@@ -878,7 +892,13 @@ export function createStage(canvas, getSnapshot) {
     renderState.viewH = view.h;
     ctx.setTransform(canvas.width / view.w, 0, 0, canvas.height / view.h, 0, 0);
     draw(ctx, getSnapshot() || {}, now, view, cam, dt);
-    requestAnimationFrame(frame);
+    } catch (error) {
+      if (!renderState.worldFault) {
+        renderState.worldFault = true;
+        if (renderState.onWorldFault) renderState.onWorldFault(error);
+        else console.error("Acornvale world failed to draw", error);
+      }
+    }
   }
   requestAnimationFrame(frame);
   return () => {

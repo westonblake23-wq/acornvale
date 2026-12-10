@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { createStore, SAVE_NAME } from "./store.js";
-import { start } from "./index.js";
+import { persistStamp, start } from "./index.js";
 
 function connect(port, headers) {
   return new Promise((resolve, reject) => {
@@ -870,6 +870,68 @@ test("only player 1001 can reset a password, and the new secret replaces the old
   }
   assert.equal(after.sessions.some((row) => row.hash === createHash("sha256").update(pipToken).digest("hex")), false);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("persistStamp ignores the tick clock and keeps real progress", () => {
+  const player = {
+    gold: 3,
+    xp: 10,
+    level: 2,
+    classId: "warrior",
+    zoneId: "guild",
+    hp: 20.2,
+    lastSimAt: 1,
+    cool: { swing: 9 },
+    input: { left: true },
+    body: { x: 10.2, y: 40.4, vx: 3, facing: 1 },
+    inventory: [{ id: "a" }],
+  };
+  const first = persistStamp(player);
+  player.lastSimAt = 50;
+  player.cool.swing = 0;
+  player.input = {};
+  player.body.vx = 0;
+  player.body.x = 10.4;
+  assert.equal(persistStamp(player), first);
+  player.gold = 4;
+  assert.notEqual(persistStamp(player), first);
+  player.gold = 3;
+  player.body.x = 11.1;
+  assert.notEqual(persistStamp(player), first);
+});
+
+test("an idle hero does not rewrite the save, and a real change does", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const savePath = path.join(dir, SAVE_NAME);
+  try {
+    const hero = await connect(app.port);
+    hero.send({ t: "register", name: "Lakai", password: "grove-123" });
+    await hero.next((m) => m.t === "welcome");
+    hero.send({ t: "class", id: "warrior" });
+    await hero.next((m) => m.t === "full" && m.player.classId === "warrior");
+    hero.send({ t: "zone", id: "guild" });
+    await hero.next((m) => m.t === "full" && m.player.zoneId === "guild");
+    await wait(2600);
+    const settled = await readFile(savePath, "utf8");
+    assert.match(settled, /"zoneId":"guild"/);
+    await wait(3000);
+    assert.equal(await readFile(savePath, "utf8"), settled);
+    hero.send({ t: "chat", text: "hello grove" });
+    await wait(2600);
+    const changed = await readFile(savePath, "utf8");
+    assert.notEqual(changed, settled);
+    assert.match(changed, /hello grove/);
+    const row = JSON.parse(changed).accounts.find((entry) => entry.username === "Lakai");
+    assert.equal(row.player.classId, "warrior");
+    assert.equal(row.player.zoneId, "guild");
+    assert.equal(typeof row.player.gold, "number");
+    hero.ws.close();
+  } finally {
+    await app.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

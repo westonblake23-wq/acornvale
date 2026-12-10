@@ -1669,17 +1669,15 @@ function groundLine(map) {
 // Layers are painted at exactly the scale they are shown at (device px per CSS px, times the
 // backdrop scale), so each frame is a 1:1 blit with no resampling. That matters on phones
 // where canvas falls back to the CPU.
-function ensureScene(zone, low, out = Math.min(2, globalThis.devicePixelRatio || 1), k = 1) {
+function ensureScene(zone, out = Math.min(2, globalThis.devicePixelRatio || 1), k = 1) {
   const o = Math.round(out * 100) / 100, kk = Math.round(k * 100) / 100;
-  const key = `${zone?.id || "?"}|${o}|${kk}|${low ? 1 : 0}`;
+  const key = `${zone?.id || "?"}|${o}|${kk}`;
   if (scene && scene.key === key) return scene;
   const theme = themeFor(zone);
   const seed = hash(zone?.id || "x");
   const layers = theme.layers
-    .filter((spec) => !(low && (spec.id === "high" || spec.front)))
-    .map((spec, i) => ({ spec, seed: seed + theme.layers.indexOf(spec) * 101, canvas: null, scale: spec.p >= 1 ? o : o * kk }));
-  scene = { key, theme, out: o, k: kk, low, layers };
-  void layers.length;
+    .map((spec) => ({ spec, seed: seed + theme.layers.indexOf(spec) * 101, canvas: null, failed: false, scale: spec.p >= 1 ? o : o * kk }));
+  scene = { key, theme, out: o, k: kk, layers };
   return scene;
 }
 
@@ -1717,38 +1715,60 @@ function inkPass(c, g, L) {
   g.restore();
 }
 
-function buildStep(sc, budgetMs = 12) {
+function layerSkipped(spec, low) {
+  return !!(low && (spec.id === "high" || spec.front));
+}
+
+function buildStep(sc, budgetMs = 12, low = false) {
   const t0 = performance.now();
   for (const L of sc.layers) {
-    if (L.canvas) continue;
-    const { c, g } = makeCanvas(TILE, L.spec.h, L.scale);
-    curR = rng(L.seed);
-    L.spec.paint(g, TILE, L.spec.h, curR);
-    if (L.spec.ink) { try { inkPass(c, g, L); } catch { /* pixel readback unavailable: skip lineart */ } }
-    // Crop fully transparent rows: less memory, fewer pixels blended per frame.
-    let top = 0, bot = c.height - 1;
+    if (L.canvas || L.failed) continue;
+    if (layerSkipped(L.spec, low)) continue;
     try {
-      const a = g.getImageData(0, 0, c.width, c.height).data, W4 = c.width * 4;
-      const rowEmpty = (y) => { for (let i = y * W4 + 3; i < (y + 1) * W4; i += 16) if (a[i]) return false; return true; };
-      while (top < bot && rowEmpty(top)) top += 1;
-      while (bot > top && rowEmpty(bot)) bot -= 1;
-    } catch { /* unsupported: keep the whole tile */ }
-    if (top > 0 || bot < c.height - 1) {
-      const cut = makeCanvas(c.width, bot - top + 1, 1);
-      cut.g.setTransform(1, 0, 0, 1, 0, 0);
-      cut.g.drawImage(c, 0, top, c.width, bot - top + 1, 0, 0, c.width, bot - top + 1);
-      L.canvas = cut.c;
-    } else L.canvas = c;
-    L.top = top; // device rows cropped off the top
+      const { c, g } = makeCanvas(TILE, L.spec.h, L.scale);
+      curR = rng(L.seed);
+      L.spec.paint(g, TILE, L.spec.h, curR);
+      if (L.spec.ink) { try { inkPass(c, g, L); } catch { /* pixel readback unavailable: skip lineart */ } }
+      // Crop fully transparent rows: less memory, fewer pixels blended per frame.
+      let top = 0, bot = c.height - 1;
+      try {
+        const a = g.getImageData(0, 0, c.width, c.height).data, W4 = c.width * 4;
+        const rowEmpty = (y) => { for (let i = y * W4 + 3; i < (y + 1) * W4; i += 16) if (a[i]) return false; return true; };
+        while (top < bot && rowEmpty(top)) top += 1;
+        while (bot > top && rowEmpty(bot)) bot -= 1;
+      } catch { /* unsupported: keep the whole tile */ }
+      if (top > 0 || bot < c.height - 1) {
+        const cut = makeCanvas(c.width, bot - top + 1, 1);
+        cut.g.setTransform(1, 0, 0, 1, 0, 0);
+        cut.g.drawImage(c, 0, top, c.width, bot - top + 1, 0, 0, c.width, bot - top + 1);
+        L.canvas = cut.c;
+      } else L.canvas = c;
+      L.top = top; // device rows cropped off the top
+    } catch (error) {
+      L.failed = true;
+      console.error("Acornvale world layer failed", sc.key, L.spec?.id || "", error);
+    }
     if (performance.now() - t0 > budgetMs) return false;
   }
-  return true;
+  return sc.layers.every((L) => L.canvas || L.failed || layerSkipped(L.spec, low));
 }
 
 /** Paint every layer of a world now (e.g. behind a loading screen). */
 export function prewarm(zone, low = false, out, viewH = 480) {
-  const sc = ensureScene(zone, low, out, viewScale({ h: viewH }));
-  while (!buildStep(sc, 1e9));
+  let sc;
+  try {
+    sc = ensureScene(zone, out, viewScale({ h: viewH }));
+    while (!buildStep(sc, 1e9, low));
+  } catch (error) {
+    console.error("Acornvale world failed to build", zone?.id || "", error);
+    throw error;
+  }
+  const attempted = sc.layers.filter((L) => !layerSkipped(L.spec, low));
+  if (attempted.length && attempted.every((L) => L.failed)) {
+    const error = new Error(`Could not build ${zone?.id || "this grove"}`);
+    console.error("Acornvale world failed to build", error);
+    throw error;
+  }
 }
 
 function sprite(key, size, paint) {
@@ -1775,14 +1795,14 @@ function viewScale(view) {
   return clamp(view.h / 640, 0.72, 1.15);
 }
 
-function drawLayer(ctx, sc, L, view, shot, drop, horizonY) {
+function drawLayer(ctx, sc, L, view, shot, drop, horizonY, low = false) {
   const spec = L.spec;
   if (!L.canvas) return;
   const now = performance.now();
   const k = spec.p >= 1 ? 1 : sc.k;
   const S = L.scale;                       // device px per CSS px of this tile
   const tw = TILE * k, th = spec.h * k;    // CSS size of one tile copy
-  const drift = spec.drift && !sc.low ? (now / 1000) * spec.drift : 0;
+  const drift = spec.drift && !low ? (now / 1000) * spec.drift : 0;
   let bottom = horizonY + spec.dy * k + shot.y * (1 - spec.p);
   if (spec.anchor === "top") bottom = th - shot.y * spec.p * 0.2;
   if (spec.front) bottom = th;
@@ -1874,20 +1894,62 @@ function drawShafts(ctx, theme, view, horizonY, now, low) {
  * @param drop  the extra downward offset render.js adds on tall screens
  * @param opts  { low }  low = Effects Low / auto-low: no drift, no twinkle, 1x layer resolution
  */
+let staticPlate = null;
+let staticHold = "";
+
+function staticLayer(spec, low) {
+  if (spec.front || layerSkipped(spec, low)) return false;
+  if (spec.drift && !low) return false;
+  return true;
+}
+
+function staticReady(sc, low) {
+  return sc.layers.every((L) => !staticLayer(L.spec, low) || L.canvas || L.failed);
+}
+
+function composeStaticPlate(sc, view, shot, drop, horizonY, low) {
+  const made = makeCanvas(view.w, view.h, sc.out || 1);
+  for (const L of sc.layers) {
+    if (!staticLayer(L.spec, low)) continue;
+    drawLayer(made.g, sc, L, view, shot, drop, horizonY, low);
+  }
+  return made.c;
+}
+
 export function drawBack(ctx, zone, map, view, shot, drop, now, opts = {}) {
   const low = !!opts.low;
   const out = Math.abs(ctx.getTransform ? ctx.getTransform().a : 1) || 1;
-  const sc = ensureScene(zone, low, Math.min(3, out), viewScale(view));
-  buildStep(sc);
+  const sc = ensureScene(zone, Math.min(3, out), viewScale(view));
+  buildStep(sc, 12, low);
   const theme = sc.theme;
   const horizonY = groundLine(map) - shot.y + drop; // screen y of the ground line
+  const plateKey = `${sc.key}|${Math.round(view.w)}x${Math.round(view.h)}|${Math.round(shot.x)}|${Math.round(shot.y)}|${Math.round(drop)}|${Math.round(horizonY)}|${low ? 1 : 0}`;
+  const cached = staticPlate && staticPlate.key === plateKey ? staticPlate.canvas : null;
   drawSkyGradient(ctx, theme, view, horizonY);
   drawCelestial(ctx, theme, view, horizonY, now, low);
+  let blitted = false;
   for (const L of sc.layers) {
-    if (L.spec.front) continue;
-    if (low && L.spec.id === "high") continue;
+    if (L.spec.front || (low && L.spec.id === "high")) continue;
+    if (L.spec.drift && !low) {
+      drawLayer(ctx, sc, L, view, shot, drop, horizonY, low);
+      continue;
+    }
     if (L.spec.id === "far") drawShafts(ctx, theme, view, horizonY, now, low);
-    drawLayer(ctx, sc, L, view, shot, drop, horizonY);
+    if (cached) {
+      if (!blitted) {
+        ctx.drawImage(cached, 0, 0, view.w, view.h);
+        blitted = true;
+      }
+      continue;
+    }
+    drawLayer(ctx, sc, L, view, shot, drop, horizonY, low);
+  }
+  if (cached) return;
+  if (staticHold === plateKey && staticReady(sc, low)) {
+    staticPlate = { key: plateKey, canvas: composeStaticPlate(sc, view, shot, drop, horizonY, low) };
+  } else if (staticHold !== plateKey) {
+    staticHold = plateKey;
+    staticPlate = null;
   }
 }
 
@@ -1907,7 +1969,7 @@ function drawPetal(ctx, x, y, s, rot, col) {
  */
 export function drawFront(ctx, zone, view, shot, now, opts = {}) {
   const theme = scene?.theme || themeFor(zone);
-  if (scene && !opts.noFringe && !opts.low) for (const L of scene.layers) if (L.spec.front) drawLayer(ctx, scene, L, view, shot, 0, 0);
+  if (scene && !opts.noFringe && !opts.low) for (const L of scene.layers) if (L.spec.front) drawLayer(ctx, scene, L, view, shot, 0, 0, false);
   const P = theme.particles;
   if (!P) return;
   const low = !!opts.low;

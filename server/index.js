@@ -142,6 +142,20 @@ function send(ws, message) {
   if (ws.readyState === 1) ws.send(JSON.stringify(message));
 }
 
+/** Fields a crash would be sad to lose. The 50 ms tick clock and combat timers are not among them. */
+export function persistStamp(player) {
+  if (!player || typeof player !== "object") return "";
+  const skip = new Set(["lastSimAt", "input", "cool", "combat", "pose", "bubble", "body"]);
+  const out = {};
+  for (const key of Object.keys(player)) {
+    if (skip.has(key) || key.startsWith("_")) continue;
+    out[key] = key === "hp" ? Math.round(Number(player.hp) || 0) : player[key];
+  }
+  const body = player.body;
+  out.body = body ? [Math.round(body.x || 0), Math.round(body.y || 0), body.facing || 1] : null;
+  return JSON.stringify(out);
+}
+
 export async function start({ port = 0, dataDir, databaseUrl = process.env.DATABASE_URL } = {}) {
   const store = await createStore(dataDir, databaseUrl);
   const sockets = new Map();
@@ -781,12 +795,14 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const dt = Math.max(16, Math.min(80, now - lastTick));
     lastTick = now;
     const byZone = new Map();
+    const before = new Map();
     for (const key of sockets.keys()) {
       const player = store.get(key);
       if (!player?.classId) continue;
       const bucket = byZone.get(roomOf(player)) || [];
       bucket.push(player);
       byZone.set(roomOf(player), bucket);
+      before.set(key, persistStamp(player));
       player.lastSimAt = now;
     }
     const echoed = [];
@@ -835,7 +851,13 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       }
     }
     events.clear();
-    if (sockets.size) store.markDirty();
+    for (const [key, stamp] of before) {
+      const player = store.get(key);
+      if (!player || persistStamp(player) !== stamp) {
+        store.markDirty();
+        break;
+      }
+    }
   }, 50);
 
   const saveTimer = setInterval(() => {

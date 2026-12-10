@@ -100,7 +100,7 @@ function hall() {
   };
 }
 
-/** Bare player house. Same footprint as the Guild Hall. Art can replace the paint via /img/house-bg.png. */
+/** Bare player house. Same footprint as the Guild Hall. The client paints the room. */
 export const HOUSE_LAYOUT = {
   w: 720,
   h: 560,
