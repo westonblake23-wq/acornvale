@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Acornvale UI polish  -  drop-in sheet / panel / nav / skill / bag / chat motion
+   Acornvale UI polish v1.4.0  -  drop-in sheet / panel / nav / skill / bag / chat motion
    Load AFTER /css/app.css:
      <link rel="stylesheet" href="/css/app.css">
      <link rel="stylesheet" href="/css/ui-polish.css">
@@ -402,6 +402,99 @@ nav button.aui-bounce {
 }
 .skill-btn:disabled .skill-sweep::before { opacity: 0; }
 
+/* --------------------------------------------------------------------------
+   8c. Skill icon frame (v1.4.0): #btn-skill-N.ap-framed  (set by AcornUI.wireSkillIcons)
+   The picture is Art's /img/skills/<skillId>.png (img.ap-art, shown when it exists) or DEV's
+   starter icon in .skill-glyph. This section only adds the dark backing, the class/element
+   glow + rim, and re-stacks the existing layers so a PICTURE stays readable:
+     0 button backing (dark + tinted)      1 .ap-art picture (or .skill-glyph)
+     2 .ap-rim colored inner ring + gloss  4 .ready steady glow (edge-lit, not a center wash)
+     5 .ready shimmer                      6 .skill-sweep cooldown (dim + bright leading edge)
+   Per-slot colors come in as --ap-glow / --ap-rim / --ap-glow-rgb (from AcornUI.SKILL_GLOW / SKILL_RIM).
+   Static paint only; the one fade-in is opacity. .ap-fx-low (Effects: Low) drops the halo + picture filter.
+   -------------------------------------------------------------------------- */
+#controls .skill-btn.ap-framed,
+.skill-btn.ap-framed {
+  --ap-glow: #ffd56a;
+  --ap-rim: #b8791a;
+  --ap-glow-rgb: 255, 213, 106;
+  border-color: var(--ap-glow);
+  background:
+    radial-gradient(circle at 50% 28%, rgba(var(--ap-glow-rgb), .34), rgba(var(--ap-glow-rgb), 0) 64%),
+    linear-gradient(160deg, #222a3c 0%, #0c1018 100%);
+  box-shadow:
+    0 0 0 1px rgba(10, 8, 16, .75),
+    0 0 10px 1px rgba(var(--ap-glow-rgb), .55),
+    0 4px 0 rgba(20, 10, 24, .35);
+}
+.skill-btn.ap-framed > .skill-glyph { z-index: 1; }
+.skill-btn.ap-framed > .ap-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 1px;
+  box-sizing: border-box;
+  object-fit: contain;
+  border-radius: inherit;
+  z-index: 1;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  display: none;
+}
+.skill-btn.ap-has-art > .ap-art {
+  display: block;
+  animation: ap-art-in 160ms ease-out both;
+}
+@keyframes ap-art-in { from { opacity: 0; } to { opacity: 1; } }
+/* the old glyph stays in the DOM (the game keeps writing to it); it is just hidden behind the picture */
+.skill-btn.ap-has-art > .skill-glyph { visibility: hidden; }
+/* cooling down: picture slightly muted so the ready state pops */
+.skill-btn.ap-has-art:not(.ready) > .ap-art { filter: saturate(.72) brightness(.88); }
+
+.skill-btn.ap-framed > .ap-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .20) 0%, rgba(255, 255, 255, 0) 36%);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(var(--ap-glow-rgb), .95),
+    inset 0 0 0 3px rgba(0, 0, 0, .28),
+    inset 0 0 9px 1px rgba(var(--ap-glow-rgb), .5);
+}
+
+/* ready: keep the existing gold ring + breathing, but above the picture and edge-lit */
+.skill-btn.ap-framed.ready::before {
+  z-index: 4;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 232, 160, 0) 42%, rgba(255, 226, 140, .34) 100%);
+  box-shadow: inset 0 0 0 2px rgba(255, 220, 120, .95), inset 0 0 10px 2px rgba(255, 236, 180, .55);
+}
+.skill-btn.ap-framed.ready::after { z-index: 5; }
+.skill-btn.ap-framed.ready {
+  box-shadow:
+    0 0 0 1px rgba(10, 8, 16, .75),
+    0 0 12px 3px rgba(var(--ap-glow-rgb), .85),
+    0 4px 0 rgba(20, 10, 24, .35);
+}
+
+/* cooldown sweep above everything: lighter dim so the picture is still readable + a bright leading edge */
+.skill-btn.ap-framed > .skill-sweep { z-index: 6; }
+.skill-btn.ap-framed:not(.ready) > .skill-sweep {
+  background: conic-gradient(
+    rgba(8, 10, 16, .62) calc((1 - var(--charge, 1)) * 1turn),
+    rgba(255, 244, 214, .95) 0 calc((1 - var(--charge, 1)) * 1turn + .011turn),
+    transparent 0);
+}
+.skill-btn.ap-framed > .skill-sweep::before { z-index: 0; }
+
+/* Effects: Low - no halo blur, no picture filter, no fade */
+.ap-fx-low .skill-btn.ap-framed { box-shadow: 0 0 0 1px rgba(10, 8, 16, .75), 0 4px 0 rgba(20, 10, 24, .35); }
+.ap-fx-low .skill-btn.ap-framed.ready { box-shadow: 0 0 0 1px rgba(10, 8, 16, .75), 0 0 5px 2px rgba(var(--ap-glow-rgb), .8), 0 4px 0 rgba(20, 10, 24, .35); }
+.ap-fx-low .skill-btn.ap-has-art > .ap-art { filter: none; animation: none; }
+
 /* one-shot ready pop: scale bounce on the button (~350ms) */
 @keyframes aui-ready-pop {
   0%   { transform: scale(1); }
@@ -634,6 +727,7 @@ nav button.aui-bounce {
   .skill-btn.ready::before { animation: none; opacity: .75; }
   .skill-btn.ready::after { animation: none; opacity: 0; }
   .skill-btn.aui-ready-pop { animation: none !important; }
+  .skill-btn.ap-has-art > .ap-art { animation: none; }
   .aui-ready-layer { display: none; }
   /* coin burst: no coins, no bumps; text toast fades only */
   .aui-coin, .aui-coin-land { display: none; }

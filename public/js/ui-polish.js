@@ -17,6 +17,10 @@
  *   AcornUI.wireCoinBurst()             auto-wire coin burst to window "acorn:auto-sold" (called on load)
  *   AcornUI.unwireCoinBurst()           undo the auto-wire
  *   AcornUI.isCoinBurstWired()          true while the coin burst listens for "acorn:auto-sold"
+ *   AcornUI.wireSkillIcons(opts?)       (v1.4) frame + load /img/skills/<id>.png for each #btn-skill-N (called on load)
+ *   AcornUI.refreshSkillIcons({retry?}) re-read the slots now; retry:true re-probes PNGs that 404'd
+ *   AcornUI.unwireSkillIcons()          undo it
+ *   AcornUI.SKILL_GLOW / SKILL_RIM      skillId -> '#hex' glow / rim color tables (editable);  skillGlow(id), skillIconUrl(id)
  */
 (function (root) {
   "use strict";
@@ -966,8 +970,245 @@
     return true;
   }
 
+  /* ------------------------------------------------------- skill icons: frame layer (v1.4.0)
+   * The picture itself is Art's /img/skills/<skillId>.png (128x128, transparent). This layer only:
+   *  - works out which skill is in each #btn-skill-N,
+   *  - gives that button a class/element-colored glow + rim + dark backing (.ap-framed),
+   *  - loads the PNG if it exists and shows it above the old glyph (.ap-has-art; the glyph is only hidden, never removed),
+   *  - keeps the ready glow / shimmer / cooldown sweep layered above the picture.
+   * No PNG (404) or unknown id = DEV's starter icon / glyph is left alone. */
+  var SKILL_DEFS = [
+    // id, name, class, glow (mid), rim (outer)   colors = hero-anim.js skill palettes
+    ["crescent",   "Crescent Slash",      "Warrior", "#ffc04d", "#ff5a1f"],
+    ["whirlwind",  "Autumn Whirlwind",    "Warrior", "#ff9a3c", "#c8401c"],
+    ["quake",      "Acorn Quake",         "Warrior", "#e8b05a", "#9a4b1f"],
+    ["uppercut",   "Ember Uppercut",      "Warrior", "#ffb02e", "#ff4a1a"],
+    ["aegis",      "Acorn Aegis",         "Warrior", "#ffd35a", "#c98a1e"],
+    ["bloom",      "Arcane Bloom",        "Mage",    "#b98cff", "#3fc8ff"],
+    ["meteor",     "Acorn Meteor",        "Mage",    "#ff9a3c", "#ff4a1f"],
+    ["spirits",    "Leaf Spirit Barrage", "Mage",    "#8dff7a", "#1fc48a"],
+    ["frost",      "Frostleaf Bloom",     "Mage",    "#9fe8ff", "#3a8bff"],
+    ["vortex",     "Gravity Vortex",      "Mage",    "#d05bff", "#5a1fb0"],
+    ["gale",       "Piercing Gale",       "Archer",  "#6df0a4", "#14b8ff"],
+    ["rain",       "Autumn Arrow Rain",   "Archer",  "#ffcf6b", "#ff7a1f"],
+    ["pierce",     "Spirit Piercer",      "Archer",  "#4dffd2", "#1a8cff"],
+    ["ricochet",   "Maple Ricochet",      "Archer",  "#e8ff5a", "#6ac91f"],
+    ["thornvines", "Thornbind Trap",      "Archer",  "#7ed957", "#2a8a3a"],
+    ["flurry",     "Shadow Flurry",       "Thief",   "#ff5fa8", "#7a5cff"],
+    ["shadowstep", "Shadow Step",         "Thief",   "#a77bff", "#4a1fb0"],
+    ["kunai",      "Whirling Kunai",      "Thief",   "#ff5fa8", "#ff2f6a"],
+    ["smokebomb",  "Venom Smoke Bomb",    "Thief",   "#8be04a", "#2f8a2a"],
+    ["chaindash",  "Chain Shadow Dash",   "Thief",   "#ff3d6e", "#5a0f3a"]
+  ];
+  var SKILL_GLOW = {};   // skillId -> '#hex' glow color (public, extend it for new skills)
+  var SKILL_RIM = {};    // skillId -> '#hex' darker rim/edge color
+  var SKILL_BY_NAME = {};
+  (function () {
+    for (var i = 0; i < SKILL_DEFS.length; i++) {
+      var d = SKILL_DEFS[i];
+      SKILL_GLOW[d[0]] = d[3]; SKILL_RIM[d[0]] = d[4]; SKILL_BY_NAME[d[1].toLowerCase()] = d[0];
+    }
+  })();
+  var DEFAULT_GLOW = "#ffd56a", DEFAULT_RIM = "#b8791a";
+
+  var skillIcons = {
+    wired: false, observer: null, onEvent: null, fxObserver: null, scheduled: false,
+    opts: { base: "/img/skills/", ext: ".png", version: "", art: "auto", available: null, low: "auto" },
+    status: {},                 // id -> "ok" | "missing" | "pending"
+    waiters: {},                // id -> [callbacks] while pending
+    lastEv: [null, null, null]  // per slot: { id, label } from acorn:skill-ready
+  };
+
+  function hexRgb(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || ""));
+    if (!m) return "255,213,106";
+    var h = m[1]; if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+    return parseInt(h.slice(0, 2), 16) + "," + parseInt(h.slice(2, 4), 16) + "," + parseInt(h.slice(4, 6), 16);
+  }
+  function skillIconUrl(id) {
+    var o = skillIcons.opts;
+    return o.base + id + o.ext + (o.version ? "?v=" + encodeURIComponent(o.version) : "");
+  }
+  function skillGlow(id) { return SKILL_GLOW[id] || DEFAULT_GLOW; }
+
+  function skillSlotButtons() {
+    var out = [];
+    for (var i = 0; i < 3; i++) { var b = $("btn-skill-" + i); if (b) out.push(b); }
+    return out;
+  }
+  function slotIndex(btn) { var m = /btn-skill-(\d)/.exec(btn.id || ""); return m ? +m[1] : -1; }
+
+  /** Which skill id is in this slot button? data-skill-id > aria-label name > last acorn:skill-ready for the same label. */
+  function slotSkillId(btn) {
+    var attr = btn.getAttribute("data-skill-id") || btn.getAttribute("data-skill");
+    if (attr) return /^[A-Za-z0-9_-]+$/.test(attr) ? attr : null;
+    var label = (btn.getAttribute("aria-label") || "").trim();
+    var name = label.replace(/,\s*slot\s*\d+\s*$/i, "").trim().toLowerCase();
+    if (SKILL_BY_NAME[name]) return SKILL_BY_NAME[name];
+    var ev = skillIcons.lastEv[slotIndex(btn)];
+    if (ev && ev.label === label && ev.id && /^[A-Za-z0-9_-]+$/.test(ev.id)) return ev.id;
+    return null;
+  }
+
+  function effectsLow() {
+    var low = skillIcons.opts.low;
+    if (low === true || low === false) return low;
+    var b = $("btn-effects");
+    if (b && /low/i.test(b.getAttribute("aria-label") || "")) return true;
+    var de = doc.documentElement;
+    return !!(de && /low/i.test(de.getAttribute("data-effects") || ""));
+  }
+
+  function glyphHasOwnArt(btn) {
+    var g = btn.querySelector(".skill-glyph");
+    return !!(g && g.querySelector("img[src*='/skills/'], img[src*='/img/skills']"));
+  }
+
+  function ensureLayers(btn) {
+    var rim = btn.querySelector(":scope > .ap-rim"), art = btn.querySelector(":scope > .ap-art");
+    var sweep = btn.querySelector(":scope > .skill-sweep");
+    if (!rim) { rim = doc.createElement("i"); rim.className = "ap-rim"; rim.setAttribute("aria-hidden", "true"); btn.insertBefore(rim, sweep || null); }
+    if (!art) {
+      art = doc.createElement("img"); art.className = "ap-art"; art.alt = ""; art.decoding = "async"; art.draggable = false;
+      art.setAttribute("aria-hidden", "true");
+      art.addEventListener("error", function () {
+        var id = art.getAttribute("data-id");
+        if (id) skillIcons.status[id] = "missing";
+        var b = art.parentNode; if (b) b.classList.remove("ap-has-art");
+        art.removeAttribute("src");
+      });
+      btn.insertBefore(art, sweep || null);
+    }
+    return art;
+  }
+
+  function probeSkillArt(id, cb) {
+    var st = skillIcons.status[id];
+    if (st === "ok" || st === "missing") { cb(st === "ok"); return; }
+    var av = skillIcons.opts.available;
+    if (av && av.indexOf(id) < 0) { skillIcons.status[id] = "missing"; cb(false); return; }
+    if (st === "pending") { (skillIcons.waiters[id] = skillIcons.waiters[id] || []).push(cb); return; }
+    skillIcons.status[id] = "pending";
+    skillIcons.waiters[id] = [cb];
+    var img = new root.Image();
+    var done = function (ok) {
+      skillIcons.status[id] = ok ? "ok" : "missing";
+      var w = skillIcons.waiters[id] || []; skillIcons.waiters[id] = null;
+      for (var i = 0; i < w.length; i++) { try { w[i](ok); } catch (e) { /* ignore */ } }
+    };
+    img.onload = function () { done(img.naturalWidth > 0); };
+    img.onerror = function () { done(false); };
+    img.src = skillIconUrl(id);
+  }
+
+  function clearSlot(btn) {
+    btn.classList.remove("ap-framed", "ap-has-art");
+    btn.style.removeProperty("--ap-glow"); btn.style.removeProperty("--ap-rim"); btn.style.removeProperty("--ap-glow-rgb");
+    btn.removeAttribute("data-ap-skill");
+    var art = btn.querySelector(":scope > .ap-art");
+    if (art) { art.removeAttribute("src"); art.removeAttribute("data-id"); }
+  }
+
+  function applySlot(btn) {
+    var id = slotSkillId(btn);
+    if (!id) { clearSlot(btn); return null; }
+    var glow = skillGlow(id), rim = SKILL_RIM[id] || DEFAULT_RIM;
+    btn.classList.add("ap-framed");
+    btn.style.setProperty("--ap-glow", glow);
+    btn.style.setProperty("--ap-rim", rim);
+    btn.style.setProperty("--ap-glow-rgb", hexRgb(glow));
+    btn.setAttribute("data-ap-skill", id);
+    var art = ensureLayers(btn);
+    if (skillIcons.opts.art === "off" || glyphHasOwnArt(btn)) {   // frame only: DEV's own <img> (or art:"off") shows the picture
+      btn.classList.remove("ap-has-art"); art.removeAttribute("src"); art.removeAttribute("data-id");
+      return id;
+    }
+    if (art.getAttribute("data-id") === id && btn.classList.contains("ap-has-art")) return id;
+    btn.classList.remove("ap-has-art");
+    probeSkillArt(id, function (ok) {
+      if (btn.getAttribute("data-ap-skill") !== id) return;         // slot changed while loading
+      if (!ok) { art.removeAttribute("src"); art.removeAttribute("data-id"); return; }
+      art.setAttribute("data-id", id);
+      art.src = skillIconUrl(id);
+      btn.classList.add("ap-has-art");
+    });
+    return id;
+  }
+
+  /** Re-read every slot and (re)apply frame + art. Safe to call as often as you like. opts.retry = re-probe PNGs that 404'd. */
+  function refreshSkillIcons(opts) {
+    if (!doc) return [];
+    if (opts && opts.retry) { for (var k in skillIcons.status) if (skillIcons.status[k] === "missing") delete skillIcons.status[k]; }
+    var de = doc.documentElement;
+    if (de) de.classList.toggle("ap-fx-low", effectsLow());
+    var btns = skillSlotButtons(), ids = [];
+    for (var i = 0; i < btns.length; i++) ids.push(applySlot(btns[i]));
+    return ids;
+  }
+  function scheduleRefresh() {
+    if (skillIcons.scheduled) return;
+    skillIcons.scheduled = true;
+    var run = function () { skillIcons.scheduled = false; if (skillIcons.wired) refreshSkillIcons(); };
+    if (root.Promise) root.Promise.resolve().then(run); else root.setTimeout(run, 0);
+  }
+
+  /**
+   * Auto-wire the skill-slot frame + art. Idempotent; calling again with opts just updates the options and refreshes.
+   * opts: { base: "/img/skills/", ext: ".png", version: "", art: "auto"|"off", available: [ids]|null, low: "auto"|true|false }
+   *   available: list of ids whose PNG exists - skips the probe (and the 404) for the others.
+   */
+  function wireSkillIcons(opts) {
+    if (!doc) return false;
+    if (opts) {
+      for (var k in opts) if (Object.prototype.hasOwnProperty.call(opts, k)) skillIcons.opts[k] = opts[k];
+      if ("base" in opts || "ext" in opts || "version" in opts || "available" in opts) { skillIcons.status = {}; skillIcons.waiters = {}; }
+    }
+    if (skillIcons.wired) { refreshSkillIcons(); return true; }
+    skillIcons.wired = true;
+    skillIcons.onEvent = function (ev) {
+      var d = (ev && ev.detail) || {};
+      var btn = d.button && d.button.nodeType === 1 ? d.button : (d.slot != null ? $("btn-skill-" + d.slot) : null);
+      if (btn && d.skillId) {
+        var i = slotIndex(btn);
+        if (i >= 0) skillIcons.lastEv[i] = { id: String(d.skillId), label: (btn.getAttribute("aria-label") || "").trim() };
+      }
+      scheduleRefresh();
+    };
+    root.addEventListener("acorn:skill-ready", skillIcons.onEvent);
+    if (typeof root.MutationObserver === "function") {
+      skillIcons.observer = new root.MutationObserver(scheduleRefresh);
+      var btns = skillSlotButtons();
+      for (var i = 0; i < btns.length; i++) {
+        skillIcons.observer.observe(btns[i], { attributes: true, attributeFilter: ["aria-label", "data-skill-id", "data-skill", "disabled"] });
+      }
+      var fx = $("btn-effects");
+      if (fx) { skillIcons.fxObserver = new root.MutationObserver(scheduleRefresh); skillIcons.fxObserver.observe(fx, { attributes: true, attributeFilter: ["aria-label", "class"] }); }
+    }
+    refreshSkillIcons();
+    return true;
+  }
+
+  function unwireSkillIcons() {
+    if (!skillIcons.wired) return false;
+    skillIcons.wired = false;
+    if (skillIcons.onEvent) root.removeEventListener("acorn:skill-ready", skillIcons.onEvent);
+    if (skillIcons.observer) skillIcons.observer.disconnect();
+    if (skillIcons.fxObserver) skillIcons.fxObserver.disconnect();
+    skillIcons.onEvent = skillIcons.observer = skillIcons.fxObserver = null;
+    var btns = skillSlotButtons();
+    for (var i = 0; i < btns.length; i++) {
+      clearSlot(btns[i]);
+      var a = btns[i].querySelector(":scope > .ap-art"), r = btns[i].querySelector(":scope > .ap-rim");
+      if (a && a.parentNode) a.parentNode.removeChild(a);
+      if (r && r.parentNode) r.parentNode.removeChild(r);
+    }
+    if (doc.documentElement) doc.documentElement.classList.remove("ap-fx-low");
+    return true;
+  }
+
+
   var api = {
-    version: "1.3.0",
+    version: "1.4.0",
     onSheetOpen: onSheetOpen,
     onSheetClose: onSheetClose,
     sparkleItem: sparkleItem,
@@ -984,6 +1225,14 @@
     wireCoinBurst: wireCoinBurst,
     unwireCoinBurst: unwireCoinBurst,
     isCoinBurstWired: function () { return coinFx.wired; },
+    SKILL_GLOW: SKILL_GLOW,
+    SKILL_RIM: SKILL_RIM,
+    skillGlow: skillGlow,
+    skillIconUrl: skillIconUrl,
+    wireSkillIcons: wireSkillIcons,
+    unwireSkillIcons: unwireSkillIcons,
+    refreshSkillIcons: refreshSkillIcons,
+    isSkillIconsWired: function () { return skillIcons.wired; },
     isClosing: function () { return state.closing; },
     reducedMotion: reducedMotion,
   };
@@ -992,7 +1241,8 @@
   // Auto-wire on load (idempotent). Buttons are static in index.html and this script
   // sits at the end of <body>; if it's ever moved to <head>, wait for the DOM.
   if (doc) {
-    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", function () { wireSkillReadyGlow(); wireCoinBurst(); });
-    else { wireSkillReadyGlow(); wireCoinBurst(); }
+    var autoWire = function () { wireSkillReadyGlow(); wireCoinBurst(); wireSkillIcons(root.AcornUIConfig && root.AcornUIConfig.skillIcons); };
+    if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", autoWire);
+    else autoWire();
   }
 })(typeof window !== "undefined" ? window : globalThis);

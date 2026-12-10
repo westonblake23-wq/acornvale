@@ -128,7 +128,7 @@ async function serveStatic(req, res) {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy":
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-nyZn8xe2ZRGnHMeB7jYI46vh1+TRBfwQMAQ37pEpOGw='; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-gvtvkoGfmTRnxQk9tYQT+wFTFM8euthDaN+k+2Hpbwg='; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'",
   });
   createReadStream(file).pipe(res);
 }

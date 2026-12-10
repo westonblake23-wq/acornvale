@@ -1,4 +1,5 @@
 import { SKILLS } from "./hero-anim.js";
+import { skillIconEl } from "./skill-icons.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
@@ -606,13 +607,6 @@ function rankPips(rank, max) {
   );
 }
 
-const SKILL_GLYPH = {
-  crescent: "☾", whirlwind: "✺", quake: "⛰", uppercut: "⬆", aegis: "⬡",
-  bloom: "✿", meteor: "☄", spirits: "🍃", frost: "❄", vortex: "🌀",
-  gale: "➳", rain: "☂", pierce: "➤", ricochet: "↯", thornvines: "☘",
-  flurry: "⚔", shadowstep: "☾", kunai: "✦", smokebomb: "☁", chaindash: "⇉",
-};
-
 function renderSkills() {
   const me = S.me;
   const root = $("skill-list");
@@ -643,8 +637,11 @@ function renderSkills() {
       ...[1, 2, 3].map((slot) => {
         const row = (me.loadout || []).find((item) => item.slot === slot && item.id);
         return el("div", { class: "slot-chip" },
-          el("b", { text: String(slot) }),
-          el("span", { text: row?.name || "Empty" }),
+          row?.id ? skillIconEl(row.id) : el("span", { class: "skill-icon skill-icon-empty", "aria-hidden": "true" }),
+          el("span", { class: "slot-chip-copy" },
+            el("b", { text: String(slot) }),
+            el("span", { text: row?.name || "Empty" }),
+          ),
         );
       }),
     ),
@@ -657,7 +654,7 @@ function renderSkills() {
           window.AcornUI?.skillSlotFlash(event.currentTarget);
         },
       },
-      el("b", { text: flourish.name }),
+      el("span", { class: "effect-ico-row" }, skillIconEl(flourish.id), el("b", { text: flourish.name })),
       equipped.has(flourish.id) ? el("span", { class: "slot-no", text: String(equipped.get(flourish.id)) }) : null,
       el("span", { class: "fine", text: flourish.desc }),
       )),
@@ -680,8 +677,12 @@ function paintSkillButtons() {
     if (readyEvent) window.dispatchEvent(readyEvent);
     skillWasReady[i] = ready;
     button.disabled = !skill?.id;
+    button.dataset.skillId = skill?.id || "";
     button.classList.toggle("ready", ready);
-    if (glyph) glyph.textContent = skill?.id ? (SKILL_GLYPH[skill.id] || skill.name.slice(0, 1)) : "·";
+    if (glyph && glyph.dataset.skill !== (skill?.id || "")) {
+      glyph.dataset.skill = skill?.id || "";
+      glyph.replaceChildren(skill?.id ? skillIconEl(skill.id) : document.createTextNode("·"));
+    }
     if (sweep) sweep.style.setProperty("--charge", String(skill?.id ? skill.charge ?? 1 : 1));
     button.setAttribute("aria-label", skill?.name ? `${skill.name}, slot ${i + 1}` : `Skill slot ${i + 1} empty`);
   }

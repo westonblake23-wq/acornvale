@@ -1,5 +1,5 @@
 /*!
- * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.1.0)
+ * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.2.0)
  * Pairs with title-screen.css. Classic script, no dependencies, no external images.
  *
  *   AcornTitle.show({ onStart, version, ...art/behaviour options })   -> handle { hide, ready, element }
@@ -19,7 +19,7 @@
 (function (root) {
   "use strict";
   var doc = root.document;
-  var VERSION = "1.1.0";
+  var VERSION = "1.2.0";
   var TAU = Math.PI * 2;
 
   var DEFAULTS = {
@@ -321,19 +321,54 @@
     S.horizon = hor; S.horizonY = Math.round(H * hor);
     var u = clamp(Math.min(W / 390, H / 700), 0.5, 2.4);
     S.u = u;
-    // heroes
-    var k = 2.4 * u;
-    var spacing = 96 * u;
-    S.heroes.forEach(function (h) {
-      h.k = k * (h.row === 0 ? 0.92 : 1);
-      h.x = W / 2 + h.dx * spacing;
-      h.y = S.horizonY + (h.row === 0 ? 8 : 24) * u;
-    });
+    placeHeroes();
     // static layers
     S.fallback = null; S.bgImg = pickBackgroundImage();
     S.rays = S.opts.rays ? buildRays() : null;
     S.dirty = true;
     if (S.reducedStatic) renderOnce();
+  }
+
+  // All four classes stay on screen, including a 390-wide phone. Back row is smaller and higher.
+  function placeHeroes() {
+    var list = S.heroes;
+    if (!list.length) return;
+    var W = S.W, H = S.H;
+    var portrait = H >= W * 0.95;
+    var narrow = W < 860;
+    var logoClear = H * (portrait ? 0.33 : 0.38);
+    var room = Math.max(64, S.horizonY - logoClear);
+    var kWant = narrow ? clamp(W / 430, 0.78, 1.2) : clamp(Math.min(W / 980, H / 560), 1.15, 1.95);
+    var k = Math.max(0.7, Math.min(kWant, room / 92));
+    var backLift = narrow ? 26 : 34;
+    var frontDrop = narrow ? 10 : 18;
+    var byClass = {};
+    list.forEach(function (h) { byClass[h.cls] = h; });
+    var party = byClass.Warrior && byClass.Mage && byClass.Archer && byClass.Thief && list.length === 4;
+    if (party) {
+      var span = Math.min(W * 0.34, 460);
+      var wide = { Warrior: -0.5, Mage: -0.16, Archer: 0.16, Thief: 0.5 };
+      var phone = { Warrior: 0.20, Mage: 0.37, Archer: 0.64, Thief: 0.81 };
+      var face = { Warrior: -1, Mage: 1, Archer: -1, Thief: 1 };
+      list.forEach(function (h) {
+        var back = h.cls === "Warrior" || h.cls === "Thief";
+        h.k = k * (back ? 0.88 : 1);
+        h.x = narrow ? W * phone[h.cls] : W / 2 + wide[h.cls] * span;
+        h.y = S.horizonY + (back ? -backLift : frontDrop);
+        h.face = face[h.cls];
+      });
+      return;
+    }
+    var n = list.length;
+    list.forEach(function (h, i) {
+      var t = n === 1 ? 0.5 : i / (n - 1);
+      var back = i % 2 === 0;
+      var inset = narrow ? 0.16 : 0.28;
+      h.x = W * (inset + t * (1 - inset * 2));
+      h.y = S.horizonY + (back ? -backLift : frontDrop);
+      h.k = k * (back ? 0.88 : 1);
+      h.face = n === 1 ? 1 : (h.x < W / 2 ? -1 : 1);
+    });
   }
 
   function buildRays() {
@@ -418,6 +453,274 @@
     ctx.globalAlpha = 1;
   }
 
+  /* ------------------------------------------------------------------ dragon (behind the lineup) */
+  function dragonPose(t) {
+    var still = !!S.reduced, low = !!S.low;
+    var beat = still ? 0 : Math.sin(t / (low ? 3200 : 1700));
+    var breath = still ? 0 : Math.sin(t / 2400);
+    var sway = still ? 0 : Math.sin(t / 3600) * 8;
+    var phase = still || low ? 0 : (t % 7000) / 7000;
+    var fire = (phase > 0.78 && phase < 0.95) ? Math.sin((phase - 0.78) / 0.17 * Math.PI) : 0;
+    var eye = still ? 0.75 : 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(t / 900));
+    return { still: still, low: low, beat: beat, breath: breath, sway: sway, fire: fire, eye: eye };
+  }
+  function strokeInk(ctx, width) {
+    ctx.strokeStyle = "#14080c";
+    ctx.lineWidth = width;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+  }
+  function drawDragonWing(ctx, side, pose) {
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.translate(-34, -8);
+    ctx.rotate(pose.still ? -0.42 : -0.22 + pose.beat * 0.4);
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.quadraticCurveTo(70, -18, 150, -62);
+    ctx.quadraticCurveTo(210, -78, 228, -28);
+    ctx.quadraticCurveTo(188, -8, 156, 10);
+    ctx.quadraticCurveTo(112, 6, 78, 26);
+    ctx.quadraticCurveTo(40, 22, 8, 14);
+    ctx.closePath();
+    if (pose.low) ctx.fillStyle = "#7a1824";
+    else {
+      var g = ctx.createLinearGradient(0, -70, 160, 20);
+      g.addColorStop(0, "#4a0c14"); g.addColorStop(0.45, "#a32032"); g.addColorStop(1, "#6a101c");
+      ctx.fillStyle = g;
+    }
+    ctx.fill();
+    strokeInk(ctx, 4);
+    ctx.beginPath();
+    ctx.moveTo(2, 2);
+    ctx.quadraticCurveTo(72, -20, 150, -60);
+    ctx.quadraticCurveTo(208, -74, 224, -30);
+    ctx.strokeStyle = "#e2b14a";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    if (!pose.low) {
+      ctx.strokeStyle = "#1a0c10";
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(6, 6); ctx.quadraticCurveTo(80, -8, 150, 8);
+      ctx.moveTo(4, 4); ctx.quadraticCurveTo(60, -24, 120, -20);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#f0c14a";
+    ctx.beginPath();
+    ctx.moveTo(220, -36); ctx.lineTo(242, -24); ctx.lineTo(222, -16); ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#3a2410";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
+  function drawDragonTail(ctx, pose) {
+    var wag = pose.still ? 0 : Math.sin(pose.beat + 1) * 8;
+    ctx.beginPath();
+    ctx.moveTo(-18, 30);
+    ctx.quadraticCurveTo(-90, 74 + wag, -148, 34 + wag);
+    ctx.quadraticCurveTo(-118, 16, -70, 42);
+    ctx.quadraticCurveTo(-36, 50, 12, 32);
+    ctx.closePath();
+    ctx.fillStyle = "#141016";
+    ctx.fill();
+    strokeInk(ctx, 4);
+    ctx.fillStyle = "#e2b14a";
+    ctx.beginPath();
+    ctx.moveTo(-148, 34 + wag); ctx.lineTo(-176, 24 + wag); ctx.lineTo(-156, 52 + wag); ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#3a2410";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+  function drawDragonBody(ctx, pose) {
+    ctx.fillStyle = "#141016";
+    ctx.beginPath();
+    ctx.ellipse(0, 18, 64, 50, 0, 0, TAU);
+    ctx.fill();
+    strokeInk(ctx, 4);
+    if (!pose.low) {
+      ctx.strokeStyle = "#2c2230";
+      ctx.lineWidth = 2;
+      for (var i = 0; i < 4; i++) {
+        ctx.beginPath();
+        ctx.ellipse(0, 2 + i * 11, 48 - i * 7, 9, 0, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = "#6e1824";
+    ctx.beginPath();
+    ctx.ellipse(0, 26, 28, 22, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = "#e2b14a";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+  function drawDragonHead(ctx, pose) {
+    ctx.fillStyle = "#161018";
+    ctx.beginPath();
+    ctx.moveTo(-22, 4);
+    ctx.quadraticCurveTo(-28, -40, -18, -72);
+    ctx.lineTo(18, -72);
+    ctx.quadraticCurveTo(28, -40, 22, 4);
+    ctx.closePath();
+    ctx.fill();
+    strokeInk(ctx, 4);
+    ctx.strokeStyle = "#e2b14a";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-20, -28); ctx.quadraticCurveTo(0, -20, 20, -28); ctx.stroke();
+    ctx.fillStyle = "#1a121c";
+    ctx.beginPath();
+    ctx.ellipse(0, -94, 42, 32, 0, 0, TAU);
+    ctx.fill();
+    strokeInk(ctx, 4);
+    ctx.fillStyle = "#221820";
+    ctx.beginPath();
+    ctx.ellipse(0, -76, 24, 15, 0, 0, TAU);
+    ctx.fill();
+    strokeInk(ctx, 3);
+    ctx.fillStyle = pose.fire > 0.2 ? "#ffb45a" : "#3a1820";
+    ctx.beginPath();
+    ctx.ellipse(-8, -74, 3.2, 2.2, 0, 0, TAU);
+    ctx.ellipse(8, -74, 3.2, 2.2, 0, 0, TAU);
+    ctx.fill();
+    function horn(side) {
+      ctx.save();
+      ctx.scale(side, 1);
+      ctx.beginPath();
+      ctx.moveTo(-6, -112);
+      ctx.quadraticCurveTo(-30, -132, -34, -162);
+      ctx.quadraticCurveTo(-16, -142, 0, -116);
+      ctx.closePath();
+      if (pose.low) ctx.fillStyle = "#f0c14a";
+      else {
+        var hg = ctx.createLinearGradient(-34, -162, 0, -112);
+        hg.addColorStop(0, "#fff1b8"); hg.addColorStop(0.55, "#f0c14a"); hg.addColorStop(1, "#a87420");
+        ctx.fillStyle = hg;
+      }
+      ctx.fill();
+      ctx.strokeStyle = "#3a2410";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+    horn(1); horn(-1);
+    ctx.fillStyle = "#e2b14a";
+    for (var i = 0; i < 4; i++) {
+      var y = -18 - i * 16;
+      ctx.beginPath();
+      ctx.moveTo(0, y - 12); ctx.lineTo(6, y); ctx.lineTo(-6, y); ctx.closePath();
+      ctx.fill();
+    }
+    function eye(x) {
+      if (!pose.low) {
+        ctx.save();
+        ctx.globalAlpha = 0.35 + pose.eye * 0.45;
+        ctx.fillStyle = "#ffd56a";
+        ctx.beginPath();
+        ctx.ellipse(x, -98, 13, 8, 0, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = "#ffe9a0";
+      ctx.beginPath();
+      ctx.ellipse(x, -98, 7.5, 4.6, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = "#ff3a2a";
+      ctx.beginPath();
+      ctx.ellipse(x, -98, 2.3, 3.4, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = "#14080c";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(x, -98, 7.5, 4.6, 0, 0, TAU);
+      ctx.stroke();
+    }
+    eye(-15); eye(15);
+  }
+  function drawDragonClaws(ctx) {
+    function paw(side) {
+      ctx.save();
+      ctx.translate(side * 52, 46);
+      ctx.scale(side, 1);
+      ctx.fillStyle = "#1a1218";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 16, 10, 0, 0, TAU);
+      ctx.fill();
+      strokeInk(ctx, 2.4);
+      ctx.fillStyle = "#f0c14a";
+      for (var i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 7, -2);
+        ctx.lineTo(i * 8 + 10, -18);
+        ctx.lineTo(i * 7 + 7, 1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#3a2410";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    paw(-1); paw(1);
+  }
+  function drawDragonEmbers(ctx, t, pose) {
+    for (var i = 0; i < 6; i++) {
+      var life = ((t / 1100) + i * 0.23) % 1;
+      if (pose.fire < 0.05 && i > 2) continue;
+      var x = Math.sin(i * 2.4 + t / 800) * 14 * (1 - life);
+      var y = -78 - life * 78;
+      ctx.globalAlpha = (1 - life) * (0.25 + pose.fire * 0.75);
+      ctx.fillStyle = i % 2 ? "#ffd56a" : "#ff4a32";
+      ctx.beginPath();
+      ctx.arc(x, y, 3.2 * (1 - life * 0.55) + pose.fire * 2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (pose.fire > 0.05) {
+      var rg = ctx.createRadialGradient(0, -74, 2, 0, -74, 26 + pose.fire * 12);
+      rg.addColorStop(0, "rgba(255,230,160," + (0.3 + pose.fire * 0.55) + ")");
+      rg.addColorStop(0.5, "rgba(255,60,30," + (0.18 + pose.fire * 0.4) + ")");
+      rg.addColorStop(1, "rgba(255,40,20,0)");
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, -74, 32, 0, TAU);
+      ctx.fill();
+    }
+  }
+  function drawDragon(ctx, t) {
+    if (!S || S.W < 2) return;
+    var W = S.W, H = S.H;
+    var portrait = H >= W * 0.95;
+    var logoClear = H * (portrait ? 0.30 : 0.36);
+    var s = clamp(Math.min((W * 0.94) / 460, Math.max(0.4, (S.horizonY - logoClear) / 200)), 0.5, 2.1);
+    var pose = dragonPose(t);
+    var chestY = Math.min(S.horizonY - 40 * s, logoClear + 130 * s);
+    ctx.save();
+    ctx.translate(W * 0.5 + pose.sway, chestY);
+    ctx.scale(s * (1 + pose.breath * 0.028), s * (1 + pose.breath * 0.045));
+    if (!pose.low) {
+      var aura = ctx.createRadialGradient(0, -16, 12, 0, -8, 210);
+      aura.addColorStop(0, "rgba(120,16,24,0.32)");
+      aura.addColorStop(1, "rgba(80,8,16,0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.ellipse(0, -12, 210, 120, 0, 0, TAU);
+      ctx.fill();
+    }
+    drawDragonTail(ctx, pose);
+    drawDragonWing(ctx, -1, pose);
+    drawDragonWing(ctx, 1, pose);
+    drawDragonBody(ctx, pose);
+    drawDragonHead(ctx, pose);
+    drawDragonClaws(ctx);
+    if (!pose.still && !pose.low) drawDragonEmbers(ctx, t, pose);
+    ctx.restore();
+  }
+
   /* ------------------------------------------------------------------ heroes */
   function setupHeroes() {
     var M = S.mods, list = [];
@@ -427,12 +730,12 @@
       if (want && want.indexOf(d.cls) < 0) return;
       var look = d.look;
       try { if (M.AcornLook.sanitizeLook) look = M.AcornLook.sanitizeLook(d.look); } catch (e) { look = d.look; }
-      list.push({ cls: d.cls, weapon: d.weapon, face: d.face, row: d.row, dx: d.dx, off: d.off, look: look, k: 1.9, x: 0, y: 0, born: 0, n: 0 });
+      list.push({ cls: d.cls, weapon: d.weapon, face: d.face, row: d.row, dx: d.dx, off: d.off, look: look, k: 1.9, x: 0, y: 0, born: 0, n: 0, i: list.length });
     });
     if (want) {   // re-space a subset evenly
       var m = list.length;
       list.sort(function (a, b) { return want.indexOf(a.cls) - want.indexOf(b.cls); });
-      list.forEach(function (h, i) { h.dx = i - (m - 1) / 2; h.face = h.dx < 0 ? 1 : -1; if (m === 1) h.face = 1; });
+      list.forEach(function (h, i) { h.i = i; h.dx = i - (m - 1) / 2; h.face = h.dx < 0 ? 1 : -1; if (m === 1) h.face = 1; });
     }
     S.heroes = list;
   }
@@ -448,7 +751,7 @@
   }
 
   function paintHero(ctx, h, t) {
-    var M = S.mods, HA = M.HeroAnim, since = t - S.goT - 650 - h.off * 0.18;
+    var M = S.mods, HA = M.HeroAnim, since = S.reduced ? 900 : (t - S.goT - 380 - (h.i || 0) * 130);
     if (since < 0) return;
     var pop = S.reduced ? 1 : easeOutBack(clamp(since / 520, 0, 1));
     if (pop <= 0.01) return;
@@ -463,7 +766,7 @@
       x: h.x, feetY: h.y, facing: h.face, class: h.cls, scale: h.k * pop, time: S.reduced ? 4000 + h.off : t + h.off, id: "title-" + h.cls,
       effects: S.low ? "low" : "high", shadow: true, cutIn: false,
       skillId: pose === "skill" ? skillId : undefined,
-      skillFxScale: 1.45, godAttackFxScale: 1.25,
+      skillFxScale: S.W < 860 ? 0.62 : 1.05, godAttackFxScale: S.W < 860 ? 0.55 : 0.9,
       weapon: h.weapon, viewportW: S.W, viewportH: S.H, heroScreenX: h.x, heroScreenY: h.y
     };
     applyWeaponMetrics(M, a);
@@ -536,7 +839,12 @@
       ctx.drawImage(S.rays, 0, 0, S.W, S.H); ctx.restore();
     }
     if (S.opts.particles) { drawLeaves(ctx, true); }
-    if (S.heroes.length) { scheduleFx(t); for (var i = 0; i < S.heroes.length; i++) { ctx.save(); paintHero(ctx, S.heroes[i], t); ctx.restore(); } }
+    drawDragon(ctx, t);
+    if (S.heroes.length) {
+      scheduleFx(t);
+      var order = S.heroes.slice().sort(function (a, b) { return a.y - b.y; });
+      for (var i = 0; i < order.length; i++) { ctx.save(); paintHero(ctx, order[i], t); ctx.restore(); }
+    }
     if (S.opts.particles) { drawLeaves(ctx, false); drawAcorns(ctx); drawSparks(ctx); }
   }
 
