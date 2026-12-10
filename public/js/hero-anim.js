@@ -1833,20 +1833,21 @@
       var fadeOut = 1 - seg(u, 0.72, 1), custom = pose === 'skill' && p.sid !== DEFAULT_SKILL[cls];
       if (custom) pal = skillPal(cls, p.sid);
       if (WPN) pal = tintPal(pal, WPN);   // weapon element / tier tint (class identity stays readable)
-      if (layer === 'back' && p.skill) { // aura
+      if (layer === 'back' && p.skill && !p.sk14) { // aura (v14: each skill draws its own sigil / charge instead; aura14)
         var ga = seg(u, 0, 0.2) * (1 - seg(u, 0.75, 1)) * (0.75 + 0.25 * Math.sin(u * 40));
         var Ka = 1 + (FXK - 1) * 0.4;   // the hero aura grows less than the skill effect (it must not swallow the screen)
         glow(ctx, function () { ctx.save(); ctx.translate(p.dx * 0.6, 0); ctx.scale(Ka, 1.55 * Ka); radial(ctx, 0, CUR.auraY, CUR.auraR, pal.mid, ga * 0.6); ctx.restore(); });
         glow(ctx, function () { ring(ctx, p.dx * 0.6, -1, (10 + 24 * EASE.out(seg(u, 0, 0.5))) * Ka, 1.4, pal.core, ga, 0.28); });
       }
       if (FXK !== 1) { var org = fxOrigin(p); WK = FXK; WO = org; ctx.save(); ctx.translate(org[0], org[1]); ctx.scale(FXK, FXK); ctx.translate(-org[0], -org[1]); }
-      if (GODATK) godAttackFx(ctx, layer, p, u, seed);   // god weapon: the signature basic attack replaces the normal swing effect
+      if (pose === 'skill' && p.sk14) { /* v14: drawSkill14 draws the skill set piece (drawHeroAnim) */ }
+      else if (GODATK) godAttackFx(ctx, layer, p, u, seed);   // god weapon: the signature basic attack replaces the normal swing effect
       else if (custom) fxCustom(ctx, layer, p, pal, u, seed);
       else if (cls === 'Warrior' && layer === 'front') warriorFx(ctx, p, pal, u, Kk, fadeOut, seed);
       else if (cls === 'Mage') mageFx(ctx, layer, p, pal, u, Kk, fadeOut, seed);
       else if (cls === 'Archer' && layer === 'front') archerFx(ctx, p, pal, u, Kk, fadeOut, seed);
       else if (cls === 'Thief' && layer === 'front') thiefFx(ctx, p, pal, u, Kk, fadeOut, seed);
-      if (DET.on) { if (GODATK) godDetail(ctx, layer, p, u, seed); else if (pose === 'skill') skillDetail(ctx, layer, p, pal, u, seed); else attackDetail(ctx, layer, p, pal, u, seed); }
+      if (DET.on && !(pose === 'skill' && p.sk14)) { if (GODATK) godDetail(ctx, layer, p, u, seed); else if (pose === 'skill') skillDetail(ctx, layer, p, pal, u, seed); else attackDetail(ctx, layer, p, pal, u, seed); }
       if (FXK !== 1) { ctx.restore(); WK = 1; WO = [0, GROUND]; }
       if (layer === 'front' && WPN && p.wfx) weaponFlair(ctx, p, seed);
     } else if (pose === 'hit' && layer === 'front') {
@@ -3115,8 +3116,1215 @@
   }
 
   /** drawHeroAnim(ctx, hero, poseName, poseAgeMs, look)  -  see header for the `hero` fields. */
+  // ================================================================ v14 SKILL SET PIECES: brush-and-ink toolkit
+  // Every skill is a multi-stage scene: anticipation (charge at the measured weapon tip, sigils, wind-up lines), release (layered
+  // brush ribbons in woodblock-print style: thick tapered strokes with calligraphic swells, 3-tone cel bands, ink rims and inner ink
+  // lines), impact (hit-stop flash, debris, ground decals) and a lingering aftermath. Shapes are built from fixed scratch buffers and
+  // module-level palettes: no closures, arrays or gradients are created per frame (glows reuse softDot's cached unit gradient).
+  var SKILL14_MS = 600;           // skill effect length (ms of pose age); the cast lands on clip frame 7 (233 ms) in frame mode
+  var S14N = 96;
+  var SX = new Float32Array(S14N), SY = new Float32Array(S14N), SW = new Float32Array(S14N), SNX = new Float32Array(S14N), SNY = new Float32Array(S14N);
+  var BRX = new Float32Array(8), BRY = new Float32Array(8);
+  var SN = 0, S14 = { low: false, rm: false }, PT = { x: 0, y: 0, a: 0 };
+  // woodblock palettes: ink rim, dark band, mid band, highlight, core, accent
+  var EL = {
+    flame:   { ink: '#1c0306', dark: '#b01a0c', mid: '#ff5e16', hi: '#ffc93e', core: '#fff3c8', acc: '#ffd84a' },
+    flameD:  { ink: '#160204', dark: '#6e0a10', mid: '#d8261a', hi: '#ff8a2a', core: '#ffd27a', acc: '#ff4d5e' },
+    thunder: { ink: '#1a0d00', dark: '#b07000', mid: '#ffc414', hi: '#fff27a', core: '#fffde6', acc: '#ffffff' },
+    water:   { ink: '#061433', dark: '#1246a8', mid: '#2f8cff', hi: '#9fdcff', core: '#ffffff', acc: '#e8f8ff' },
+    foam:    { ink: '#0a2a66', dark: '#9fd2ff', mid: '#e6f6ff', hi: '#ffffff', core: '#ffffff', acc: '#ffffff' },
+    mist:    { ink: '#252b44', dark: '#7a86a8', mid: '#c3cde6', hi: '#f2f6ff', core: '#ffffff', acc: '#ffd36b' },
+    moon:    { ink: '#16082a', dark: '#4a238c', mid: '#9a72ff', hi: '#e6d8ff', core: '#fffaf0', acc: '#ffd36b' },
+    moonF:   { ink: '#12061f', dark: '#3d1a96', mid: '#7b54ff', hi: '#c9b6ff', core: '#f6f0ff', acc: '#7fe6ff' },
+    lava:    { ink: '#1a0402', dark: '#8a1406', mid: '#ff5a10', hi: '#ffc23a', core: '#fff0b0', acc: '#ffd84a' },
+    ice:     { ink: '#08223a', dark: '#2a7fc0', mid: '#86d8ff', hi: '#e2f8ff', core: '#ffffff', acc: '#ffffff' },
+    wind:    { ink: '#05261a', dark: '#11875a', mid: '#4fe39a', hi: '#d6ffe9', core: '#ffffff', acc: '#ffe27a' },
+    leaf:    { ink: '#0c2208', dark: '#2f7a1e', mid: '#6cc443', hi: '#d4f59a', core: '#ffffff', acc: '#ffe27a' },
+    maple:   { ink: '#2a0a02', dark: '#b8320c', mid: '#ff7a1c', hi: '#ffd27a', core: '#fff3d0', acc: '#ffd84a' },
+    flower:  { ink: '#2c0718', dark: '#c2346e', mid: '#ff8cbc', hi: '#ffe1ee', core: '#ffffff', acc: '#ffd36b' },
+    vine:    { ink: '#0b1a06', dark: '#1f5a1a', mid: '#4aa53a', hi: '#b6f08a', core: '#eaffd0', acc: '#ff8cbc' },
+    stone:   { ink: '#100c0a', dark: '#36302c', mid: '#6a625a', hi: '#b8ae9e', core: '#ffffff', acc: '#ffc414' },
+    inkS:    { ink: '#000000', dark: '#08050e', mid: '#1c0f36', hi: '#4b2f99', core: '#f4eeff', acc: '#e0203c' },
+    shadow:  { ink: '#040208', dark: '#241046', mid: '#6a4cf0', hi: '#cdbdff', core: '#f4eeff', acc: '#e0203c' },
+    blood:   { ink: '#0c0204', dark: '#7a0618', mid: '#e0203c', hi: '#ff7a86', core: '#ffd0d4', acc: '#ffc94a' },
+    insect:  { ink: '#1a0626', dark: '#6e2398', mid: '#d070ff', hi: '#fbe6ff', core: '#ffffff', acc: '#7ff0ff' },
+    venom:   { ink: '#0a2210', dark: '#2a7a24', mid: '#86e04c', hi: '#e6ffc4', core: '#ffffff', acc: '#c070ff' },
+    smokeV:  { ink: '#1a0a26', dark: '#4a2a6e', mid: '#8a64b4', hi: '#d6c2f0', core: '#ffffff', acc: '#86e04c' },
+    rock:    { ink: '#1a0f08', dark: '#4a3020', mid: '#7a5636', hi: '#b48a5a', core: '#e0c08a', acc: '#ffc414' },
+    dust:    { ink: '#2a1e14', dark: '#6e5a46', mid: '#a8927a', hi: '#e2d4bc', core: '#ffffff', acc: '#ffc414' },
+    storm:   { ink: '#0a0a14', dark: '#262a40', mid: '#474e70', hi: '#8a94bc', core: '#ffffff', acc: '#ffc414' },
+    smoke:   { ink: '#140c10', dark: '#3a2c30', mid: '#6a5a5c', hi: '#a8989a', core: '#ffffff', acc: '#ff8a2a' },
+    steel:   { ink: '#0e1018', dark: '#5a6278', mid: '#b8c2d8', hi: '#f4f8ff', core: '#ffffff', acc: '#ffffff' },
+    gold:    { ink: '#1e1000', dark: '#a8700e', mid: '#ffc94a', hi: '#fff0b8', core: '#ffffff', acc: '#e0203c' }
+  };
+  function hh(i, s) { var t = Math.imul((i | 0) ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul((s | 0) + 0x632be5ab, 0xc2b2ae35); t ^= t >>> 15; t = Math.imul(t, 0x2c1b3c6d); t ^= t >>> 12; t = Math.imul(t, 0x297a2d39); t ^= t >>> 15; return (t >>> 0) / 4294967296; }
+  function env14(t, a, b, c, d) { return seg(t, a, b) * (1 - seg(t, c, d)); }
+  function lit(ctx) { ctx.globalCompositeOperation = 'lighter'; }
+  function unlit(ctx) { ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1; }
+  function ln14(ctx, x0, y0, x1, y1) { ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); }
+  function ga(ctx, a) { ctx.globalAlpha = a < 0 ? 0 : a > 1 ? 1 : a; }
+
+  // ---- path builders (fill SX / SY, SN points)
+  function pArc(cx, cy, r0, r1, a0, a1, fy, n, wob, wf, ph) {
+    n = n > S14N ? S14N : n < 2 ? 2 : n; for (var i = 0; i < n; i++) { var s = i / (n - 1), a = a0 + (a1 - a0) * s, r = r0 + (r1 - r0) * s + (wob ? wob * Math.sin(s * wf + ph) : 0); SX[i] = cx + Math.cos(a) * r; SY[i] = cy + Math.sin(a) * r * fy; } SN = n;
+  }
+  // straight run with a sine offset across it (a projected helix / gust); prof 1 = widen toward the middle, 2 = drill (narrow at both ends)
+  function pLine(x0, y0, x1, y1, n, amp, freq, ph, prof, s0, s1) {
+    n = n > S14N ? S14N : n < 2 ? 2 : n; if (s0 == null) { s0 = 0; s1 = 1; }
+    var dx = x1 - x0, dy = y1 - y0, L = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / L, ny = dx / L;
+    for (var i = 0; i < n; i++) { var s = s0 + (s1 - s0) * i / (n - 1), m = prof === 1 ? Math.sin(Math.PI * s) : prof === 3 ? (s < 0.78 ? 0.25 + 0.75 * s / 0.78 : (1 - s) / 0.22) : prof === 2 ? 0.25 + 0.75 * Math.pow(Math.sin(Math.PI * Math.min(1, s * 1.08)), 0.7) : 1, o = amp ? amp * m * Math.sin(s * freq + ph) : 0; SX[i] = x0 + dx * s + nx * o; SY[i] = y0 + dy * s + ny * o; }
+    SN = n;
+  }
+  function pQuad(x0, y0, cx, cy, x1, y1, n, k0, k1, wob, wf, ph) {
+    n = n > S14N ? S14N : n < 2 ? 2 : n; if (k0 == null) { k0 = 0; k1 = 1; }
+    for (var i = 0; i < n; i++) { var s = k0 + (k1 - k0) * i / (n - 1), m = 1 - s, x = m * m * x0 + 2 * m * s * cx + s * s * x1, y = m * m * y0 + 2 * m * s * cy + s * s * y1; if (wob) { x += wob * Math.sin(s * wf + ph); y += wob * 0.5 * Math.cos(s * wf * 0.8 + ph); } SX[i] = x; SY[i] = y; }
+    SN = n;
+  }
+  function pBolt(x0, y0, x1, y1, n, jag, seed) {
+    n = n > S14N ? S14N : n < 2 ? 2 : n; var dx = x1 - x0, dy = y1 - y0, L = Math.sqrt(dx * dx + dy * dy) || 1, nx = -dy / L, ny = dx / L;
+    for (var i = 0; i < n; i++) { var s = i / (n - 1), o = (i === 0 || i === n - 1) ? 0 : jag * (0.35 + 0.65 * hh(i, seed)) * (i & 1 ? 1 : -1), q = (i === 0 || i === n - 1) ? 0 : (hh(i, seed + 9) - 0.5) * jag * 0.6; SX[i] = x0 + dx * s + nx * o + dx / L * q; SY[i] = y0 + dy * s + ny * o + dy / L * q; }
+    SN = n;
+  }
+  function qpt(x0, y0, cx, cy, x1, y1, s) { var m = 1 - s; PT.x = m * m * x0 + 2 * m * s * cx + s * s * x1; PT.y = m * m * y0 + 2 * m * s * cy + s * s * y1; return PT; }
+
+  // ---- the brush ribbon. W = max half-width, peak = where along the stroke it is widest, swell = calligraphic width wobble.
+  // flags: 1 broken ink rim (dry-brush gaps), 2 lit side on the other edge, 4 blunt (no full taper), 8 glow underlay, 16 skip inner ink line
+  function band14(ctx, i0, i1, kL, kR, e, col) {
+    if (i1 - i0 < 1) return; var i, w;
+    ctx.fillStyle = col; ctx.beginPath();
+    for (i = i0; i <= i1; i++) { w = SW[i] * kL + e; if (i === i0) ctx.moveTo(SX[i] + SNX[i] * w, SY[i] + SNY[i] * w); else ctx.lineTo(SX[i] + SNX[i] * w, SY[i] + SNY[i] * w); }
+    for (i = i1; i >= i0; i--) { w = SW[i] * kR - e; ctx.lineTo(SX[i] + SNX[i] * w, SY[i] + SNY[i] * w); }
+    ctx.closePath(); ctx.fill();
+  }
+  function rib(ctx, W, peak, swell, C, a, fl) {
+    var n = SN, i, s, tp; if (n < 2 || !(a > 0.01) || !(W > 0.03)) return;
+    fl = fl | 0; var side = fl & 2 ? -1 : 1;
+    for (i = 0; i < n; i++) {
+      s = i / (n - 1);
+      tp = s < peak ? Math.pow(s / peak, 0.55) : Math.pow((1 - s) / (1 - peak), 0.85);
+      if (fl & 4) tp = 0.3 + 0.7 * tp;
+      SW[i] = W * tp * (1 + swell * Math.sin(s * 9.42 + W * 3.1));
+      var i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1, dx = SX[i1] - SX[i0], dy = SY[i1] - SY[i0], L = Math.sqrt(dx * dx + dy * dy) || 1;
+      SNX[i] = -dy / L * side; SNY[i] = dx / L * side;
+    }
+    if ((fl & 8) && !S14.low) { lit(ctx); for (i = 1; i < n; i += 4) softDot(ctx, SX[i], SY[i], SW[i] * 2.6 + 1, C.mid, a * 0.32); unlit(ctx); }
+    ga(ctx, a);
+    var e = 0.5;
+    if (fl & 1) { var g1 = (n * 0.34) | 0, g2 = (n * 0.67) | 0; band14(ctx, 0, g1 - 1, 1, -1, e, C.ink); band14(ctx, g1 + 1, g2 - 1, 1, -1, e, C.ink); band14(ctx, g2 + 1, n - 1, 1, -1, e, C.ink); }
+    else band14(ctx, 0, n - 1, 1, -1, e, C.ink);
+    band14(ctx, 0, n - 1, 1, -1, 0, C.dark);
+    band14(ctx, 0, n - 1, 0.92, -0.22, 0, C.mid);
+    if (!S14.low) {
+      band14(ctx, (n * 0.08) | 0, (n * 0.86) | 0, 0.66, 0.2, 0, C.hi);
+      if (!(fl & 16) && n > 6) {   // inner ink line in the shadow band
+        ctx.strokeStyle = C.ink; ctx.lineWidth = 0.32; ctx.beginPath();
+        var j0 = (n * 0.22) | 0, j1 = (n * 0.9) | 0;
+        for (i = j0; i <= j1; i++) { var w2 = -SW[i] * 0.5; if (i === j0) ctx.moveTo(SX[i] + SNX[i] * w2, SY[i] + SNY[i] * w2); else ctx.lineTo(SX[i] + SNX[i] * w2, SY[i] + SNY[i] * w2); }
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // spiral curl (the woodblock wave / flame / wind curl)
+  function curl14(ctx, x, y, r, rot, turns, W, C, a, dir) {
+    if (!(a > 0.02) || !(r > 0.3)) return;
+    pArc(x, y, r, r * 0.12, rot, rot + (dir || 1) * turns * 6.2832, 1, S14.low ? 14 : 24, 0, 0, 0);
+    rib(ctx, W, 0.18, 0.12, C, a, 16);
+  }
+  // flame tongue along +x: fat base, S-curled pointed tip (4 cel layers)
+  function tshape(ctx, L, w, c, col) {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, -w);
+    ctx.bezierCurveTo(L * 0.35, -w * 1.15, L * 0.62, -w * 0.25 + c * w, L, c * w * 1.6);
+    ctx.bezierCurveTo(L * 0.6, w * 0.45 + c * w, L * 0.3, w * 1.1, 0, w);
+    ctx.quadraticCurveTo(-w * 0.95, 0, 0, -w); ctx.fill();
+  }
+  function tongue(ctx, x, y, ang, L, w, C, a, c) {
+    if (!(a > 0.02) || !(L > 0.25)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ga(ctx, a);
+    tshape(ctx, L * 1.1 + 0.6, w + 0.5, c, C.ink); tshape(ctx, L, w, c, C.dark); tshape(ctx, L * 0.8, w * 0.66, c, C.mid);
+    if (!S14.low) { ctx.translate(-w * 0.15, 0); tshape(ctx, L * 0.52, w * 0.34, c, C.hi); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // lightning: jagged ribbon with a hot core line and branches
+  function bolt14(ctx, x0, y0, x1, y1, n, jag, W, seed, C, a, nb) {
+    if (!(a > 0.02)) return; var b, k;
+    pBolt(x0, y0, x1, y1, n, jag, seed);
+    nb = S14.low ? Math.min(nb, 1) : Math.min(nb, 6);
+    for (b = 0; b < nb; b++) { k = 1 + ((hh(b, seed + 3) * (SN - 3)) | 0); BRX[b] = SX[k]; BRY[b] = SY[k]; }
+    if (!S14.low) { lit(ctx); for (k = 0; k < SN; k += 2) softDot(ctx, SX[k], SY[k], W * 4 + 2, C.mid, a * 0.3); unlit(ctx); }
+    rib(ctx, W, 0.25, 0, C, a, 4 | 16);
+    ctx.lineJoin = 'miter'; ctx.strokeStyle = S14.rm ? C.hi : C.core; ctx.lineWidth = W * 0.45; ga(ctx, a); ctx.beginPath(); ctx.moveTo(SX[0], SY[0]); for (k = 1; k < SN; k++) ctx.lineTo(SX[k], SY[k]); ctx.stroke();
+    var dx = x1 - x0, dy = y1 - y0, L = Math.sqrt(dx * dx + dy * dy) || 1;
+    for (b = 0; b < nb; b++) {
+      var ang = Math.atan2(dy, dx) + (hh(b, seed + 5) - 0.5) * 1.8, bl = L * (0.18 + 0.22 * hh(b, seed + 6)), bx = BRX[b], by = BRY[b];
+      pBolt(bx, by, bx + Math.cos(ang) * bl, by + Math.sin(ang) * bl, 5, jag * 0.5, seed + 11 * b);
+      rib(ctx, W * 0.55, 0.1, 0, C, a * 0.9, 16);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // rune circle (fy flattens it onto the ground)
+  function sigil14(ctx, x, y, R, fy, rot, C, a, ng) {
+    if (!(a > 0.02) || !(R > 0.3)) return; var g, j;
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, fy); ga(ctx, a);
+    ctx.lineWidth = 1.2; ctx.strokeStyle = C.ink; ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.2832); ctx.moveTo(R * 0.7, 0); ctx.arc(0, 0, R * 0.7, 0, 6.2832); ctx.stroke();
+    ctx.lineWidth = 0.5; ctx.strokeStyle = C.mid; ctx.beginPath(); ctx.arc(0, 0, R, 0, 6.2832); ctx.stroke();
+    ctx.strokeStyle = C.hi; ctx.beginPath(); ctx.arc(0, 0, R * 0.7, 0, 6.2832); ctx.stroke();
+    ctx.lineCap = 'round';
+    for (g = 0; g < ng; g++) {
+      var an = rot + g * 6.2832 / ng, gx = Math.cos(an) * R * 0.85, gy = Math.sin(an) * R * 0.85, gl = R * 0.08;
+      for (j = 0; j < 3; j++) {
+        var b = hh(g * 3 + j, 77) * 3.1416 + an, ox = (j - 1) * gl * 0.9;
+        var cx = gx + Math.cos(an) * ox, cy = gy + Math.sin(an) * ox;
+        ctx.lineWidth = 0.9; ctx.strokeStyle = C.ink; ln14(ctx, cx - Math.cos(b) * gl, cy - Math.sin(b) * gl, cx + Math.cos(b) * gl, cy + Math.sin(b) * gl);
+        ctx.lineWidth = 0.38; ctx.strokeStyle = C.hi; ln14(ctx, cx - Math.cos(b) * gl, cy - Math.sin(b) * gl, cx + Math.cos(b) * gl, cy + Math.sin(b) * gl);
+      }
+    }
+    if (!S14.low && ng > 2) {
+      ctx.lineWidth = 0.4; ctx.strokeStyle = C.mid; ctx.beginPath();
+      for (g = 0; g <= ng; g++) { var a2 = -rot * 0.7 + g * 2 * 6.2832 / ng, px = Math.cos(a2) * R * 0.7, py = Math.sin(a2) * R * 0.7; if (!g) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+      ctx.stroke();
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // tapered speed lines converging on (cx, cy)
+  function speed14(ctx, cx, cy, r0, r1, n, rot, spread, col, a, seed, w) {
+    if (!(a > 0.02)) return; var i; ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (i = 0; i < n; i++) {
+      var an = rot + (hh(i, seed) - 0.5) * spread, ra = r0 + (r1 - r0) * 0.35 * hh(i, seed + 1), rb = r1 * (0.7 + 0.3 * hh(i, seed + 2)), ww = w * (0.5 + hh(i, seed + 3));
+      var c = Math.cos(an), s = Math.sin(an), x1 = cx + c * rb, y1 = cy + s * rb;
+      ctx.moveTo(cx + c * ra, cy + s * ra); ctx.lineTo(x1 - s * ww, y1 + c * ww); ctx.lineTo(x1 + s * ww, y1 - c * ww); ctx.closePath();
+    }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+  function spikes14(ctx, x, y, R, n, seed, col, a, rot) {
+    if (!(a > 0.02) || !(R > 0.2)) return; ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (var i = 0; i < n * 2; i++) { var an = (rot || 0) + i * Math.PI / n, rr = i & 1 ? R * 0.36 : R * (0.7 + 0.3 * hh(i, seed)); if (!i) ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); else ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); }
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  // hit-stop flash: ink starburst with a hot centre. Reduced motion: no white, no bloom.
+  function flash14(ctx, x, y, R, k, C, seed) {
+    if (!(k > 0) || k >= 1) return; var e = 1 - k, g = EASE.out(Math.min(1, k * 2.2));
+    spikes14(ctx, x, y, R * (0.7 + 0.5 * g), S14.low ? 7 : 11, seed, C.ink, e);
+    spikes14(ctx, x, y, R * (0.55 + 0.45 * g), S14.low ? 7 : 11, seed, S14.rm ? C.mid : C.hi, e, 0.05);
+    if (!S14.low) spikes14(ctx, x, y, R * (0.3 + 0.3 * g), 7, seed + 1, S14.rm ? C.hi : C.core, e, 0.3);
+    lit(ctx); softDot(ctx, x, y, R * 1.5, S14.rm ? C.mid : C.core, (S14.rm ? 0.25 : 0.8) * e * e); unlit(ctx);
+  }
+  // cel cloud: dark base lobes, lit lobes offset up-left, highlight lobes (nb lobes)
+  function cloud14(ctx, x, y, r, C, a, seed, nb) {
+    if (!(a > 0.02) || !(r > 0.3)) return; var i, pass, ox, oy, lr;
+    if (S14.low) nb = Math.min(nb, 4);
+    ga(ctx, a);
+    for (pass = 0; pass < 4; pass++) {
+      if (pass === 3 && S14.low) break;
+      ctx.fillStyle = pass === 0 ? C.ink : pass === 1 ? C.dark : pass === 2 ? C.mid : C.hi; ctx.beginPath();
+      for (i = 0; i < nb; i++) {
+        if (pass === 3 && (i & 1)) continue;
+        ox = x + (hh(i, seed) - 0.5) * 1.8 * r; oy = y + (hh(i, seed + 1) - 0.6) * 0.8 * r; lr = r * (0.42 + 0.34 * hh(i, seed + 2));
+        if (pass === 0) lr += 0.6; else if (pass === 2) { ox -= lr * 0.14; oy -= lr * 0.2; lr *= 0.8; } else if (pass === 3) { ox -= lr * 0.3; oy -= lr * 0.38; lr *= 0.38; }
+        ctx.moveTo(ox + lr, oy); ctx.arc(ox, oy, lr, 0, 6.2832);
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // faceted crystal growing from (x, y) along ang
+  function crystal14(ctx, x, y, h, w, ang, C, a) {
+    if (!(a > 0.02) || !(h > 0.3)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang + Math.PI / 2); ga(ctx, a);
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(-w - 0.6, 0.4); ctx.lineTo(-w * 0.82 - 0.6, -h * 0.68); ctx.lineTo(0, -h - 0.9); ctx.lineTo(w * 0.82 + 0.6, -h * 0.68); ctx.lineTo(w + 0.6, 0.4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(-w * 0.82, -h * 0.68); ctx.lineTo(0, -h); ctx.lineTo(w * 0.1, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.dark; ctx.beginPath(); ctx.moveTo(w * 0.1, 0); ctx.lineTo(0, -h); ctx.lineTo(w * 0.82, -h * 0.68); ctx.lineTo(w, 0); ctx.closePath(); ctx.fill();
+    if (!S14.low) {
+      ctx.fillStyle = C.hi; ctx.beginPath(); ctx.moveTo(-w * 0.62, -h * 0.08); ctx.lineTo(-w * 0.56, -h * 0.6); ctx.lineTo(-w * 0.12, -h * 0.86); ctx.lineTo(-w * 0.3, -h * 0.5); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = C.ink; ctx.lineWidth = 0.3; ln14(ctx, w * 0.1, 0, 0, -h); ln14(ctx, -w * 0.82, -h * 0.68, w * 0.82, -h * 0.68);
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // cel rock chunk; glowCol draws glowing cracks across it
+  function rock14(ctx, x, y, r, rot, seed, C, a, glowCol) {
+    if (!(a > 0.02) || !(r > 0.15)) return; var i, an, rr;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ga(ctx, a);
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? C.dark : C.ink; ctx.beginPath(); var e = pass ? 0 : 0.55;
+      for (i = 0; i < 7; i++) { an = i * 0.8976; rr = r * (0.72 + 0.28 * hh(i, seed)) + e; if (!i) ctx.moveTo(Math.cos(an) * rr, Math.sin(an) * rr); else ctx.lineTo(Math.cos(an) * rr, Math.sin(an) * rr); }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(-r * 0.1, -r * 0.1);
+    for (i = 3; i < 7; i++) { an = i * 0.8976; rr = r * (0.72 + 0.28 * hh(i, seed)) * 0.92; ctx.lineTo(Math.cos(an) * rr, Math.sin(an) * rr); }
+    ctx.closePath(); ctx.fill();
+    if (!S14.low) { ctx.fillStyle = C.hi; ctx.beginPath(); ctx.moveTo(-r * 0.15, -r * 0.62); ctx.lineTo(r * 0.25, -r * 0.6); ctx.lineTo(-r * 0.05, -r * 0.3); ctx.closePath(); ctx.fill(); }
+    if (glowCol) {
+      ctx.strokeStyle = C.ink; ctx.lineWidth = r * 0.22; ctx.beginPath(); ctx.moveTo(-r * 0.7, r * 0.1); ctx.lineTo(-r * 0.1, -r * 0.05); ctx.lineTo(r * 0.2, r * 0.45); ctx.moveTo(-r * 0.1, -r * 0.05); ctx.lineTo(r * 0.5, -r * 0.35); ctx.stroke();
+      ctx.strokeStyle = glowCol; ctx.lineWidth = r * 0.1; ctx.stroke();
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // arrow with a head and two-vane fletching, tip at (x, y)
+  function arrow14(ctx, x, y, ang, L, C, a, sc) {
+    if (!(a > 0.02)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); if (sc) { ctx.scale(sc, sc); L /= sc; } ga(ctx, a); ctx.lineCap = 'round';
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 1.1; ln14(ctx, -L, 0, -1.2, 0);
+    ctx.strokeStyle = '#d9b27a'; ctx.lineWidth = 0.45; ln14(ctx, -L + 0.4, 0, -1.4, 0);
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(0.9, 0); ctx.lineTo(-2.6, -1.5); ctx.lineTo(-2.0, 0); ctx.lineTo(-2.6, 1.5); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.hi; ctx.beginPath(); ctx.moveTo(0.1, 0); ctx.lineTo(-2.1, -0.85); ctx.lineTo(-1.8, 0); ctx.closePath(); ctx.fill();
+    var fx = -L + 0.3;
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(fx + 3.4, -0.3); ctx.lineTo(fx + 0.6, -2.1); ctx.lineTo(fx - 0.6, -2.0); ctx.lineTo(fx + 0.2, -0.3); ctx.closePath(); ctx.moveTo(fx + 3.4, 0.3); ctx.lineTo(fx + 0.6, 2.1); ctx.lineTo(fx - 0.6, 2.0); ctx.lineTo(fx + 0.2, 0.3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(fx + 2.7, -0.4); ctx.lineTo(fx + 0.6, -1.6); ctx.lineTo(fx + 0.3, -0.4); ctx.closePath(); ctx.moveTo(fx + 2.7, 0.4); ctx.lineTo(fx + 0.6, 1.6); ctx.lineTo(fx + 0.3, 0.4); ctx.closePath(); ctx.fill();
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function kunai14(ctx, x, y, rot, s, a) {
+    if (!(a > 0.02)) return; var C = EL.steel;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(s, s); ga(ctx, a);
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(3.9, 0); ctx.lineTo(0.6, -1.25); ctx.lineTo(-0.2, 0); ctx.lineTo(0.6, 1.25); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(3.3, 0); ctx.lineTo(0.75, -0.85); ctx.lineTo(0.2, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = C.dark; ctx.beginPath(); ctx.moveTo(3.3, 0); ctx.lineTo(0.75, 0.85); ctx.lineTo(0.2, 0); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 0.75; ln14(ctx, 0, 0, -1.9, 0); ctx.strokeStyle = '#7a1022'; ctx.lineWidth = 0.35; ln14(ctx, -0.1, 0, -1.8, 0);
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 0.4; ctx.beginPath(); ctx.arc(-2.45, 0, 0.55, 0, 6.2832); ctx.stroke();
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function link14(ctx, x, y, ang, s, flat, a) {
+    if (!(a > 0.02)) return; var C = EL.steel;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ga(ctx, a);
+    ctx.beginPath(); if (flat) ctx.ellipse(0, 0, s, s * 0.56, 0, 0, 6.2832); else { ctx.moveTo(-s, 0); ctx.lineTo(s, 0); }
+    ctx.strokeStyle = C.ink; ctx.lineWidth = s * 0.55; ctx.stroke(); ctx.strokeStyle = C.mid; ctx.lineWidth = s * 0.26; ctx.stroke();
+    if (!S14.low) { ctx.strokeStyle = C.hi; ctx.lineWidth = s * 0.1; ctx.stroke(); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function petal14(ctx, x, y, s, rot, C, a) {
+    if (!(a > 0.02) || !(s > 0.1)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ga(ctx, a);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.bezierCurveTo(s * 0.5, -s * 0.75, s * 1.3, -s * 0.5, s * 1.4, -s * 0.12); ctx.lineTo(s * 1.15, 0); ctx.lineTo(s * 1.4, s * 0.12); ctx.bezierCurveTo(s * 1.3, s * 0.5, s * 0.5, s * 0.75, 0, 0);
+    ctx.fillStyle = C.mid; ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.32; ctx.stroke();
+    if (!S14.low) { ctx.fillStyle = C.hi; ctx.beginPath(); ctx.moveTo(s * 0.2, -s * 0.08); ctx.bezierCurveTo(s * 0.5, -s * 0.5, s * 1.0, -s * 0.4, s * 1.1, -s * 0.12); ctx.closePath(); ctx.fill(); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function leaf14(ctx, x, y, s, rot, C, a) {
+    if (!(a > 0.02) || !(s > 0.1)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ga(ctx, a);
+    ctx.beginPath(); ctx.moveTo(-s, 0); ctx.quadraticCurveTo(-s * 0.1, -s * 0.85, s, 0); ctx.quadraticCurveTo(-s * 0.1, s * 0.85, -s, 0);
+    ctx.fillStyle = C.mid; ctx.fill(); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.35; ctx.stroke();
+    if (!S14.low) { ctx.fillStyle = C.dark; ctx.beginPath(); ctx.moveTo(-s, 0); ctx.quadraticCurveTo(-s * 0.1, s * 0.85, s, 0); ctx.closePath(); ctx.fill(); ctx.strokeStyle = C.hi; ctx.lineWidth = 0.22; ln14(ctx, -s * 0.9, 0, s * 0.8, 0); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function bead14(ctx, x, y, r, C, a) {
+    if (!(a > 0.02) || !(r > 0.08)) return; ga(ctx, a);
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(x, y, r + 0.4, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = C.mid; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = C.core; ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.35, r * 0.32, 0, 6.2832); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  // crescent moon blade
+  function moon14(ctx, x, y, r, rot, C, a) {
+    if (!(a > 0.02) || !(r > 0.2)) return; ga(ctx, a);
+    var ox = Math.cos(rot) * r * 0.42, oy = Math.sin(rot) * r * 0.42;
+    for (var pass = 0; pass < 3; pass++) {
+      if (pass === 2 && S14.low) break;
+      var e = pass === 0 ? 0.5 : pass === 1 ? 0 : -r * 0.18;
+      ctx.fillStyle = pass === 0 ? C.ink : pass === 1 ? C.mid : C.hi; ctx.beginPath();
+      ctx.arc(x, y, r + e, rot - 2.0, rot + 2.0); ctx.arc(x + ox, y + oy, r * 0.8 + e * 0.5, rot + 1.75, rot - 1.75, true); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // moth / butterfly (flap -1..1)
+  function moth14(ctx, x, y, s, rot, flap, C, a) {
+    if (!(a > 0.02)) return; var f = 0.25 + 0.75 * Math.abs(flap);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ga(ctx, a);
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? C.mid : C.ink; var e = pass ? 0 : 0.45; ctx.beginPath();
+      ctx.ellipse(-s * 0.2, -s * 0.55 * f, s * 0.75 + e, s * 0.55 * f + e, -0.5, 0, 6.2832); ctx.moveTo(s * 0.4, s * 0.4 * f);
+      ctx.ellipse(-s * 0.3, s * 0.45 * f, s * 0.5 + e, s * 0.36 * f + e, 0.5, 0, 6.2832); ctx.fill();
+    }
+    if (!S14.low) { ctx.fillStyle = C.hi; ctx.beginPath(); ctx.arc(-s * 0.25, -s * 0.6 * f, s * 0.2, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.acc; ctx.beginPath(); ctx.arc(-s * 0.35, s * 0.45 * f, s * 0.14, 0, 6.2832); ctx.fill(); }
+    ctx.strokeStyle = C.ink; ctx.lineWidth = s * 0.28; ln14(ctx, -s * 0.6, 0, s * 0.6, 0);
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // small spirit with a face, body trailing along -ang
+  function wisp14(ctx, x, y, s, ang, C, a, squint) {
+    if (!(a > 0.02)) return;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ga(ctx, a);
+    for (var pass = 0; pass < 3; pass++) {
+      if (pass === 2 && S14.low) break;
+      var k = pass === 0 ? 1.12 : pass === 1 ? 1 : 0.6, oy = pass === 2 ? -s * 0.3 : 0;
+      ctx.fillStyle = pass === 0 ? C.ink : pass === 1 ? C.mid : C.hi; ctx.beginPath();
+      ctx.moveTo(-s * 2.2 * k, oy); ctx.quadraticCurveTo(-s * 0.6, -s * 1.2 * k + oy, s * 0.5, -s * k + oy); ctx.arc(s * 0.4, oy, s * k, -1.4, 1.4); ctx.quadraticCurveTo(-s * 0.6, s * 1.1 * k + oy, -s * 2.2 * k, oy); ctx.fill();
+    }
+    ctx.rotate(-ang); var c = Math.cos(ang) * s * 0.45, d = Math.sin(ang) * s * 0.45;
+    ctx.fillStyle = C.ink;
+    if (squint) { ctx.strokeStyle = C.ink; ctx.lineWidth = s * 0.16; ln14(ctx, c - s * 0.5, d - s * 0.15, c - s * 0.15, d - s * 0.15); ln14(ctx, c + s * 0.15, d - s * 0.15, c + s * 0.5, d - s * 0.15); }
+    else { ctx.beginPath(); ctx.ellipse(c - s * 0.32, d - s * 0.12, s * 0.13, s * 0.22, 0, 0, 6.2832); ctx.moveTo(c + s * 0.45, d - s * 0.12); ctx.ellipse(c + s * 0.32, d - s * 0.12, s * 0.13, s * 0.22, 0, 0, 6.2832); ctx.fill(); }
+    ctx.strokeStyle = C.ink; ctx.lineWidth = s * 0.1; ctx.beginPath(); ctx.arc(c, d + s * 0.15, s * 0.16, 0.3, 2.84); ctx.stroke();
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  // torn space: a jagged lens of ink with a coloured rim
+  function tear14(ctx, x, y, h, w, seed, C, a) {
+    if (!(a > 0.02) || !(w > 0.1)) return; var i, n = 7;
+    ga(ctx, a);
+    for (var pass = 0; pass < 3; pass++) {
+      var k = pass === 0 ? 1.25 : pass === 1 ? 1 : 0.35;
+      ctx.fillStyle = pass === 0 ? C.mid : pass === 1 ? C.ink : C.hi; ctx.beginPath(); ctx.moveTo(x, y - h * (pass === 0 ? 1.06 : 1));
+      for (i = 1; i < n; i++) { var s = i / n, yy = y - h + 2 * h * s, ww = w * k * Math.sin(Math.PI * s) * (0.6 + 0.4 * hh(i, seed)); ctx.lineTo(x + ww + (i & 1 ? 0.8 : -0.4) * k, yy); }
+      ctx.lineTo(x, y + h * (pass === 0 ? 1.06 : 1));
+      for (i = n - 1; i >= 1; i--) { var s2 = i / n, yy2 = y - h + 2 * h * s2, ww2 = w * k * Math.sin(Math.PI * s2) * (0.6 + 0.4 * hh(i, seed + 4)); ctx.lineTo(x - ww2 - (i & 1 ? 0.4 : -0.8) * k, yy2); }
+      ctx.closePath(); ctx.fill();
+      if (pass === 2 && S14.low) break;
+    }
+    ctx.globalAlpha = 1;
+  }
+  function splat14(ctx, x, y, r, seed, col, a) {
+    if (!(a > 0.02) || !(r > 0.1)) return; var i; ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (i = 0; i < 12; i++) { var an = i * 0.5236, rr = r * (i & 1 ? 0.55 + 0.2 * hh(i, seed) : 0.85 + 0.35 * hh(i, seed)); if (!i) ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr * 0.6); else ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr * 0.6); }
+    ctx.closePath();
+    for (i = 0; i < 5; i++) { var a2 = hh(i, seed + 3) * 6.2832, d = r * (1.4 + hh(i, seed + 4)), dr = r * (0.12 + 0.12 * hh(i, seed + 5)); ctx.moveTo(x + Math.cos(a2) * d + dr, y + Math.sin(a2) * d * 0.6); ctx.arc(x + Math.cos(a2) * d, y + Math.sin(a2) * d * 0.6, dr, 0, 6.2832); }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+  // ground cracks (flattened); glowA lights them from inside
+  function cracks14(ctx, x, y, R, n, seed, C, a, glowA, fy) {
+    if (!(a > 0.02) || !(R > 0.3)) return; var i, j;
+    if (S14.low) n = Math.min(n, 5);
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, fy || 0.3); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (var pass = 0; pass < 2; pass++) {
+      if (pass === 1 && !(glowA > 0.02)) break;
+      ga(ctx, pass ? glowA : a); ctx.strokeStyle = pass ? C.hi : C.ink; ctx.lineWidth = pass ? 0.7 : 2.2; ctx.beginPath();
+      for (i = 0; i < n; i++) {
+        var an = i * 6.2832 / n + (hh(i, seed) - 0.5) * 0.6, px = 0, py = 0;
+        ctx.moveTo(0, 0);
+        for (j = 1; j <= 4; j++) { var rr = R * j / 4 * (0.75 + 0.25 * hh(i * 5 + j, seed)), aj = an + (hh(i * 7 + j, seed + 1) - 0.5) * 0.7; px = Math.cos(aj) * rr; py = Math.sin(aj) * rr; ctx.lineTo(px, py); if (j === 2) { var ab = aj + (hh(i, seed + 2) > 0.5 ? 0.7 : -0.7); ctx.lineTo(px + Math.cos(ab) * R * 0.25, py + Math.sin(ab) * R * 0.25); ctx.moveTo(px, py); } }
+      }
+      ctx.stroke();
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function decal14(ctx, x, y, rx, col, a, seed) {   // flat jagged stain on the ground
+    if (!(a > 0.02)) return; ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (var i = 0; i < 16; i++) { var an = i * 0.3927, rr = rx * (0.78 + 0.3 * hh(i, seed)); if (!i) ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr * 0.26); else ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr * 0.26); }
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  function ringE(ctx, x, y, rx, ry, rot, w, col, a) {
+    if (!(a > 0.02) || !(rx > 0.1) || !(ry > 0.05)) return; ga(ctx, a); ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, rot, 0, 6.2832); ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  function inkRing(ctx, x, y, rx, ry, rot, w, C, a) { w *= 0.6; ringE(ctx, x, y, rx, ry, rot, w + 0.7, C.ink, a); ringE(ctx, x, y, rx, ry, rot, w, C.mid, a); if (!S14.low) ringE(ctx, x, y, rx, ry, rot, w * 0.35, C.hi, a); }
+  function star14(ctx, x, y, r, rot, col, a) {   // 4-point glint
+    if (!(a > 0.02) || !(r > 0.1)) return; ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (var i = 0; i < 8; i++) { var an = rot + i * 0.7854, rr = i & 1 ? r * 0.22 : r; if (!i) ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); else ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); }
+    ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  // embers / sparks: n diamonds rising from (x, y), batched into two fills (ink rim + colour)
+  function embers14(ctx, x, y, n, age, life, seed, C, a, sx, rise, sz) {
+    if (!(a > 0.02) || age < 0) return; var i, pass;
+    if (S14.low) n = Math.ceil(n * 0.4);
+    for (pass = 0; pass < 2; pass++) {
+      ga(ctx, a); ctx.fillStyle = pass ? C.hi : C.ink; ctx.beginPath();
+      for (i = 0; i < n; i++) {
+        var d = hh(i, seed) * life * 0.45, ag = age - d; if (ag < 0 || ag > life) continue;
+        var k = ag / life, px = x + (hh(i, seed + 1) - 0.5) * sx + Math.sin(ag * 0.008 + i) * 2.2 * k, py = y - rise * k * (0.5 + 0.7 * hh(i, seed + 2)), r = sz * (1 - k * 0.8) * (0.6 + 0.8 * hh(i, seed + 3)) + (pass ? 0 : 0.45);
+        ctx.moveTo(px, py - r); ctx.lineTo(px + r * 0.6, py); ctx.lineTo(px, py + r); ctx.lineTo(px - r * 0.6, py); ctx.closePath();
+      }
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // flung debris: ballistic, shape 0 shard 1 bead 2 rock 3 petal 4 leaf 5 ink flake
+  function fling14(ctx, x, y, n, age, life, seed, a0, a1, v0, v1, g, sz, C, a, shape) {
+    if (!(a > 0.02) || age < 0) return; var i;
+    if (S14.low) n = Math.ceil(n * 0.4);
+    for (i = 0; i < n; i++) {
+      var d = hh(i, seed + 7) * 40, ag = age - d; if (ag < 0 || ag > life) continue;
+      var s = ag / 1000, an = a0 + (a1 - a0) * hh(i, seed), v = v0 + (v1 - v0) * hh(i, seed + 1), px = x + Math.cos(an) * v * s, py = y + Math.sin(an) * v * s + 0.5 * g * s * s;
+      if (py > GROUND && g > 0) py = GROUND;
+      var k = ag / life, r = sz * (0.6 + 0.8 * hh(i, seed + 2)), rot = hh(i, seed + 3) * 6.28 + ag * 0.012 * (i & 1 ? 1 : -1), fa = a * (1 - k * k);
+      if (shape === 1) bead14(ctx, px, py, r * 0.5, C, fa);
+      else if (shape === 2) rock14(ctx, px, py, r, rot, seed + i, C, fa, null);
+      else if (shape === 3) petal14(ctx, px, py, r, rot, C, fa);
+      else if (shape === 4) leaf14(ctx, px, py, r, rot, C, fa);
+      else {
+        ga(ctx, fa); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(px + Math.cos(rot) * r * 1.6, py + Math.sin(rot) * r * 1.6); ctx.lineTo(px + Math.cos(rot + 2.3) * r * 0.9, py + Math.sin(rot + 2.3) * r * 0.9); ctx.lineTo(px + Math.cos(rot + 3.9) * r * 0.8, py + Math.sin(rot + 3.9) * r * 0.8); ctx.closePath(); ctx.fill();
+        if (shape === 0) { ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(px + Math.cos(rot) * r * 1.1, py + Math.sin(rot) * r * 1.1); ctx.lineTo(px + Math.cos(rot + 2.4) * r * 0.5, py + Math.sin(rot + 2.4) * r * 0.5); ctx.lineTo(px + Math.cos(rot + 3.8) * r * 0.45, py + Math.sin(rot + 3.8) * r * 0.45); ctx.closePath(); ctx.fill(); }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // anticipation: motes spiralling into the weapon tip, a turning sigil, a hot core
+  function charge14(ctx, x, y, A, C, seed, n, R) {
+    if (!(A > 0.01)) return; var i, a = Math.min(1, A * 2.5); R = R || 12;
+    if (S14.low) n = Math.ceil(n * 0.5);
+    lit(ctx); softDot(ctx, x, y, 3 + 6 * A, C.mid, 0.7 * a); softDot(ctx, x, y, 1.4 + 2.4 * A, S14.rm ? C.hi : C.core, 0.9 * a); unlit(ctx);
+    ctx.lineCap = 'round';
+    for (var pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = pass ? C.hi : C.ink; ctx.lineWidth = pass ? 0.45 : 1.1; ga(ctx, a * 0.9); ctx.beginPath();
+      for (i = 0; i < n; i++) {
+        var k = (A * 1.7 + hh(i, seed)) % 1, an = hh(i, seed + 1) * 6.2832 + k * 2.2, rr = R * (1 - EASE.out(k)) + 1.2, tl = 2 + 3 * (1 - k);
+        ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); ctx.lineTo(x + Math.cos(an - 0.3) * (rr + tl), y + Math.sin(an - 0.3) * (rr + tl));
+      }
+      ctx.stroke();
+    }
+    sigil14(ctx, x, y, 4 + 3 * A, 1, A * 5 + seed, C, a * 0.85, 5);
+    if (A > 0.7) star14(ctx, x, y, 3 + 7 * (A - 0.7), A * 3, S14.rm ? C.hi : C.core, (A - 0.7) * 3);
+    ctx.globalAlpha = 1;
+  }
+  // release punch at the weapon on the cast frame: a ring snapping open along the shot, curls flung off it, back-blast lines
+  function release14(ctx, x, y, r, C, seed, ang) {
+    if (r < 0 || r > 160) return; var k = r / 160, e = EASE.out(k), i, fa = 1 - k;
+    inkRing(ctx, x + Math.cos(ang) * 3 * e, y + Math.sin(ang) * 3 * e, 1 + 1.5 * e, 3 + 7 * e, ang, 1.4 * fa + 0.3, C, fa);
+    if (!S14.low) inkRing(ctx, x + Math.cos(ang) * 7 * e, y + Math.sin(ang) * 7 * e, 0.8 + e, 2 + 4 * e, ang, 0.9 * fa + 0.2, C, fa * 0.8);
+    for (i = 0; i < (S14.low ? 2 : 4); i++) { var a2 = ang + 3.14 + (i - 1.5) * 0.7, d = 3 + 9 * e; curl14(ctx, x + Math.cos(a2) * d, y + Math.sin(a2) * d, 1.6 * fa + 0.4, r * 0.03 + i, 1.1, 0.6, C, fa, i & 1 ? 1 : -1); }
+    speed14(ctx, x, y, 2, 14, S14.low ? 4 : 8, ang + 3.14, 1.2, C.ink, 0.6 * fa, seed, 0.5);
+    if (r < 90) flash14(ctx, x, y, 5, r / 90, C, seed);
+  }
+  // ---------------------------------------------------------------- v14 skills: WARRIOR (flame / thunder)
+  var T14 = { t: 0, c: 1, r: 0, A: 0, fin: 1, ox: 0, oy: 0, tx: 0, ty: 0, cx: 0, cy: 0, hx: 0, hy: 0, chx: 0, chy: 0, bx0: 0, by0: 0, bx1: 0, by1: 0, seed: 0, K: 1 };
+  // Crescent Slash (flame): an overhead fire scroll. Three overlapping brush crescents with a broken ink rim, flame tongues licking
+  // off the outer edge, scroll curls at the head, a hit-stop starburst where it lands, scorch + glowing cracks and a fan of fire.
+  function s14Crescent(ctx, L, T) {
+    var r = T.r, C = EL.flame, D = EL.flameD, F = T.fin, low = S14.low, i;
+    var px = T.chx, py = T.chy, R = 19, a0 = -2.55, a1 = 0.78;
+    var hk = EASE.out(clamp01((r + 30) / 140)), aH = a0 + (a1 - a0) * hk;
+    var tk = EASE.in(clamp01((r - 120) / 230)), aT = Math.max(a0, aH - 2.7) + (aH - Math.max(a0, aH - 2.7)) * tk;
+    var ix = px + Math.cos(a1) * R, iy = Math.min(GROUND - 3, py + Math.sin(a1) * R), gx = ix + 3;
+    if (L === 'back') {
+      if (r > 90) { var dk = seg(r, 90, 160); decal14(ctx, gx, GROUND, 9 + 6 * dk, '#1a0a06', 0.55 * F, 3); cracks14(ctx, gx, GROUND, 14 * EASE.out(dk), 7, T.seed, C, 0.8 * F, 0.9 * F * (1 - seg(r, 160, 360))); }
+      if (r > -30 && aH - aT > 0.05) { pArc(px, py, R * 1.2, R * 1.14, aT + 0.35, aH - 0.1, 1, 30, 0.6, 9, r * 0.02); rib(ctx, 1.5, 0.85, 0.2, D, 0.55 * F, 16); }   // motion smear
+      if (r > 120 && !low) for (i = 0; i < 3; i++) cloud14(ctx, gx - 4 + i * 4, GROUND - 4 - seg(r, 120, 400) * 10 - i * 2, 3 + seg(r, 120, 400) * 3, EL.smoke, 0.7 * F * (1 - seg(r, 300, 560)), T.seed + i * 5, 4);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 12); speed14(ctx, T.tx, T.ty, 4, 20, low ? 4 : 8, -2.3, 1.4, C.ink, 0.5 * T.A, T.seed, 0.7); }
+    if (r > -30 && aH - aT > 0.05) {
+      pArc(px, py, R * 0.9, R, aT, aH, 1, low ? 22 : 40, 0.5, 7, 0); rib(ctx, 5.4, 0.82, 0.18, C, F, 1 | 8);
+      pArc(px, py, R * 0.66, R * 0.8, aT + 0.3, aH - 0.14, 1, low ? 16 : 30, 0.4, 6, 1); rib(ctx, 3, 0.75, 0.25, D, 0.92 * F, 1);
+      if (!low) { pArc(px, py, R * 1.08, R * 1.1, aT + 0.6, aH - 0.04, 1, 24, 0, 0, 0); rib(ctx, 1, 0.9, 0, C, 0.85 * F, 16); }
+      // flame tongues along the outer edge, trailing against the motion
+      var step = low ? 0.55 : 0.3;
+      for (var an = aH - 0.15; an > aT + 0.2; an -= step) {
+        var k = (an - aT) / (aH - aT), ex = px + Math.cos(an) * (R + 1.5), ey = py + Math.sin(an) * (R + 1.5), j = (an * 10) | 0;
+        tongue(ctx, ex, ey, an - 1.9 + (hh(j, 4) - 0.5) * 0.5, (3 + 4 * hh(j, 5)) * k * (0.85 + 0.25 * Math.sin(T.t * 0.05 + j)), 1.2 * k + 0.3, C, F * (0.4 + 0.6 * k), (hh(j, 6) - 0.5) * 1.4);
+      }
+      var hx = px + Math.cos(aH) * R, hy = py + Math.sin(aH) * R;
+      curl14(ctx, hx - Math.cos(aH - 1.6) * 2, hy - Math.sin(aH - 1.6) * 2, 3.2, aH + T.t * 0.012, 1.3, 1.25, C, F * (1 - tk), 1);
+      if (!low) curl14(ctx, px + Math.cos(aH - 1.2) * (R + 4), py + Math.sin(aH - 1.2) * (R + 4), 2.4, aH, 1.2, 0.9, D, F * (1 - tk), -1);
+      if (r < 150) speed14(ctx, hx, hy, 3, 18, low ? 5 : 10, aH - 1.9, 0.9, C.ink, 0.55 * (1 - seg(r, 60, 150)), T.seed + 9, 0.6);
+    }
+    embers14(ctx, px + 4, py - 4, 18, r, 460, T.seed + 2, C, F, R * 1.6, 26, 0.9);
+    // impact: hit-stop flash, a fan of fire tongues erupting off the ground, flung embers
+    if (r > 95) {
+      flash14(ctx, ix, iy, 9, seg(r, 95, 190), C, T.seed);
+      var fk = env14(r, 100, 150, 200, 330);
+      for (i = 0; i < (low ? 3 : 6); i++) { var fa = -1.57 + (i / ((low ? 3 : 6) - 1) - 0.5) * 1.9; tongue(ctx, gx + (i - 2.5) * 2.2, GROUND, fa, (6 + 7 * hh(i, 8)) * fk, 0.9 * fk + 0.15, C, F * fk, (hh(i, 9) - 0.5) * 1.6); }
+      fling14(ctx, ix, iy, 12, r - 95, 420, T.seed + 4, -2.9, -0.3, 30, 80, 90, 0.9, C, F, 0);
+    }
+  }
+  // Autumn Whirlwind (flame): two fire rings spin round the hero (behind-half drawn behind the body, front-half in front), scroll
+  // curls ride the rings, burning leaves orbit, then the rings burst outward into a ring of flame tongues and a scorched circle.
+  function s14Whirlwind(ctx, L, T) {
+    var r = T.r, C = EL.flame, D = EL.flameD, F = T.fin, low = S14.low, i, front = L === 'front';
+    var cx = T.ox, cy = T.chy + 1, spin = EASE.out(clamp01((r + 60) / 330)) * 12.6 - 1.57, burst = seg(r, 230, 330);
+    if (!front && r > 200) { decal14(ctx, cx, GROUND, 18 * EASE.out(seg(r, 200, 300)), '#1a0a06', 0.45 * F, 5); ringE(ctx, cx, GROUND, 20 * EASE.out(seg(r, 200, 300)), 5, 0, 1.6, C.ink, 0.6 * F); cracks14(ctx, cx, GROUND, 18, 9, T.seed, C, 0.5 * F, 0.7 * F * (1 - seg(r, 300, 500))); }
+    if (r < 0 && front) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 10); }
+    if (r < 0 && !front) sigil14(ctx, cx, GROUND, 8 + 10 * T.A, 0.3, T.A * 3, C, T.A * 0.9, 8);
+    ctx.save(); ctx.beginPath(); if (front) ctx.rect(cx - 80, cy, 160, 80); else ctx.rect(cx - 80, cy - 80, 160, 80); ctx.clip();
+    if (r > -60 && burst < 1) {
+      var ra = 1 - burst, R1 = 15 + 10 * EASE.out(burst), R2 = 21 + 12 * EASE.out(burst);
+      pArc(cx, cy, R1, R1, spin - 3.4, spin, 0.36, low ? 24 : 44, 0.6, 8, T.t * 0.02); rib(ctx, 3.6 * ra + 0.4, 0.86, 0.2, C, F * ra, 1 | 8);
+      pArc(cx, cy + 4, R2, R2, spin + 3.14 - 3, spin + 3.14, 0.4, low ? 22 : 40, 0.5, 7, 1); rib(ctx, 2.6 * ra + 0.3, 0.86, 0.2, D, F * ra, 1);
+      var nT = low ? 4 : 9;
+      for (i = 0; i < nT; i++) { var an = spin - i * 0.36, k = 1 - i / nT; tongue(ctx, cx + Math.cos(an) * R1, cy + Math.sin(an) * R1 * 0.36, -1.57 + Math.sin(an) * 0.4 - 0.3, (4 + 3 * hh(i, 3)) * k, 1.1 * k + 0.3, C, F * ra * k, (hh(i, 4) - 0.5)); }
+      if (!low) for (i = 0; i < 2; i++) { var ca = spin - 0.4 - i * 3.14; curl14(ctx, cx + Math.cos(ca) * R2, cy + 4 + Math.sin(ca) * R2 * 0.4, 2.6, T.t * 0.02 + i, 1.2, 0.9, C, F * ra, 1); }
+    }
+    // burning leaves orbiting
+    for (i = 0; i < (low ? 4 : 9); i++) {
+      var la = spin * (0.8 + 0.1 * hh(i, 1)) + i * 0.7, lr = 17 + 8 * hh(i, 2) + 22 * burst, ly = cy - 4 + (hh(i, 3) - 0.5) * 18 - burst * 10;
+      leaf14(ctx, cx + Math.cos(la) * lr, ly + Math.sin(la) * lr * 0.36, 1.6, la * 2, i & 1 ? EL.maple : C, F * seg(r, -60, 0) * (1 - burst * 0.6));
+    }
+    ctx.restore();
+    if (front && r > 220) {
+      var bk = env14(r, 230, 290, 330, 480);
+      for (i = 0; i < (low ? 5 : 10); i++) { var ba = i * 6.2832 / (low ? 5 : 10) + 0.3, bx = cx + Math.cos(ba) * 22 * EASE.out(seg(r, 230, 320)), by = GROUND + Math.sin(ba) * 5; if (Math.sin(ba) < -0.2) continue; tongue(ctx, bx, by, -1.57 + Math.cos(ba) * 0.5, (5 + 5 * hh(i, 7)) * bk, 1.4 * bk + 0.2, C, F * bk, Math.cos(ba)); }
+      inkRing(ctx, cx, GROUND, 8 + 26 * EASE.out(seg(r, 230, 360)), 2.5 + 6 * EASE.out(seg(r, 230, 360)), 0, 1.6 * (1 - seg(r, 230, 360)) + 0.3, C, F * (1 - seg(r, 230, 380)));
+      flash14(ctx, cx + 8, cy, 10, seg(r, 230, 320), C, T.seed);
+      embers14(ctx, cx, cy, 20, r - 230, 380, T.seed + 3, C, F, 40, 34, 1);
+    }
+  }
+  // Acorn Quake (thunder): a storm cloud gathers over the slam point, three branching bolts strike with the blade, the ground
+  // splits (glowing cracks), jagged rock spikes erupt, rocks fly, dust clouds roll and arcs keep crawling over the cracks.
+  function s14Quake(ctx, L, T) {
+    var r = T.r, C = EL.thunder, F = T.fin, low = S14.low, i, ix = T.ox, front = L === 'front';
+    var cyl = -44, ck = seg(T.t, 0, T.c) * (1 - seg(r, 200, 380));
+    if (!front) {
+      if (ck > 0.02) cloud14(ctx, ix - 2, cyl, 6 + 8 * EASE.out(ck), EL.storm, 0.9 * ck * F, T.seed, 7);
+      if (r < 0) sigil14(ctx, ix, GROUND, 6 + 12 * T.A, 0.3, -T.A * 3, C, T.A, 6);
+      if (r > 0) { decal14(ctx, ix, GROUND, 14 + 6 * seg(r, 0, 80), '#1a1206', 0.5 * F, 7); cracks14(ctx, ix, GROUND, 30 * EASE.out(seg(r, 0, 90)), 9, T.seed, C, 0.9 * F, F * (0.5 + 0.5 * Math.sin(r * 0.08)) * (1 - seg(r, 250, 500))); }
+      if (r > 90) for (i = 0; i < (low ? 2 : 4); i++) cloud14(ctx, ix + (i - 1.5) * 9 + 4, GROUND - 2 - seg(r, 90, 450) * 6, 2 + 2.2 * seg(r, 90, 300), EL.dust, 0.6 * F * (1 - seg(r, 330, 580)), T.seed + i * 3, 5);
+      return;
+    }
+    if (r < 0) {   // crackle crawling along the blade
+      charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 10);
+      if (T.A > 0.3) bolt14(ctx, T.hx, T.hy, T.tx, T.ty, 6, 1.4, 0.5, T.seed + ((T.t / 50) | 0), C, T.A, 1);
+      if (!low && ck > 0.3) bolt14(ctx, ix - 6, cyl + 3, ix + 3, cyl + 9, 5, 1.5, 0.45, T.seed + ((T.t / 40) | 0), C, ck, 0);
+    }
+    if (r >= 0) {
+      for (i = 0; i < 3; i++) { var b0 = i * 30, bk = env14(r, b0, b0 + 10, b0 + 70, b0 + 100); if (bk > 0.02) bolt14(ctx, ix - 8 + i * 7, cyl + 4, ix - 1 + i * 1.5, GROUND - 1, low ? 7 : 11, 3, 1.6 - i * 0.3, T.seed + i * 13 + ((r / 33) | 0), C, F * bk, 4); }
+      flash14(ctx, ix, GROUND - 4, 15, seg(r, 0, 120), C, T.seed);
+      if (r < 140) speed14(ctx, ix, GROUND - 4, 8, 40, low ? 8 : 18, -1.57, 3.4, C.ink, 0.6 * (1 - seg(r, 40, 140)), T.seed + 5, 1);
+      var sk = EASE.out(seg(r, 0, 70)) * (1 - seg(r, 280, 420));   // earth spikes
+      for (i = 0; i < (low ? 3 : 6); i++) { var sx = ix + (i - 2.5) * 5.2 + (hh(i, 3) - 0.5) * 2, sh = (6 + 9 * hh(i, 4)) * sk * (1 - Math.abs(i - 2.5) * 0.12); crystal14(ctx, sx, GROUND + 0.5, sh * 1.2, 1.1 + 0.7 * hh(i, 5), -1.57 + (sx - ix) * 0.05, EL.stone, F); }
+      inkRing(ctx, ix, GROUND, 6 + 34 * EASE.out(seg(r, 0, 160)), 2 + 8 * EASE.out(seg(r, 0, 160)), 0, 2 * (1 - seg(r, 0, 160)) + 0.3, C, F * (1 - seg(r, 60, 200)));
+      fling14(ctx, ix, GROUND - 2, 12, r, 520, T.seed + 2, -2.8, -0.35, 50, 120, 260, 1.4, EL.rock, F, 2);
+      embers14(ctx, ix, GROUND - 2, 16, r, 400, T.seed + 8, C, F, 34, 24, 0.8);
+      if (r > 110 && !low) for (i = 0; i < 3; i++) { var aa = i * 2.1 + 0.4, ak = env14(r, 110 + i * 40, 120 + i * 40, 160 + i * 40, 200 + i * 40); if (ak > 0.02) bolt14(ctx, ix + Math.cos(aa) * 6, GROUND + Math.sin(aa) * 2, ix + Math.cos(aa) * 22, GROUND + Math.sin(aa) * 5, 5, 1.2, 0.4, T.seed + i + ((r / 40) | 0), C, ak * F, 0); }
+    }
+  }
+  // Ember Uppercut (flame): a rising crescent and a double helix of fire scrolls climb a pillar of curling tongues; it bursts at the
+  // top in a starburst and rains embers, leaving a scorch and smoke curls.
+  function s14Uppercut(ctx, L, T) {
+    var r = T.r, C = EL.flame, D = EL.flameD, F = T.fin, low = S14.low, i, bx = Math.max(T.cx, T.bx1 + 5), front = L === 'front';
+    var top = -56, grow = EASE.out(seg(r, -20, 150)), yTop = GROUND + (top - GROUND) * grow, dis = seg(r, 230, 420);
+    var yBot = GROUND + (top - GROUND) * dis;
+    if (!front) {
+      if (r < 0) sigil14(ctx, bx, GROUND, 5 + 7 * T.A, 0.3, T.A * 4, C, T.A, 6);
+      if (r > 0) { decal14(ctx, bx, GROUND, 9, '#1a0a06', 0.5 * F, 2); cracks14(ctx, bx, GROUND, 13, 6, T.seed, C, 0.7 * F, 0.8 * F * (1 - seg(r, 200, 400))); }
+      if (r > -20 && grow > 0.05 && dis < 1) { pLine(bx, yBot, bx, yTop, low ? 18 : 34, 6.5, 13, T.t * 0.025 + 3.14, 1, 0, 1); rib(ctx, 2.4, 0.5, 0.2, D, F, 1); }
+      if (r > 200 && !low) for (i = 0; i < 3; i++) curl14(ctx, bx + (i - 1) * 6, GROUND - 6 - seg(r, 200, 560) * 20 - i * 4, 2.5 + i * 0.5, T.t * 0.01 + i, 1.1, 0.8, EL.smoke, 0.8 * F * (1 - seg(r, 400, 590)), i & 1 ? 1 : -1);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 11); speed14(ctx, T.tx, T.ty, 3, 16, low ? 4 : 8, 1.57, 1.2, C.ink, 0.5 * T.A, T.seed, 0.6); }
+    if (r > -20 && dis < 1) {
+      pLine(bx, yBot, bx, yTop, low ? 18 : 34, 6.5, 13, T.t * 0.025, 1, 0, 1); rib(ctx, 3, 0.5, 0.2, C, F, 1 | 8);
+      var hk = EASE.out(seg(r, -20, 110)), aH = 2.2 - 3.9 * hk;   // rising crescent
+      pArc(bx - 7, -16, 17, 18, Math.min(2.2, aH + 2.4), aH, 1, low ? 18 : 30, 0.4, 6, 0); rib(ctx, 4.2, 0.85, 0.2, C, F * (1 - dis), 1);
+      for (i = 0; i < (low ? 4 : 9); i++) { var yy = yBot + (yTop - yBot) * (i + 0.5) / (low ? 4 : 9), side = i & 1 ? 1 : -1; tongue(ctx, bx + side * 3, yy, -1.57 + side * 0.6, (4 + 3 * hh(i, 2)) * (0.8 + 0.3 * Math.sin(T.t * 0.04 + i)), 1.3, C, F * (1 - dis), side * 0.8); }
+      if (!low) curl14(ctx, bx + 4, yTop + 4, 3.2, T.t * 0.02, 1.3, 1.1, C, F * (1 - dis), 1);
+    }
+    if (r > 120) {
+      flash14(ctx, bx, top, 11, seg(r, 120, 230), C, T.seed);
+      fling14(ctx, bx, top, 14, r - 120, 470, T.seed + 2, -2.8, -0.3, 30, 90, 140, 0.9, C, F, 0);
+      embers14(ctx, bx, top + 20, 18, r - 120, 460, T.seed + 3, C, F, 26, -30, 0.9);
+    }
+  }
+  // Acorn Aegis (thunder): a hex shield of gold plates assembles in front with crackling arcs between them; the counter blasts the
+  // plates out as spinning shards, throws radial bolts and a barrier dome, and leaves gold cracks and floating sparks.
+  var HEXO = [0, 0, 1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866];
+  function hex14(ctx, x, y, r, rot, C, a) {
+    if (!(a > 0.02) || !(r > 0.2)) return; var i, pass;
+    ga(ctx, a);
+    for (pass = 0; pass < 4; pass++) {
+      if (pass === 3 && S14.low) break;
+      var k = pass === 0 ? r + 0.6 : pass === 1 ? r : pass === 2 ? r * 0.72 : r * 0.36;
+      ctx.fillStyle = pass === 0 ? C.ink : pass === 1 ? C.dark : pass === 2 ? C.mid : C.hi; ctx.beginPath();
+      for (i = 0; i < 6; i++) { var an = rot + i * 1.0472 + 0.5236, px = x + Math.cos(an) * k - (pass === 3 ? r * 0.2 : 0), py = y + Math.sin(an) * k - (pass === 3 ? r * 0.25 : 0); if (!i) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function s14Aegis(ctx, L, T) {
+    var r = T.r, C = EL.thunder, G = EL.gold, F = T.fin, low = S14.low, i, front = L === 'front';
+    var sx = Math.max(T.ox + 4, T.bx1 + 9), sy = T.chy - 3, hr = 4.4;
+    if (!front) {
+      if (r > 0) { cracks14(ctx, sx, GROUND, 24 * EASE.out(seg(r, 0, 90)), 8, T.seed, G, 0.8 * F, 0.9 * F * (1 - seg(r, 200, 450))); }
+      if (r > 0) { var dk = EASE.out(seg(r, 0, 150)), da = F * (1 - seg(r, 150, 420)); pArc(sx - 2, GROUND, 30 * dk, 30 * dk, -3.1, -0.04, 0.95, low ? 20 : 36, 0, 0, 0); rib(ctx, 1.6, 0.5, 0.2, C, da, 1 | 4); }
+      if (r < 0) sigil14(ctx, sx, GROUND, 6 + 8 * T.A, 0.3, T.A * 2, G, T.A, 6);
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9);
+    if (r < 40) {   // assemble
+      var ak = 1 - seg(r, 0, 40);
+      for (i = 0; i < 7; i++) {
+        var gi = clamp01((T.A - i * 0.08) * 2.2), hx = sx + HEXO[i * 2] * hr * 1.55 * 0.62, hy = sy + HEXO[i * 2 + 1] * hr * 1.55;
+        hex14(ctx, hx, hy, hr * EASE.out(gi), 0, G, ak * gi * F);
+      }
+      if (T.A > 0.4) for (i = 1; i < 7; i++) if (hh(i, (T.t / 45) | 0) > 0.5) bolt14(ctx, sx, sy, sx + HEXO[i * 2] * hr * 0.96, sy + HEXO[i * 2 + 1] * hr * 1.55, 4, 0.9, 0.35, T.seed + i + ((T.t / 45) | 0), C, ak * T.A, 0);
+    }
+    if (r >= 0) {
+      var ek = EASE.out(seg(r, 0, 260));
+      for (i = 0; i < 7; i++) {   // the plates blow out as spinning shards
+        var dx = HEXO[i * 2], dy = HEXO[i * 2 + 1] - (i ? 0 : 0.3), dl = Math.sqrt(dx * dx + dy * dy) || 1, d = 34 * ek;
+        hex14(ctx, sx + dx / dl * d + dx * hr * 0.96, sy + dy / dl * d * 0.8 + dy * hr * 1.55 + 40 * ek * ek * 0.3, hr * (1 - 0.6 * ek), r * 0.02 * (i & 1 ? 1 : -1), G, F * (1 - seg(r, 120, 300)));
+      }
+      for (i = 0; i < (low ? 4 : 8); i++) { var ba = i * 6.2832 / (low ? 4 : 8) + 0.2, bk = env14(r, 0, 15, 90, 150); if (bk > 0.02) bolt14(ctx, sx, sy, sx + Math.cos(ba) * 30, sy + Math.sin(ba) * 24, 7, 2, 1, T.seed + i * 7 + ((r / 35) | 0), C, F * bk, 2); }
+      flash14(ctx, sx, sy, 14, seg(r, 0, 120), C, T.seed);
+      inkRing(ctx, sx, sy, 6 + 30 * ek, 6 + 26 * ek, 0, 1.8 * (1 - ek) + 0.3, C, F * (1 - seg(r, 60, 240)));
+      fling14(ctx, sx, sy, 14, r, 420, T.seed + 2, -3.14, 3.14, 40, 110, 120, 1, G, F, 0);
+      embers14(ctx, sx, sy + 10, 16, r - 100, 460, T.seed + 3, G, F, 40, 30, 0.8);
+    }
+  }
+  // ---------------------------------------------------------------- v14 skills: MAGE (water / mist / moon)
+  // Arcane Bloom (water): a water sigil turns under the target, then a geyser of twisting wave ribbons erupts with a foam crest
+  // while seven wave petals unfurl around it like a lotus, each ending in a foam curl; spray beads fly, ripples and mist linger.
+  function s14Bloom(ctx, L, T) {
+    var r = T.r, C = EL.water, W = EL.foam, F = T.fin, low = S14.low, i, bx = T.ox, front = L === 'front';
+    var gk = EASE.out(seg(r, 0, 150)), fall = seg(r, 230, 420), top = GROUND - 56 * gk * (1 - fall * 0.85);
+    if (!front) {
+      sigil14(ctx, bx, GROUND, 8 + 12 * EASE.out(T.A), 0.3, T.t * 0.004, C, F * (r < 0 ? T.A : 1 - seg(r, 120, 320)), 8);
+      if (r > 0) for (i = 0; i < 3; i++) { var rk = seg(r, i * 70, i * 70 + 300); inkRing(ctx, bx, GROUND, 6 + 30 * rk, 1.6 + 7 * rk, 0, 0.8, C, F * (1 - rk) * 0.9); }
+      if (r > 0 && gk > 0.05) { pLine(bx, GROUND, bx, top, low ? 16 : 30, 3.6, 11, T.t * 0.03 + 2, 1, 0, 1); rib(ctx, 4.6, 0.3, 0.15, C, F, 4); }
+      for (i = 0; i < 7; i += 2) wavePetal(ctx, bx, i, r, F, C, W, low);
+      if (r > 200 && !low) for (i = 0; i < 4; i++) cloud14(ctx, bx + (i - 1.5) * 8, GROUND - 2 - seg(r, 200, 560) * 6, 3 + 2 * seg(r, 200, 400), EL.mist, 0.75 * F * (1 - seg(r, 400, 590)), T.seed + i * 7, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 12); for (i = 0; i < (low ? 3 : 6); i++) { var oa = T.t * 0.01 + i * 1.047; bead14(ctx, T.tx + Math.cos(oa) * 6 * (1 - T.A * 0.5), T.ty + Math.sin(oa) * 3.5, 0.9, C, T.A); } }
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, 0.3);
+    if (r > 0 && gk > 0.05) {
+      pLine(bx, GROUND, bx, top, low ? 16 : 30, 3.6, 11, T.t * 0.03, 1, 0, 1); rib(ctx, 3.4, 0.35, 0.18, C, F, 1 | 8);
+      if (!low) { pLine(bx + 1, GROUND, bx + 1, top + 3, 24, 2.4, 15, T.t * 0.03 + 1.5, 1, 0, 1); rib(ctx, 1.6, 0.4, 0.2, W, F, 16); }
+      curl14(ctx, bx - 3, top + 1, 3.6, T.t * 0.015 + 3, 1.3, 1.3, W, F * (1 - fall), -1); curl14(ctx, bx + 3.5, top + 2, 3, T.t * 0.015, 1.3, 1.1, W, F * (1 - fall), 1);
+      flash14(ctx, bx, top, 9, seg(r, 60, 170), C, T.seed);
+    }
+    for (i = 1; i < 7; i += 2) wavePetal(ctx, bx, i, r, F, C, W, low);
+    if (r > 40) { fling14(ctx, bx, top, 16, r - 40, 520, T.seed + 1, -2.9, -0.25, 30, 90, 160, 1.6, C, F, 1); fling14(ctx, bx, GROUND - 4, 10, r - 60, 420, T.seed + 2, -2.8, -0.35, 25, 60, 140, 1.2, W, F, 1); }
+  }
+  function wavePetal(ctx, bx, i, r, F, C, W, low) {
+    if (low && (i % 2)) return;
+    var t0 = 20 + i * 18, k = EASE.out(seg(r, t0, t0 + 130)); if (k <= 0.02) return;
+    var side = i & 1 ? 1 : -1, spr = 0.4 + (i >> 1) * 0.25, h = 18 + 6 * hh(i, 4), ex = bx + side * (8 + spr * 12), ey = GROUND - h * (1 - spr * 0.5);
+    var dk = 1 - seg(r, 300, 470);
+    pQuad(bx + side * 1.5, GROUND, bx + side * (2 + spr * 3), GROUND - h, ex, ey, low ? 14 : 24, 0, k, 0, 0, 0);
+    rib(ctx, 2.6, 0.35, 0.2, C, F * dk, side < 0 ? 2 : 0);
+    if (k > 0.8) { var q = qpt(bx + side * 1.5, GROUND, bx + side * (2 + spr * 3), GROUND - h, ex, ey, 1); curl14(ctx, q.x + side * 1.5, q.y + 1.5, 2.2, r * 0.01 + (side > 0 ? 3.14 : 0), 1.2, 0.9, W, F * dk * (k - 0.8) * 5, side); }
+  }
+  // Acorn Meteor (moon fire): a rune target, a cracked rock trailing violet fire scrolls and debris, then a crater with a lava glow,
+  // a fire ring of tongues, flying rocks, shock rings and smoke.
+  function s14Meteor(ctx, L, T) {
+    var r = T.r, C = EL.moonF, Lv = EL.lava, F = T.fin, low = S14.low, i, tx = T.ox, front = L === 'front', fallMs = 160;
+    var k = clamp01(r / fallMs), e = k * k, sx0 = tx - 28, sy0 = -72, mx = sx0 + (tx - sx0) * e, my = sy0 + (GROUND - 4 - sy0) * e, ia = r - fallMs;
+    if (!front) {
+      sigil14(ctx, tx, GROUND, 10 + 10 * EASE.out(seg(T.t, 0, T.c + 60)), 0.3, -T.t * 0.004, EL.moon, F * (1 - seg(ia, 0, 60)), 6);
+      if (ia > 0) {
+        var ck = EASE.out(seg(ia, 0, 60)), ca = F;
+        decal14(ctx, tx, GROUND, 20 * ck, '#120608', 0.8 * ca, 11);
+        lit(ctx); softDot(ctx, tx, GROUND, 13 * ck, Lv.mid, 0.6 * ca * (0.8 + 0.2 * Math.sin(T.t * 0.03))); unlit(ctx);
+        ga(ctx, ca); ctx.fillStyle = Lv.dark; ctx.beginPath(); ctx.ellipse(tx, GROUND, 13 * ck, 3.2 * ck, 0, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = Lv.mid; ctx.beginPath(); ctx.ellipse(tx, GROUND - 0.3, 9 * ck, 2.1 * ck, 0, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = Lv.hi; ctx.beginPath(); ctx.ellipse(tx - 1, GROUND - 0.5, 4.5 * ck, 1 * ck, 0, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1;
+        cracks14(ctx, tx, GROUND, 26 * ck, 9, T.seed, Lv, 0.8 * ca, 0.9 * ca);
+        for (i = 0; i < (low ? 4 : 9); i++) { var ra = i * 0.698 + 0.2; if (Math.sin(ra) > 0) continue; rock14(ctx, tx + Math.cos(ra) * 15 * ck, GROUND + Math.sin(ra) * 3.6 * ck, 1.6 + hh(i, 3), i, T.seed + i, EL.rock, ca, null); }
+        if (!low) for (i = 0; i < 4; i++) cloud14(ctx, tx + (i - 1.5) * 9, GROUND - 6 - seg(ia, 60, 400) * 14, 4 + 3 * seg(ia, 40, 300), EL.smoke, 0.8 * F * (1 - seg(ia, 250, 440)), T.seed + i * 3, 6);
+      }
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, EL.moon, T.seed, 10, 12); lit(ctx); softDot(ctx, sx0, sy0, 10 * T.A, C.mid, 0.6 * T.A); unlit(ctx); }
+    release14(ctx, T.cx, T.cy, r, EL.moon, T.seed + 1, -1.2);
+    if (r >= 0 && k < 1) {
+      var ang = Math.atan2(GROUND - 4 - sy0, tx - sx0), bx = -Math.cos(ang), by = -Math.sin(ang);
+      for (i = 0; i < (low ? 2 : 3); i++) {   // fire-scroll tail
+        var tl = 34 + i * 10;
+        pLine(mx + bx * tl, my + by * tl, mx, my, low ? 14 : 26, 2.6 + i, 9 + i * 3, T.t * 0.03 + i * 2, 1, 0, 1); rib(ctx, 6 - i * 1.6, 0.85, 0.2, i === 1 ? EL.moon : C, F * (1 - i * 0.15), i === 0 ? 1 | 8 : 0);
+      }
+      for (i = 0; i < (low ? 3 : 7); i++) { var tt = 6 + i * 4.5; tongue(ctx, mx + bx * tt + (hh(i, 2) - 0.5) * 6, my + by * tt + (hh(i, 3) - 0.5) * 6, ang + 3.14 + (hh(i, 4) - 0.5) * 0.6, 5 + 3 * hh(i, 5), 1.3, C, F, (hh(i, 6) - 0.5) * 1.5); }
+      for (i = 0; i < (low ? 3 : 8); i++) { var dd = 8 + 30 * hh(i, 7) + ((r * 0.05 + i * 3) % 6); rock14(ctx, mx + bx * dd + (hh(i, 8) - 0.5) * 9, my + by * dd + (hh(i, 9) - 0.5) * 9, 0.7 + 0.8 * hh(i, 10), r * 0.02 + i, T.seed + i, EL.rock, F, i & 1 ? Lv.hi : null); }
+      speed14(ctx, mx, my, 10, 46, low ? 5 : 11, ang + 3.14, 0.5, C.ink, 0.5, T.seed + 3, 0.8);
+      lit(ctx); softDot(ctx, mx, my, 14, C.mid, 0.55); unlit(ctx);
+      rock14(ctx, mx, my, 7.5, r * 0.012, T.seed + 99, EL.rock, 1, Lv.hi);
+      if (!low) { curl14(ctx, mx + bx * 6 - by * 6, my + by * 6 + bx * 6, 2.6, T.t * 0.02, 1.2, 1, C, F, 1); curl14(ctx, mx + bx * 8 + by * 6, my + by * 8 - bx * 6, 2.2, T.t * 0.02 + 2, 1.2, 0.9, EL.moon, F, -1); }
+    }
+    if (ia >= 0) {
+      flash14(ctx, tx, GROUND - 5, 18, seg(ia, 0, 120), Lv, T.seed);
+      if (ia < 120) speed14(ctx, tx, GROUND - 5, 10, 46, low ? 8 : 18, -1.57, 3.6, C.ink, 0.6 * (1 - seg(ia, 30, 120)), T.seed + 7, 1);
+      var fk = env14(ia, 0, 40, 160, 300);
+      for (i = 0; i < (low ? 4 : 8); i++) { var fa = -1.57 + (i / ((low ? 4 : 8) - 1) - 0.5) * 2; tongue(ctx, tx + (i - 3.5) * 2.6, GROUND, fa, (9 + 11 * hh(i, 12)) * fk, 1.15 * fk + 0.15, i & 1 ? Lv : C, F * fk, (hh(i, 13) - 0.5) * 1.6); }
+      inkRing(ctx, tx, GROUND, 6 + 44 * EASE.out(seg(ia, 0, 170)), 2 + 10 * EASE.out(seg(ia, 0, 170)), 0, 2.2 * (1 - seg(ia, 0, 170)) + 0.3, Lv, F * (1 - seg(ia, 60, 200)));
+      fling14(ctx, tx, GROUND - 3, 14, ia, 480, T.seed + 2, -2.8, -0.35, 50, 130, 280, 1.5, EL.rock, F, 2);
+      embers14(ctx, tx, GROUND - 4, 22, ia, 420, T.seed + 4, Lv, F, 34, 34, 1);
+    }
+  }
+  // Leaf Spirit Barrage (mist): five little mist spirits with faces gather round the staff, then dart out on curving paths, each
+  // trailing a mist ribbon, and pop into cel mist puffs with spirit sparks; tiny wisps float up afterwards.
+  var WP = { x: 0, y: 0, a: 0 };
+  function wispAt(T, i, rr) {   // spirit i at release time rr (ms) -> WP
+    var ox = T.cx - 3, oy = T.cy + 1, oa = i * 1.2566 + T.t * 0.009, orx = ox + Math.cos(oa) * 8, ory = oy + Math.sin(oa) * 5;
+    var t0 = i * 24, k = clamp01((rr - t0) / 170);
+    if (k <= 0) { WP.x = orx; WP.y = ory; WP.a = oa + 1.57; return 0; }
+    var e = EASE.io(k), txx = T.ox + 4 + i * 6, tyy = GROUND - 4 - (i % 3) * 8, cxx = (orx + txx) * 0.5 + (i & 1 ? 6 : -2), cyy = Math.min(ory, tyy) - 18 - i * 3;
+    var m = 1 - e; WP.x = m * m * orx + 2 * m * e * cxx + e * e * txx; WP.y = m * m * ory + 2 * m * e * cyy + e * e * tyy;
+    WP.a = Math.atan2(2 * m * (cyy - ory) + 2 * e * (tyy - cyy), 2 * m * (cxx - orx) + 2 * e * (txx - cxx));
+    return k;
+  }
+  function s14Spirits(ctx, L, T) {
+    var r = T.r, C = EL.mist, F = T.fin, low = S14.low, i, j, front = L === 'front', n = low ? 3 : 5;
+    if (!front) {
+      if (r > 120) for (i = 0; i < n; i++) { var tx = T.ox + 4 + i * 6; decal14(ctx, tx, GROUND, 4, '#8a96b8', 0.35 * F * (1 - seg(r, 300, 560)), i); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, EL.moon, T.seed, 8, 10);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, -0.6);
+    for (i = 0; i < n; i++) {
+      var app = clamp01((T.A - i * 0.12) * 2.5), k = wispAt(T, i, r), hx = WP.x, hy = WP.y, ha = WP.a;
+      if (k >= 1) {   // burst
+        var bt = r - (i * 24 + 170), bk = seg(bt, 0, 220);
+        if (bt < 0) continue;
+        cloud14(ctx, hx, hy - bk * 4, 2.5 + 4 * EASE.out(bk), C, F * (1 - seg(bt, 120, 300)), T.seed + i * 9, 5);
+        flash14(ctx, hx, hy, 6, seg(bt, 0, 110), EL.moon, T.seed + i);
+        fling14(ctx, hx, hy, 8, bt, 360, T.seed + i * 5, -3.1, 0, 20, 60, 30, 0.8, EL.moon, F, 0);
+        if (!low) for (j = 0; j < 2; j++) wisp14(ctx, hx + (j - 0.5) * 6 + Math.sin(bt * 0.01 + j) * 2, hy - 4 - bt * 0.04, 0.8, -1.57, C, F * (1 - seg(bt, 150, 380)) * seg(bt, 60, 120), false);
+        continue;
+      }
+      // mist trail: the path a moment ago
+      var tn = low ? 8 : 16;
+      if (k > 0) {
+        for (j = 0; j < tn; j++) { wispAt(T, i, r - (tn - 1 - j) * 9); SX[j] = WP.x; SY[j] = WP.y; } SN = tn;
+        rib(ctx, 1.4, 0.85, 0.3, C, F, 8);
+      } else if (app > 0.05) { pArc(T.cx - 3, T.cy + 1, 8, 8, i * 1.2566 + T.t * 0.009 - 1.4, i * 1.2566 + T.t * 0.009, 0.62, 12, 0, 0, 0); rib(ctx, 1.2, 0.9, 0.2, C, app * F, 16); }
+      wispAt(T, i, r);
+      wisp14(ctx, WP.x, WP.y, 2.3 * (k > 0 ? 1 : app), WP.a, C, F * (k > 0 ? 1 : app), k > 0.85);
+    }
+  }
+  // Frostleaf Bloom (ice): a frost sigil and snowflake charge, then clusters of faceted crystals erupt along the ground in sequence,
+  // a frost patch spreads under them, the last cluster flashes, then everything shatters into shards, snow and mist.
+  function s14Frost(ctx, L, T) {
+    var r = T.r, C = EL.ice, F = T.fin, low = S14.low, i, j, front = L === 'front', x0 = T.ox - 12, shat = seg(r, 250, 300);
+    if (!front) {
+      sigil14(ctx, T.ox, GROUND, 8 + 10 * T.A, 0.3, T.t * 0.003, C, F * (r < 0 ? T.A : 1 - seg(r, 80, 260)), 6);
+      if (r > 0) { var pk = EASE.out(seg(r, 0, 160)); decal14(ctx, x0 + 18 * pk, GROUND, 4 + 20 * pk, '#d8f2ff', 0.6 * F, 9); decal14(ctx, x0 + 18 * pk, GROUND, 2 + 14 * pk, '#9fd6f5', 0.6 * F, 10); cracks14(ctx, x0 + 22, GROUND, 18 * pk, 6, T.seed, C, 0.5 * F, 0.8 * F); }
+      if (r > 220 && !low) for (i = 0; i < 4; i++) cloud14(ctx, x0 + 6 + i * 9, GROUND - 4 - seg(r, 220, 560) * 6, 3 + 3 * seg(r, 220, 400), EL.mist, 0.7 * F * (1 - seg(r, 420, 590)), T.seed + i, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 11); for (i = 0; i < 6; i++) { var sa = i * 1.047 + T.t * 0.004; ctx.strokeStyle = C.ink; ctx.lineWidth = 0.8; ga(ctx, T.A); ln14(ctx, T.tx, T.ty, T.tx + Math.cos(sa) * 5 * T.A, T.ty + Math.sin(sa) * 5 * T.A); ctx.strokeStyle = C.hi; ctx.lineWidth = 0.35; ln14(ctx, T.tx, T.ty, T.tx + Math.cos(sa) * 5 * T.A, T.ty + Math.sin(sa) * 5 * T.A); } ctx.globalAlpha = 1; }
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, 0.4);
+    if (r >= 0 && shat < 1) {
+      for (j = 0; j < 4; j++) {
+        var t0 = j * 38, gk = EASE.out(seg(r, t0, t0 + 70)), cx = x0 + 6 + j * 8.5, nc = low ? 2 : 3 + (j >> 1), sz = 0.7 + j * 0.28;
+        for (i = 0; i < nc; i++) { var ang = -1.57 + (i - (nc - 1) / 2) * 0.42 + (hh(i, j) - 0.5) * 0.3, h = (8 + 9 * hh(i + 4, j)) * sz * gk; crystal14(ctx, cx + (i - (nc - 1) / 2) * 2.2, GROUND + 0.5, h * (1 - shat), (1.8 + hh(i, j + 9)) * sz, ang, C, F * (1 - shat)); }
+        if (gk > 0 && gk < 1 && !low) fling14(ctx, cx, GROUND - 2, 4, r - t0, 260, T.seed + j, -2.6, -0.5, 20, 50, 80, 0.6, C, F, 0);
+      }
+      var gl = seg(r, 160, 250); if (gl > 0 && !low) for (i = 0; i < 5; i++) star14(ctx, x0 + 8 + i * 6 + hh(i, 1) * 4, GROUND - 6 - hh(i, 2) * 12, 2.4 * (1 - Math.abs(gl * 5 - i) / 2.5), 0.4, C.core, F);
+    }
+    if (r > 140) flash14(ctx, x0 + 32, GROUND - 10, 11, seg(r, 140, 250), C, T.seed);
+    if (r > 250) { flash14(ctx, x0 + 18, GROUND - 8, 9, seg(r, 250, 340), C, T.seed + 3); fling14(ctx, x0 + 20, GROUND - 8, 22, r - 250, 330, T.seed + 5, -3.0, -0.1, 40, 110, 150, 1.4, C, F, 0); }
+    if (r > 0) embers14(ctx, x0 + 18, GROUND - 2, 16, r, 520, T.seed + 9, C, F, 40, -12, 0.6);
+  }
+  // Gravity Vortex (moon): an ink core with a violet rim and three spiral arms of moon brush strokes studded with little crescent
+  // blades drag leaves and rocks inward, implode, then blow out a ring of spinning crescents.
+  function s14Vortex(ctx, L, T) {
+    var r = T.r, C = EL.moon, F = T.fin, low = S14.low, i, j, front = L === 'front', vx = T.ox, vy = -18, ex = seg(r, 185, 240), spinA = T.t * 0.012;
+    var form = EASE.out(seg(r, -40, 120)), imp = seg(r, 150, 185);
+    if (!front) {
+      sigil14(ctx, vx, GROUND, 8 + 12 * T.A, 0.3, -T.t * 0.004, C, F * (r < 0 ? T.A : 1 - seg(r, 200, 320)), 7);
+      if (r > 185) { decal14(ctx, vx, GROUND, 18, '#1a0a2a', 0.45 * F, 4); inkRing(ctx, vx, GROUND, 22 * EASE.out(ex), 5 * EASE.out(ex), 0, 1, C, F * (1 - seg(r, 260, 440))); }
+      if (form > 0 && ex < 1) { lit(ctx); softDot(ctx, vx, vy, 26 * form, C.dark, 0.6 * (1 - ex)); unlit(ctx); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 12);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, 0);
+    if (form > 0 && ex < 1) {
+      var sc = form * (1 - imp * 0.6) * (1 - ex);
+      for (j = 0; j < 3; j++) {
+        var a0 = spinA * -1 + j * 2.094;
+        pArc(vx, vy, 27 * sc, 3 * sc, a0, a0 + 3.6, 0.72, low ? 18 : 32, 0, 0, 0); rib(ctx, 3.4 * sc + 0.3, 0.55, 0.22, C, F, (j === 0 ? 1 : 0) | 8);
+        if (!low) for (i = 1; i < 4; i++) { var aa = a0 + i * 0.9, rr = 27 * sc * (1 - i * 0.22); moon14(ctx, vx + Math.cos(aa) * rr, vy + Math.sin(aa) * rr * 0.72, 1.6 * sc + 0.3, aa + 1.57, C, F); }
+      }
+      for (i = 0; i < (low ? 6 : 14); i++) {   // debris pulled in
+        var k = (hh(i, 3) + r * 0.0035) % 1, pr = 34 * (1 - EASE.in(k)) * sc + 2, pa = hh(i, 4) * 6.28 - k * 5 - spinA, px = vx + Math.cos(pa) * pr, py = vy + Math.sin(pa) * pr * 0.72;
+        if (i % 3 === 0) rock14(ctx, px, py, 0.9, pa, T.seed + i, EL.rock, F * (1 - k * 0.5), null); else leaf14(ctx, px, py, 1.4, pa + 1.57, i & 1 ? EL.leaf : EL.maple, F * (1 - k * 0.5));
+      }
+      var cr = (5 - 3 * imp) * form;
+      ga(ctx, F); ctx.fillStyle = C.mid; ctx.beginPath(); ctx.arc(vx, vy, cr + 1.1, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(vx, vy, cr, 0, 6.2832); ctx.fill();
+      if (!low) { ctx.strokeStyle = C.hi; ctx.lineWidth = 0.4; ctx.beginPath(); ctx.arc(vx, vy, cr + 0.5, spinA, spinA + 2); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+    if (r > 180) {
+      flash14(ctx, vx, vy, 14, seg(r, 180, 280), C, T.seed);
+      var ok = EASE.out(seg(r, 185, 330));
+      for (i = 0; i < (low ? 6 : 12); i++) { var ma = i * 6.2832 / (low ? 6 : 12) + 0.2, md = 6 + 26 * ok; moon14(ctx, vx + Math.cos(ma) * md, vy + Math.sin(ma) * md * 0.8, 2.6 * (1 - ok * 0.5), ma + r * 0.02, C, F * (1 - seg(r, 300, 440))); }
+      inkRing(ctx, vx, vy, 4 + 34 * ok, 4 + 27 * ok, 0, 2 * (1 - ok) + 0.3, C, F * (1 - seg(r, 240, 380)));
+      speed14(ctx, vx, vy, 6, 44, low ? 8 : 16, 0, 6.28, C.ink, 0.5 * (1 - seg(r, 190, 290)), T.seed + 4, 0.9);
+      embers14(ctx, vx, vy + 8, 18, r - 190, 360, T.seed + 6, C, F, 50, 20, 0.8);
+    }
+  }
+  // ---------------------------------------------------------------- v14 skills: ARCHER (wind / flower)
+  // Piercing Gale (wind): no beam. Three arrows fan out, each wrapped in a spiralling wind drill of gust ribbons with ring pulses
+  // along its path and leaves caught in the draft; at the end of the run the air tears open in a jagged crescent shockwave.
+  function s14Gale(ctx, L, T) {
+    var r = T.r, C = EL.wind, F = T.fin, low = S14.low, i, j, front = L === 'front', mx = T.cx, my = T.cy, D = 36;
+    var fk = EASE.out(seg(r, 0, 130)), dis = seg(r, 200, 420);
+    if (!front) {
+      if (r > 0) for (j = 0; j < 3; j++) for (i = 1; i <= 3; i++) { var s = i / 4, pk = seg(r, s * 130, s * 130 + 200), an = (j - 1) * 0.12; if (pk > 0 && pk < 1) inkRing(ctx, mx + Math.cos(an) * D * s, my + Math.sin(an) * D * s, 1 + 1.5 * pk, 3.5 + 4 * pk, an, 0.6, C, F * (1 - pk) * (j === 1 ? 1 : 0.6)); }
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 13); for (i = 0; i < (low ? 1 : 3); i++) curl14(ctx, T.tx - 5 + i * 2, T.ty - 4 + i * 4, 3 * (1 - T.A * 0.5), T.t * 0.02 + i * 2, 1.2, 0.8, C, T.A * 0.9, 1); }
+    if (r >= 0) {
+      release14(ctx, mx, my, r, C, T.seed + 1, 0);
+      for (j = 0; j < 3; j++) {
+        if (low && j !== 1) continue;
+        var an = (j - 1) * 0.12, ex = mx + Math.cos(an) * D * fk, ey = my + Math.sin(an) * D * fk, s0 = dis;
+        var sl = Math.max(s0, 1 - 20 / Math.max(20, D * fk));   // a short drill sleeve wrapped round the arrow, not a beam
+        for (i = 0; i < (j === 1 ? 2 : 1); i++) {
+          pLine(mx, my, ex, ey, low ? 12 : 22, 2.4 + (j === 1 ? 0.8 : 0), 30, T.t * 0.04 + i * 3.14 + j, 3, sl, 1);
+          rib(ctx, j === 1 ? 1.25 : 0.95, 0.75, 0.25, i ? EL.leaf : C, F * (1 - dis), (i === 0 ? 8 : 0) | (i & 1 ? 2 : 0));
+        }
+        if (!low) for (i = 1; i <= 3; i++) { var cs = i * 0.22; if (cs < fk * 0.9) curl14(ctx, mx + Math.cos(an) * D * cs, my + Math.sin(an) * D * cs + (i & 1 ? -2.5 : 2.5), 1.6, T.t * 0.02 + i + j, 1.1, 0.55, C, F * (1 - dis) * (1 - seg(r, 60 + i * 30, 260 + i * 30)), i & 1 ? 1 : -1); }
+        if (fk < 1) arrow14(ctx, ex, ey, an, 9, C, F, 1.5);
+        else if (r < 250) arrow14(ctx, ex + (r - 130) * 0.02, ey, an, 9, C, F * (1 - seg(r, 130, 250)), 1.5);
+      }
+      for (i = 0; i < (low ? 3 : 7); i++) { var lk = clamp01(fk - hh(i, 2) * 0.3), la = T.t * 0.02 + i * 0.9, ld = D * lk; leaf14(ctx, mx + ld + Math.cos(la) * 3, my + Math.sin(la) * 3.2 + ld * 0.02, 1.5, la * 1.6, EL.leaf, F * (1 - dis) * lk); }
+      if (r < 120) speed14(ctx, mx + D * fk, my, 3, 30, low ? 4 : 10, 3.14, 0.4, C.ink, 0.5, T.seed, 0.6);
+    }
+    if (r > 110) {   // the air tears
+      var tx = mx + D + 2, tk = EASE.out(seg(r, 110, 200)), ta = F * (1 - seg(r, 230, 400));
+      pArc(tx - 6, my, 9 + 4 * tk, 10 + 5 * tk, -1.2 * tk - 0.1, 1.2 * tk + 0.1, 1, low ? 12 : 22, 0.9, 13, 0); rib(ctx, 2.8, 0.5, 0.35, C, ta, 1 | 8);
+      if (!low) { pArc(tx - 10, my, 9 + 8 * tk, 10 + 9 * tk, -1 * tk - 0.1, 1 * tk + 0.1, 1, 18, 0.7, 11, 2); rib(ctx, 1.4, 0.5, 0.35, EL.leaf, ta, 16); }
+      flash14(ctx, tx, my, 10, seg(r, 110, 210), C, T.seed);
+      speed14(ctx, tx, my, 4, 28, low ? 6 : 14, 0, 6.28, C.ink, 0.5 * (1 - seg(r, 120, 220)), T.seed + 2, 0.7);
+      fling14(ctx, tx, my, 10, r - 110, 460, T.seed + 3, -2.4, 1.2, 20, 70, 40, 1.4, EL.leaf, F, 4);
+      if (!low) for (i = 0; i < 3; i++) curl14(ctx, mx + 12 + i * 12, my - 5 + (i & 1) * 9, 2.4, T.t * 0.01 + i, 1.1, 0.8, C, F * env14(r, 150, 220, 300, 460), i & 1 ? 1 : -1);
+    }
+  }
+  // Autumn Arrow Rain (flower): a skyward shot trailing petals, a flower mandala marks the zone, then dozens of fletched arrows fall
+  // in waves; each one stabs the ground with an ink burst and pops petals, which drift down and settle.
+  function s14Rain(ctx, L, T) {
+    var r = T.r, C = EL.flower, F = T.fin, low = S14.low, i, front = L === 'front', X = T.ox, N = low ? 10 : 24;
+    if (!front) {
+      var mk = r < 0 ? T.A : 1 - seg(r, 220, 420);
+      sigil14(ctx, X, GROUND, 8 + 12 * EASE.out(clamp01(T.t / (T.c + 80))), 0.3, T.t * 0.003, C, F * mk, 8);
+      if (!low) for (i = 0; i < 8; i++) { var pa = i * 0.785 + T.t * 0.003; petal14(ctx, X + Math.cos(pa) * 14, GROUND + Math.sin(pa) * 4, 2.2, pa, C, F * mk * 0.8); }
+      if (r > 60) for (i = 0; i < (low ? 4 : 10); i++) { var lt = 80 + 200 * hh(i, 5); if (r < lt) continue; petal14(ctx, X + (hh(i, 6) - 0.5) * 38, GROUND + (hh(i, 7) - 0.5) * 4, 1.1, hh(i, 8) * 6, C, F * 0.85); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 11);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, -1.5);
+    if (r < 90) {   // skyward shot
+      var sk = clamp01((r + 40) / 110), ay = T.cy - 110 * EASE.in(sk), ax = T.cx + 8 * sk;
+      if (sk > 0) { pLine(T.cx, T.cy, ax, ay, 18, 1.2, 14, T.t * 0.03, 1, 0, 1); rib(ctx, 1.2, 0.9, 0.2, C, F, 8); arrow14(ctx, ax, ay, -1.5, 8, C, F); }
+      fling14(ctx, T.cx, T.cy - 6, 8, r + 40, 300, T.seed + 1, -2.0, -1.1, 20, 70, 60, 1.3, C, F, 3);
+    }
+    for (i = 0; i < N; i++) {
+      var tl = 80 + 200 * hh(i, 5), lx = X + (hh(i, 6) - 0.5) * 38, ly = GROUND + (hh(i, 7) - 0.5) * 4, ft = r - (tl - 90);
+      if (ft < 0) continue;
+      var aa = 1.36 + (hh(i, 9) - 0.5) * 0.25;
+      if (ft < 90) {
+        var k = ft / 90, sx = lx - Math.cos(aa) * 95 * (1 - k), sy = ly - Math.sin(aa) * 95 * (1 - k);
+        if (!low) { ga(ctx, 0.7 * F); ctx.strokeStyle = C.mid; ctx.lineWidth = 0.6; ln14(ctx, sx - Math.cos(aa) * 14, sy - Math.sin(aa) * 14, sx - Math.cos(aa) * 8, sy - Math.sin(aa) * 8); }
+        arrow14(ctx, sx, sy, aa, 8, C, F, 1.25);
+      } else {
+        var st = ft - 90; arrow14(ctx, lx + Math.cos(aa) * 1.5, ly + Math.sin(aa) * 1.5, aa, 5.5, C, F * (1 - seg(r, 400, 560)));
+        if (st < 90) { spikes14(ctx, lx, ly, 3.2 * (1 - st / 90) + 0.6, 6, i, C.ink, F * (1 - st / 90)); spikes14(ctx, lx, ly, 2.2 * (1 - st / 90) + 0.4, 6, i, C.mid, F * (1 - st / 90)); }
+        if (i % (low ? 4 : 2) === 0) fling14(ctx, lx, ly, 2, st, 420, T.seed + i, -2.6, -0.5, 15, 40, 40, 1.1, C, F, 3);
+      }
+    }
+    if (r > 120) embers14(ctx, X, -40, low ? 6 : 14, r - 120, 500, T.seed + 7, C, F, 44, -36, 0.9);
+  }
+  // Spirit Piercer (wind): converging wind curls charge an orb at the bow, then a tornado lance: four helix gust ribbons that widen
+  // into a drill, stacked ring pulses running along it, leaves sucked in, a hard arrowhead of light and a tearing shockwave.
+  function s14Pierce(ctx, L, T) {
+    var r = T.r, C = EL.wind, F = T.fin, low = S14.low, i, front = L === 'front', mx = T.cx, my = T.cy, D = 48;
+    var gk = EASE.out(seg(r, 0, 90)), s0 = seg(r, 190, 380), ex = mx + D * gk;
+    if (!front) {
+      if (r >= 0 && s0 < 1) { pLine(mx, my, ex, my, low ? 18 : 34, 5, 16, T.t * 0.03 + 1.6, 2, s0, 1); rib(ctx, 2, 0.6, 0.2, C, F * 0.8, 2); }
+      if (r < 0) sigil14(ctx, T.tx + 1, T.ty, 6 + 4 * T.A, 2.2, T.t * 0.01, C, T.A * 0.9, 6);
+      return;
+    }
+    if (r < 0) {
+      charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 12, 16);
+      for (i = 0; i < (low ? 2 : 4); i++) { var ca = i * 1.57 + T.t * 0.012, cr = 10 * (1 - T.A) + 3; curl14(ctx, T.tx + Math.cos(ca) * cr, T.ty + Math.sin(ca) * cr, 2.2, ca + 3.14, 1.1, 0.8, C, T.A, 1); }
+      lit(ctx); softDot(ctx, T.tx, T.ty, 4 + 6 * T.A, C.hi, 0.8 * T.A); unlit(ctx);
+    }
+    release14(ctx, mx, my, r, C, T.seed + 1, 0);
+    if (r >= 0 && s0 < 1) {
+      for (i = 0; i < (low ? 2 : 4); i++) { pLine(mx, my, ex, my, low ? 18 : 34, 6.5, 13, T.t * 0.03 + i * 1.57, 3, s0, 1); rib(ctx, 1.5, 0.7, 0.3, i & 1 ? EL.leaf : C, F, (i === 0 ? 1 | 8 : 0) | (i & 1 ? 2 : 0)); }
+      if (!low) for (i = 0; i < 6; i++) { var gs = (hh(i, 9) + r * 0.005) % 1, gx = mx + D * gk * (s0 + (1 - s0) * gs), gy = my + (hh(i, 10) - 0.5) * 14 * gs; ga(ctx, F * (1 - gs)); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.9; ln14(ctx, gx - 7, gy, gx, gy); ctx.strokeStyle = C.hi; ctx.lineWidth = 0.4; ln14(ctx, gx - 6.5, gy, gx, gy); ctx.globalAlpha = 1; }
+      for (i = 0; i < (low ? 2 : 3); i++) { var rk = (r * 0.006 + i / 3) % 1, rs = s0 + (1 - s0) * rk, rx = mx + D * gk * rs, ry = 1 + 6.5 * (rs < 0.78 ? 0.25 + 0.75 * rs / 0.78 : (1 - rs) / 0.22); inkRing(ctx, rx, my, 1.2, ry, 0, 0.6, C, F * (1 - rk * 0.6)); }
+      for (i = 0; i < (low ? 3 : 8); i++) { var lk = (hh(i, 1) + r * 0.004) % 1, la = T.t * 0.03 + i * 0.8, lr = 6 * (1 - lk) + 1.5; leaf14(ctx, mx + D * gk * (0.15 + 0.8 * lk), my + Math.sin(la) * lr, 1.5, la, EL.leaf, F * (1 - s0)); }
+      if (gk < 1 || r < 220) { lit(ctx); softDot(ctx, ex, my, 7, C.mid, 0.7 * F); unlit(ctx); arrow14(ctx, ex + 2, my, 0, 5, C, F * (1 - s0), 1.8); spikes14(ctx, ex + 2, my, 4, 4, 3, C.hi, F * (1 - s0) * 0.9, 0); }
+      speed14(ctx, ex, my, 6, 40, low ? 5 : 12, 3.14, 0.35, C.ink, 0.5 * (1 - s0), T.seed + 2, 0.7);
+    }
+    if (r > 85) {
+      var tx = mx + D + 3, tk = EASE.out(seg(r, 85, 180)), ta = F * (1 - seg(r, 220, 420));
+      for (i = 0; i < (low ? 1 : 2); i++) { pArc(tx - 8 - i * 5, my, 10 + 6 * tk + i * 4, 11 + 8 * tk + i * 4, -1.3 * tk - 0.1, 1.3 * tk + 0.1, 1, low ? 12 : 22, 1, 13, i * 2); rib(ctx, 3 - i, 0.5, 0.35, i ? EL.leaf : C, ta, 1 | 8); }
+      flash14(ctx, tx, my, 13, seg(r, 85, 200), C, T.seed);
+      fling14(ctx, tx, my, 14, r - 85, 480, T.seed + 3, -2.6, 1.4, 30, 90, 50, 1.5, EL.leaf, F, 4);
+      fling14(ctx, tx, my, 10, r - 85, 360, T.seed + 4, -2.2, 2.2, 40, 100, 0, 0.8, C, F, 0);
+      if (!low) for (i = 0; i < 4; i++) curl14(ctx, mx + 10 + i * 13, my + (i & 1 ? 7 : -7), 2.6, T.t * 0.01 + i, 1.2, 0.8, C, F * env14(r, 200, 260, 340, 500), i & 1 ? 1 : -1);
+    }
+  }
+  // Maple Ricochet (wind / maple): target marks pop up, one arrow bounces between them leaving a lingering gust ribbon; every bounce
+  // is an ink starburst with a ring and a burst of maple leaves, and the final exit tears the air.
+  var RQ = [11, 1.5, 21, -19, 31, 0.5, 41, -16, 52, -11];
+  function ricoAt(T, d) {   // position along the bounce path at distance d (0..5 legs) -> PT, PT.a = leg angle
+    var leg = Math.min(4, Math.floor(d)), f = d - leg, x0 = leg ? T.cx + RQ[leg * 2 - 2] : T.cx, y0 = leg ? GROUND + RQ[leg * 2 - 1] - 2 : T.cy, x1 = T.cx + RQ[leg * 2], y1 = GROUND + RQ[leg * 2 + 1] - 2;
+    if (leg === 0) { x0 = T.cx; y0 = T.cy; }
+    PT.x = x0 + (x1 - x0) * f; PT.y = y0 + (y1 - y0) * f; PT.a = Math.atan2(y1 - y0, x1 - x0); return PT;
+  }
+  function s14Ricochet(ctx, L, T) {
+    var r = T.r, C = EL.wind, M = EL.maple, F = T.fin, low = S14.low, i, front = L === 'front', LEG = 50, d = clamp01(r / (LEG * 5)) * 5;
+    if (!front) {
+      for (i = 0; i < 4; i++) { var mk = r < 0 ? clamp01(T.A * 4 - i) : 1 - seg(r, (i + 1) * LEG, (i + 1) * LEG + 80); sigil14(ctx, T.cx + RQ[i * 2], GROUND + RQ[i * 2 + 1] - 2, 3.6, 1, T.t * 0.01, M, F * mk, 4); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 11);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, Math.atan2(GROUND + RQ[1] - 2 - T.cy, RQ[0]));
+    if (r >= 0) {
+      var d0 = Math.max(0, d - 1.6), n = low ? 16 : 34, j;
+      for (j = 0; j < n; j++) { ricoAt(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y; } SN = n;
+      if (d - d0 > 0.02) { rib(ctx, 2, 0.9, 0.25, C, F, 1 | 8); if (!low) { for (j = 0; j < n; j++) { ricoAt(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y + Math.sin(j * 0.9 + T.t * 0.03) * 1.2; } SN = n; rib(ctx, 0.8, 0.9, 0, M, F, 16); } }
+      if (d < 5) { ricoAt(T, d); arrow14(ctx, PT.x, PT.y, PT.a, 9, C, F, 1.5); }
+      for (i = 0; i < 4; i++) {
+        var bt = r - (i + 1) * LEG, bx = T.cx + RQ[i * 2], by = GROUND + RQ[i * 2 + 1] - 2;
+        if (bt < 0) continue;
+        flash14(ctx, bx, by, 6, seg(bt, 0, 100), M, T.seed + i);
+        inkRing(ctx, bx, by, 2 + 8 * seg(bt, 0, 140), 2 + 8 * seg(bt, 0, 140), 0, 0.7, C, F * (1 - seg(bt, 0, 160)));
+        fling14(ctx, bx, by, 7, bt, 520, T.seed + i * 7, -3.1, 0.3, 15, 55, 40, 1.4, i & 1 ? EL.leaf : M, F, 4);
+      }
+      if (r > LEG * 4) { var ta = F * (1 - seg(r, LEG * 5, LEG * 5 + 160)), tk = EASE.out(seg(r, LEG * 4.6, LEG * 5.4)); var ex = T.cx + RQ[8], ey = GROUND + RQ[9] - 2; if (tk > 0) { pArc(ex - 4, ey, 6 + 4 * tk, 7 + 5 * tk, -1.1 * tk - 0.1, 1.1 * tk + 0.1, 1, 16, 0.8, 11, 0); rib(ctx, 2, 0.5, 0.3, C, ta, 1); } }
+    }
+  }
+  // Thornbind Trap (flower): an arrow drives into the ground, a flower rune circle opens, thorny vines grow segment by segment with
+  // paired leaves, buds swell at the tips and bloom into five-petal flowers; petals float and settle.
+  function s14Thorns(ctx, L, T) {
+    var r = T.r, C = EL.flower, V = EL.vine, F = T.fin, low = S14.low, i, front = L === 'front', X = T.ox, hit = 60, nv = low ? 4 : 7;
+    var ck = EASE.out(seg(r, hit, hit + 80));
+    if (!front) {
+      if (r > hit) { sigil14(ctx, X, GROUND, 6 + 12 * ck, 0.3, T.t * 0.003, C, F * (1 - seg(r, 380, 560)), 8); decal14(ctx, X, GROUND, 14 * ck, '#2a1a10', 0.35 * F, 5); }
+      for (i = 0; i < nv; i++) if (Math.sin(i * 6.2832 / nv + 0.4) < 0) vine14(ctx, X, i, nv, r - hit, F, C, V, low, T);
+      if (r > 260) for (i = 0; i < (low ? 5 : 12); i++) petal14(ctx, X + (hh(i, 1) - 0.5) * 34, GROUND + (hh(i, 2) - 0.5) * 3, 1.4, hh(i, 3) * 6, C, F * seg(r, 260 + i * 15, 300 + i * 15));
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 11);
+    release14(ctx, T.cx, T.cy, r + 30, C, T.seed + 1, Math.atan2(GROUND - T.cy, X - T.cx));
+    if (r < hit + 20) { var k = clamp01((r + 30) / (hit + 30)); if (k > 0 && k < 1) { var ax = T.cx + (X - T.cx) * k, ay = T.cy + (GROUND - 1 - T.cy) * k - Math.sin(k * 3.14) * 6; arrow14(ctx, ax, ay, Math.atan2(GROUND - T.cy, X - T.cx) + (k - 0.5) * 0.6, 8, C, F); } }
+    if (r >= hit) { arrow14(ctx, X + 1.5, GROUND - 1, 1.1, 5, C, F * (1 - seg(r, 300, 500))); flash14(ctx, X, GROUND - 2, 8, seg(r, hit, hit + 100), C, T.seed); }
+    for (i = 0; i < nv; i++) if (Math.sin(i * 6.2832 / nv + 0.4) >= 0) vine14(ctx, X, i, nv, r - hit, F, C, V, low, T);
+    if (r > 200) fling14(ctx, X, -30, low ? 6 : 14, r - 200, 600, T.seed + 3, -0.4, 3.5, 5, 20, 25, 1.4, C, F, 3);
+  }
+  function vine14(ctx, X, i, nv, rr, F, C, V, low, T) {
+    if (rr < 0) return;
+    var an = i * 6.2832 / nv + 0.4, R = 12, bx = X + Math.cos(an) * R, by = GROUND + Math.sin(an) * R * 0.3, lean = Math.cos(an) * 8 + (hh(i, 2) - 0.5) * 6, h = 16 + 12 * hh(i, 3);
+    var tx = bx + lean, ty = by - h, cx = bx - lean * 0.6, cy = by - h * 0.6, g = EASE.out(clamp01(rr / 150)), dk = F * (1 - seg(rr, 380, 520)), j;
+    if (g <= 0.02) return;
+    pQuad(bx, by, cx, cy, tx, ty, low ? 12 : 24, 0, g, 1.8, 11, i);
+    rib(ctx, 1.05, 0.06, 0.1, V, dk, 4 | 16);
+    var ns = low ? 4 : 9;   // thorns and leaves on alternating sides
+    for (j = 1; j <= ns; j++) {
+      var s = j / (ns + 1); if (s > g) break;
+      var q = qpt(bx, by, cx, cy, tx, ty, s), qx = q.x + 1.8 * Math.sin(s * 11 + i), qy = q.y + 0.9 * Math.cos(s * 8.8 + i), q2 = qpt(bx, by, cx, cy, tx, ty, s + 0.02), ta = Math.atan2(q2.y - q.y, q2.x - q.x), side = j & 1 ? 1 : -1, sz = 1.6 * (1 - s * 0.5);
+      ga(ctx, dk); ctx.fillStyle = V.ink; ctx.beginPath(); ctx.moveTo(qx + Math.cos(ta) * sz * 0.7, qy + Math.sin(ta) * sz * 0.7); ctx.lineTo(qx + Math.cos(ta + side * 1.9) * sz * 1.7, qy + Math.sin(ta + side * 1.9) * sz * 1.7); ctx.lineTo(qx - Math.cos(ta) * sz * 0.7, qy - Math.sin(ta) * sz * 0.7); ctx.closePath(); ctx.fill();
+      if (!low && j % 2 === 0) leaf14(ctx, qx + Math.cos(ta - side * 1.4) * 2.2, qy + Math.sin(ta - side * 1.4) * 2.2, 1.8 * seg(g, s, s + 0.2), ta - side * 0.9, EL.leaf, dk);
+    }
+    if (g > 0.95) {   // bud -> flower
+      var bk = EASE.out(seg(rr, 160 + i * 12, 240 + i * 12)), fx = tx + 1.8 * Math.sin(11 + i), fy = ty + 0.9 * Math.cos(8.8 + i);
+      if (bk < 0.3) { bead14(ctx, fx, fy, 1.2 + bk * 2, C, dk); return; }
+      for (j = 0; j < 5; j++) petal14(ctx, fx, fy, 2.6 * bk, j * 1.2566 + i + rr * 0.001, C, dk);
+      ga(ctx, dk); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(fx, fy, 1.1, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.acc; ctx.beginPath(); ctx.arc(fx, fy, 0.75, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1;
+    }
+  }
+  // ---------------------------------------------------------------- v14 skills: THIEF (shadow / insect / mist)
+  function inkStroke(ctx, x, y, ang, len, bend, W, C, a, grow, fade, fl) {   // one brush slash through (x, y)
+    if (!(a > 0.02) || grow <= 0) return;
+    var c = Math.cos(ang), s = Math.sin(ang), x0 = x - c * len * 0.5, y0 = y - s * len * 0.5, x1 = x + c * len * 0.5, y1 = y + s * len * 0.5;
+    pQuad(x0, y0, x - s * bend, y + c * bend, x1, y1, S14.low ? 12 : 22, fade, Math.max(fade + 0.01, grow), 0, 0, 0);
+    rib(ctx, W, 0.2, 0.3, C, a, fl);
+    if (!S14.low && W > 1.2 && grow > 0.6) {   // dry-brush bristle streaks split off the tail
+      ga(ctx, a * 0.9); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.28;
+      for (var k = 0; k < 3; k++) { var o = (k - 1) * W * 0.55, t0 = 0.55 + k * 0.07, px = x0 + (x1 - x0) * t0 - s * o, py = y0 + (y1 - y0) * t0 + c * o, ex = x1 + c * len * 0.06 * (1 + k) - s * o * 1.6, ey = y1 + s * len * 0.06 * (1 + k) + c * o * 1.6; ln14(ctx, px, py, ex, ey); }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // Shadow Flurry (shadow): seven ink brush slashes crack across the target one after another, each with a red edge and spattered
+  // droplets, then a heavy X with a blood-red glow, converging speed lines and a starburst; the strokes crumble into ink flakes.
+  function s14Flurry(ctx, L, T) {
+    var r = T.r, C = EL.inkS, B = EL.blood, F = T.fin, low = S14.low, i, front = L === 'front', cx = Math.max(T.cx, T.bx1 + 8), cy = T.cy - 2, n = low ? 4 : 7;
+    if (!front) {
+      if (r > 40) { splat14(ctx, cx + 2, GROUND, 8 * EASE.out(seg(r, 40, 120)), T.seed, C.ink, 0.6 * F, 0); splat14(ctx, cx + 6, GROUND - 0.4, 3.5 * EASE.out(seg(r, 60, 140)), T.seed + 3, B.dark, 0.6 * F); }
+      if (r < 0) sigil14(ctx, T.chx, GROUND, 6 + 6 * T.A, 0.3, T.t * 0.006, C, T.A, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 10); star14(ctx, T.tx, T.ty, 3 * T.A, T.t * 0.02, B.hi, T.A); }
+    for (i = 0; i < n; i++) {
+      var t0 = -20 + i * 22, gr = EASE.out(seg(r, t0, t0 + 40)), fd = EASE.in(seg(r, t0 + 150, t0 + 300)); if (gr <= 0 || fd >= 1) continue;
+      var an = (i & 1 ? 0.5 : -0.6) + (hh(i, 1) - 0.5) * 1.1 + (i % 3 === 2 ? 1.57 : 0), ox = (hh(i, 2) - 0.5) * 9, oy = (hh(i, 3) - 0.5) * 9;
+      inkStroke(ctx, cx + ox, cy + oy, an, 22 + 6 * hh(i, 4), 3 * (hh(i, 5) - 0.5), 1.7, C, F, gr, fd, 16);
+      if (!low) inkStroke(ctx, cx + ox - Math.sin(an) * 1.6, cy + oy + Math.cos(an) * 1.6, an, 18, 2, 0.7, B, F * 0.9, gr, fd, 16);
+      if (gr >= 1 && !low) fling14(ctx, cx + ox + Math.cos(an) * 11, cy + oy + Math.sin(an) * 11, 4, r - t0 - 40, 260, T.seed + i * 3, an - 0.5, an + 0.5, 20, 60, 120, 0.7, C, F, 5);
+    }
+    if (r > 140) {   // the X
+      var xg = EASE.out(seg(r, 140, 175)), xg2 = EASE.out(seg(r, 160, 195)), xf = EASE.in(seg(r, 300, 450));
+      if (!low) { lit(ctx); softDot(ctx, cx, cy, 20 * xg, B.mid, 0.5 * F * (1 - xf)); unlit(ctx); }
+      inkStroke(ctx, cx, cy, -0.8, 36, -3, 3, C, F, xg, xf, 1);
+      inkStroke(ctx, cx, cy, 0.8, 36, 3, 3, C, F, xg2, xf, 1 | 2);
+      if (!low) { inkStroke(ctx, cx + 1, cy - 1.5, -0.8, 30, -3, 1, B, F, xg, xf, 16); inkStroke(ctx, cx + 1, cy + 1.5, 0.8, 30, 3, 1, B, F, xg2, xf, 16); }
+      flash14(ctx, cx, cy, 13, seg(r, 165, 280), B, T.seed);
+      if (r < 260) speed14(ctx, cx, cy, 8, 40, low ? 8 : 18, 0, 6.28, C.ink, 0.6 * (1 - seg(r, 170, 260)), T.seed + 4, 0.9);
+      fling14(ctx, cx, cy, 18, r - 170, 420, T.seed + 9, -3.1, 3.1, 20, 80, 60, 0.9, C, F, 5);
+      embers14(ctx, cx, cy, 12, r - 200, 380, T.seed + 2, B, F, 30, 20, 0.6);
+    }
+  }
+  // Shadow Step (shadow): space tears open behind the hero, body afterimages streak forward through ink smears, a dark X strikes
+  // at the far point and the thief steps out of a second tear in a burst of ink smoke and torn-paper flakes.
+  function s14ShadowStep(ctx, L, T) {
+    var r = T.r, C = EL.shadow, B = EL.blood, F = T.fin, low = S14.low, i, front = L === 'front';
+    var hx = (T.bx0 + T.bx1) * 0.5, hy = (T.by0 + T.by1) * 0.5, dx = T.ox + 2, dy = -9, bkx = hx - 10;
+    if (!front) {
+      var to = env14(T.t, 0, T.c * 0.6, T.c + 60, T.c + 160); tear14(ctx, bkx, hy, 11, 4.5 * to, T.seed, C, F * to);
+      if (r > -40) for (i = 0; i < (low ? 2 : 4); i++) { var sy = hy - 6 + i * 4, sk = EASE.out(seg(r, -40 + i * 10, 60 + i * 10)), sf = seg(r, 120, 320); pLine(bkx + (dx - bkx) * sf, sy, bkx + (dx - bkx) * sk, sy + (dy - hy) * sk * 0.5, 16, 0.6, 6, i, 0, 0, 1); rib(ctx, 1.0 - i * 0.12, 0.85, 0.35, EL.inkS, F * 0.85, 16); }
+      if (r > 0) splat14(ctx, dx, GROUND, 9 * EASE.out(seg(r, 0, 100)), T.seed, C.ink, 0.55 * F);
+      if (r > 60) for (i = 0; i < (low ? 1 : 3); i++) cloud14(ctx, hx - 6 + i * 5, GROUND - 3 - seg(r, 60, 450) * 8, 2.5 + 3 * EASE.out(seg(r, 60, 250)), EL.smokeV, 0.85 * F * (1 - seg(r, 300, 560)), T.seed + i * 5, 5);
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 10);
+    var t2 = env14(r, 20, 80, 220, 330); tear14(ctx, hx + 2, hy, 10, 4 * t2, T.seed + 5, C, F * t2 * 0.85);
+    if (r > -20 && r < 150) speed14(ctx, dx, dy, 6, 40, low ? 6 : 14, 3.14, 0.6, C.ink, 0.55 * (1 - seg(r, 60, 150)), T.seed, 0.8);
+    if (r > 30) {
+      var xg = EASE.out(seg(r, 30, 70)), xg2 = EASE.out(seg(r, 50, 90)), xf = EASE.in(seg(r, 250, 400));
+      if (!low) { lit(ctx); softDot(ctx, dx, dy, 16 * xg, C.mid, 0.5 * F * (1 - xf)); unlit(ctx); }
+      inkStroke(ctx, dx, dy, -0.9, 30, -2, 3.6, EL.inkS, F, xg, xf, 1);
+      inkStroke(ctx, dx, dy, 0.9, 30, 2, 3.6, EL.inkS, F, xg2, xf, 1 | 2);
+      if (!low) { inkStroke(ctx, dx + 1, dy - 1.2, -0.9, 24, -2, 0.9, B, F, xg, xf, 16); inkStroke(ctx, dx + 1, dy + 1.2, 0.9, 24, 2, 0.9, B, F, xg2, xf, 16); }
+      flash14(ctx, dx, dy, 11, seg(r, 50, 160), C, T.seed);
+      for (i = 0; i < (low ? 1 : 2); i++) cloud14(ctx, dx + (i - 0.5) * 6, GROUND - 3 - seg(r, 60, 450) * 8, 2.5 + 3.5 * EASE.out(seg(r, 60, 250)), EL.smokeV, F * (1 - seg(r, 300, 560)), T.seed + i * 5, 5);
+      fling14(ctx, dx, dy, 14, r - 50, 440, T.seed + 3, -3.1, 0.4, 20, 70, 30, 1, C, F, 5);
+      embers14(ctx, hx, hy + 6, 12, r - 80, 420, T.seed + 4, C, F, 18, 22, 0.7);
+    }
+  }
+  // Whirling Kunai (insect): blades fan at the hand, then seven spinning kunai fly out with glints and violet wing-trails, escorted by
+  // moths; each one bites into the ground with an ink splat and a puff of moths, which flutter away.
+  function kunaiAt(T, i, rr, n) {   // kunai i -> PT (x, y, a = flight angle); returns flight progress
+    var lx = T.cx + 16 + i * 4.6, ly = GROUND - 0.5, k = clamp01((rr - i * 12) / 110), c1x = (T.cx + lx) * 0.5, c1y = Math.min(T.cy, ly) - 6 + i;
+    var m = 1 - k; PT.x = m * m * T.cx + 2 * m * k * c1x + k * k * lx; PT.y = m * m * T.cy + 2 * m * k * c1y + k * k * ly;
+    PT.a = Math.atan2(2 * m * (c1y - T.cy) + 2 * k * (ly - c1y), 2 * m * (c1x - T.cx) + 2 * k * (lx - c1x)); return k;
+  }
+  function s14Kunai(ctx, L, T) {
+    var r = T.r, C = EL.insect, F = T.fin, low = S14.low, i, j, front = L === 'front', n = low ? 4 : 7;
+    if (!front) {
+      for (i = 0; i < n; i++) { var lt = r - i * 12 - 110; if (lt > 0) splat14(ctx, T.cx + 16 + i * 4.6, GROUND, 2.6 * EASE.out(seg(lt, 0, 60)), T.seed + i, C.ink, 0.6 * F); }
+      if (r < 0) sigil14(ctx, T.tx, T.ty, 5 + 3 * T.A, 1, T.t * 0.01, C, T.A * 0.8, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9); for (i = 0; i < 3; i++) kunai14(ctx, T.tx, T.ty, -0.9 + i * 0.5 * T.A, 1.1, T.A); }
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, 0.3);
+    if (r >= 0) for (i = 0; i < n; i++) {
+      var k = kunaiAt(T, i, r, n), x = PT.x, y = PT.y, a = PT.a; if (k <= 0) continue;
+      if (k < 1) {
+        for (j = 0; j < 10; j++) { kunaiAt(T, i, r - (9 - j) * 7, n); SX[j] = PT.x; SY[j] = PT.y; } SN = 10;
+        rib(ctx, 1.1, 0.9, 0.3, C, F, 8 | 16);
+        kunai14(ctx, x, y, r * 0.07 + i, 1.6, F);
+        if (((r / 40) | 0) % 2 === i % 2) star14(ctx, x, y - 1, 2.6, r * 0.02, C.core, F);
+      } else {
+        var lt2 = r - i * 12 - 110;
+        kunai14(ctx, x - Math.cos(a) * 2, y - Math.sin(a) * 2, a, 1.6, F * (1 - seg(r, 420, 560)));
+        if (lt2 < 80) { spikes14(ctx, x, y, 3 * (1 - lt2 / 80) + 0.5, 6, i, C.ink, F * (1 - lt2 / 80)); spikes14(ctx, x, y, 2 * (1 - lt2 / 80) + 0.3, 6, i, C.mid, F * (1 - lt2 / 80)); }
+        if (!low && ((T.t / 70) | 0) % n === i) star14(ctx, x - 1.5, y - 2.5, 2, 0.3, C.core, F);
+        if (!low || i % 2 === 0) for (j = 0; j < 2; j++) { var mt = lt2 - j * 30; if (mt > 0) moth14(ctx, x + (j - 0.5) * 6 + Math.sin(mt * 0.012 + j) * 3, y - 3 - mt * 0.05, 2.3, -0.3 + j * 0.6, Math.sin(mt * 0.06 + j), C, F * (1 - seg(mt, 150, 330))); }
+      }
+    }
+    for (i = 0; i < (low ? 2 : 5); i++) {   // escort moths
+      var ek = clamp01((r + 60 - i * 15) / 260); if (ek <= 0 || ek >= 1) continue;
+      var exx = T.cx + 4 + ek * (30 + i * 4), eyy = T.cy - 4 - Math.sin(ek * 3.14) * (8 + i * 3) + i * 2;
+      moth14(ctx, exx, eyy, 2.5, 0.2 * Math.sin(T.t * 0.01 + i), Math.sin(T.t * 0.05 + i * 2), C, F * Math.sin(ek * 3.14));
+    }
+  }
+  // Venom Smoke Bomb (mist / venom): a sputtering bomb is lobbed, bursts with a starburst, and billows into puffy cel-shaded green and
+  // violet clouds with bubbles that pop and sparkles; a poison stain is left as it drifts away.
+  function s14Smoke(ctx, L, T) {
+    var r = T.r, C = EL.venom, P = EL.smokeV, F = T.fin, low = S14.low, i, front = L === 'front', bx = T.ox, by = GROUND - 2, fl = 110, bt = r - fl;
+    if (!front) {
+      if (bt > 0) { decal14(ctx, bx, GROUND, 20 * EASE.out(seg(bt, 0, 150)), '#1e3a12', 0.5 * F, 3); decal14(ctx, bx + 3, GROUND, 9 * EASE.out(seg(bt, 0, 150)), '#4a8a2a', 0.45 * F, 4); }
+      if (bt > 0) for (i = 0; i < (low ? 3 : 5); i++) { var ck = EASE.out(seg(bt, i * 15, i * 15 + 200)); cloud14(ctx, bx + 4 + (hh(i, 1) - 0.3) * 26 * ck, by - 4 - 12 * hh(i, 2) * ck - seg(bt, 150, 480) * 6, 3.5 + 4.5 * ck, i & 1 ? P : C, F * (1 - seg(bt, 300, 480)) * 0.95, T.seed + i * 7, 6); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9);
+    if (r >= -20 && bt < 0) {
+      var k = clamp01((r + 20) / (fl + 20)), x = T.hx + (bx - T.hx) * k, y = T.hy + (by - T.hy) * k - Math.sin(k * 3.14) * 20;
+      ga(ctx, F); ctx.fillStyle = P.ink; ctx.beginPath(); ctx.arc(x, y, 3.1, 0, 6.2832); ctx.fill(); ctx.fillStyle = P.dark; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 6.2832); ctx.fill();
+      ctx.fillStyle = P.mid; ctx.beginPath(); ctx.arc(x - 0.6, y - 0.6, 1.5, 0, 6.2832); ctx.fill(); ctx.fillStyle = P.core; ctx.beginPath(); ctx.arc(x - 1.1, y - 1.1, 0.5, 0, 6.2832); ctx.fill();
+      ctx.strokeStyle = P.ink; ctx.lineWidth = 0.6; ln14(ctx, x + 1.5, y - 2.2, x + 2.6, y - 3.8); ctx.globalAlpha = 1;
+      star14(ctx, x + 2.8, y - 4, 1.8 + Math.sin(T.t * 0.08), T.t * 0.03, EL.flame.hi, F);
+      fling14(ctx, x + 2.8, y - 4, 5, (T.t % 200), 200, T.seed + ((T.t / 200) | 0), -2.6, -0.5, 10, 30, 30, 0.5, EL.flame, F, 0);
+    }
+    if (bt >= 0) {
+      flash14(ctx, bx, by - 3, 12, seg(bt, 0, 110), C, T.seed);
+      for (i = 0; i < (low ? 4 : 9); i++) {
+        var t0 = i * 12, ck2 = EASE.out(seg(bt, t0, t0 + 220)), cx = bx + 3 + (hh(i, 3) - 0.3) * 28 * ck2, cy = by - 3 - (6 + 14 * hh(i, 4)) * ck2 - seg(bt, 150, 480) * 8;
+        cloud14(ctx, cx, cy, 2.6 + 4 * ck2 * (0.7 + 0.5 * hh(i, 5)), i % 3 === 1 ? P : C, F * (1 - seg(bt, 260 + i * 10, 470)), T.seed + i * 11, 6);
+      }
+      for (i = 0; i < (low ? 4 : 12); i++) {   // bubbles
+        var b0 = hh(i, 6) * 200, ba = bt - b0; if (ba < 0 || ba > 260) continue;
+        var bx2 = bx + (hh(i, 7) - 0.5) * 34 + Math.sin(ba * 0.02 + i) * 2, by2 = by - 4 - ba * 0.08 - hh(i, 8) * 10, br = 0.8 + hh(i, 9) * 1.2;
+        if (ba < 220) { ringE(ctx, bx2, by2, br + 0.35, br + 0.35, 0, 0.8, C.ink, F); ringE(ctx, bx2, by2, br, br, 0, 0.45, C.hi, F); ga(ctx, F); ctx.fillStyle = C.core; ctx.beginPath(); ctx.arc(bx2 - br * 0.4, by2 - br * 0.4, br * 0.25, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1; }
+        else spikes14(ctx, bx2, by2, br * 1.8, 5, i, C.hi, F * (1 - (ba - 220) / 40));
+      }
+      if (!low) for (i = 0; i < 6; i++) star14(ctx, bx + (hh(i, 10) - 0.5) * 30, by - 4 - hh(i, 11) * 18, 1.6 * Math.abs(Math.sin(bt * 0.02 + i)), 0.4, C.hi, F * seg(bt, 60, 120));
+      fling14(ctx, bx, by, 10, bt, 380, T.seed + 2, -2.9, -0.3, 30, 80, 120, 1.1, C, F, 1);
+    }
+  }
+  // Chain Shadow Dash (shadow / steel): the thief blinks through four points while a chain of links pays out behind, each stop
+  // gets a crossed slice and sparks, then a long finishing brush slash runs the whole line and the chain snaps into falling links.
+  var CQ = [-6, -7, 4, -22, 14, -8, 26, -17];
+  function chainAt(T, d) {   // along the dash path, d in legs (0..4) -> PT
+    var leg = Math.min(3, Math.floor(d)), f = d - leg, x0 = leg ? T.ox + CQ[leg * 2 - 2] : T.chx, y0 = leg ? CQ[leg * 2 - 1] : T.chy, x1 = T.ox + CQ[leg * 2], y1 = CQ[leg * 2 + 1];
+    PT.x = x0 + (x1 - x0) * f; PT.y = y0 + (y1 - y0) * f; PT.a = Math.atan2(y1 - y0, x1 - x0); return PT;
+  }
+  function s14Chain(ctx, L, T) {
+    var r = T.r, C = EL.shadow, B = EL.blood, F = T.fin, low = S14.low, i, front = L === 'front', LEG = 38, d = clamp01(r / (LEG * 4)) * 4, snap = seg(r, 210, 230);
+    if (!front) {
+      if (r > 0 && !low) { var d0 = Math.max(0, d - 1.2), n = 24, j; for (j = 0; j < n; j++) { chainAt(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y; } SN = n; if (d - d0 > 0.02) rib(ctx, 1.8, 0.9, 0.3, C, F * (1 - snap) * 0.8, 16); }
+      if (r > 180) splat14(ctx, T.ox + 10, GROUND, 10 * EASE.out(seg(r, 180, 260)), T.seed, C.ink, 0.5 * F);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9); for (i = 0; i < 4; i++) sigil14(ctx, T.ox + CQ[i * 2], CQ[i * 2 + 1], 2.6, 1, T.t * 0.01, B, clamp01(T.A * 4 - i) * 0.8, 3); }
+    if (r >= 0) {
+      if (snap < 1) {   // chain links paid out along the path
+        var total = d * 9, nl = Math.min(low ? 18 : 40, total | 0);
+        for (i = 0; i < nl; i++) { chainAt(T, d - i / 9); link14(ctx, PT.x, PT.y, PT.a, 1.15, (i & 1) === 0, F * (1 - snap) * (1 - i / (nl + 4) * 0.5)); }
+      } else {
+        for (i = 0; i < (low ? 10 : 26); i++) {   // snapped links fall
+          chainAt(T, 4 - i / 6.5); var st = (r - 230) / 1000, lx = PT.x + (hh(i, 1) - 0.5) * 40 * st, ly = PT.y + (hh(i, 2) - 0.8) * 30 * st + 0.5 * 220 * st * st;
+          link14(ctx, lx, Math.min(GROUND - 0.5, ly), PT.a + r * 0.01 * (hh(i, 3) - 0.5), 1.15, i & 1, F * (1 - seg(r, 380, 560)));
+        }
+      }
+      for (i = 0; i < 4; i++) {
+        var at = r - (i + 1) * LEG, px = T.ox + CQ[i * 2], py = CQ[i * 2 + 1]; if (at < 0) continue;
+        var g1 = EASE.out(seg(at, 0, 30)), fd = EASE.in(seg(at, 120, 260));
+        inkStroke(ctx, px, py, -0.8 + i * 0.3, 12, 1, 1.6, EL.inkS, F, g1, fd, 16); inkStroke(ctx, px, py, 0.9 - i * 0.2, 12, -1, 1.6, EL.inkS, F, g1, fd, 2 | 16);
+        if (!low) inkStroke(ctx, px + 0.6, py - 0.6, -0.8 + i * 0.3, 10, 1, 0.5, B, F, g1, fd, 16);
+        flash14(ctx, px, py, 5, seg(at, 0, 80), B, T.seed + i);
+        fling14(ctx, px, py, 5, at, 260, T.seed + i * 4, -3.1, 0, 30, 70, 120, 0.6, EL.steel, F, 0);
+      }
+      if (r > 175) {   // finishing slash
+        var x0 = T.ox + CQ[0] - 8, y0 = CQ[1] + 4, x1 = T.ox + CQ[6] + 10, y1 = CQ[7] - 4, g = EASE.out(seg(r, 175, 215)), fd2 = EASE.in(seg(r, 300, 470));
+        if (!low) { lit(ctx); softDot(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 22 * g, B.mid, 0.4 * F * (1 - fd2)); unlit(ctx); }
+        pQuad(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 5, x1, y1, low ? 14 : 30, fd2, Math.max(fd2 + 0.01, g), 0, 0, 0); rib(ctx, 3.6, 0.4, 0.2, EL.inkS, F, 1);
+        if (!low) { pQuad(x0, y0 - 1.5, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 3.5, x1, y1 - 1.5, 24, fd2, Math.max(fd2 + 0.01, g), 0, 0, 0); rib(ctx, 0.9, 0.4, 0, B, F, 16); }
+        flash14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 2, 12, seg(r, 205, 310), B, T.seed);
+        if (r < 300) speed14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 8, 40, low ? 6 : 14, 0, 6.28, C.ink, 0.55 * (1 - seg(r, 210, 300)), T.seed + 5, 0.8);
+        fling14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 14, r - 210, 400, T.seed + 6, -3.1, 3.1, 20, 70, 60, 0.9, C, F, 5);
+      }
+    }
+  }
+  // ---------------------------------------------------------------- v14 skill dispatcher
+  var SKILL14_FX = {
+    'Warrior:crescent': s14Crescent, 'Warrior:whirlwind': s14Whirlwind, 'Warrior:quake': s14Quake, 'Warrior:uppercut': s14Uppercut, 'Warrior:aegis': s14Aegis,
+    'Mage:bloom': s14Bloom, 'Mage:meteor': s14Meteor, 'Mage:spirits': s14Spirits, 'Mage:frost': s14Frost, 'Mage:vortex': s14Vortex,
+    'Archer:gale': s14Gale, 'Archer:rain': s14Rain, 'Archer:pierce': s14Pierce, 'Archer:ricochet': s14Ricochet, 'Archer:thornvines': s14Thorns,
+    'Thief:flurry': s14Flurry, 'Thief:shadowstep': s14ShadowStep, 'Thief:kunai': s14Kunai, 'Thief:smokebomb': s14Smoke, 'Thief:chaindash': s14Chain
+  };
+  var S14_ORG = [0, 0], S14_WO0 = [0, GROUND];
+  // cast time (ms of pose age) of a skill: clip frame 7 when painted frames draw, else the v12 release point of the procedural pose
+  function skill14CastMs(cls, sid, FM) {
+    if (FM && FM.clip && FM.name === 'skill' && FM.clip.mark >= 0) return FM.clip.mark * FM.clip.ms;
+    return (FRAME_SKILL_U[cls + ':' + sid] || 0.36) * DURATIONS.skill;
+  }
+  // draws one layer of the v14 skill set piece. ctx is hero-local (feet at 0,0, +x forward). age = real pose age in ms (0..SKILL14_MS).
+  function drawSkill14(ctx, layer, p, cls, sid, seed, age, FM) {
+    var f = SKILL14_FX[cls + ':' + sid]; if (!f || !(age >= 0) || age >= SKILL14_MS) return;
+    var T = T14, U = FRAME_SKILL_U[cls + ':' + sid] || 0.36, c = Math.max(40, skill14CastMs(cls, sid, FM));
+    T.t = age; T.c = c; T.r = age - c; T.A = clamp01(age / c); T.fin = 1 - seg(age, SKILL14_MS - 150, SKILL14_MS); T.seed = (seed | 0) + 17;
+    var fmx0 = FMX; FMX = FM || null;
+    var q = fz(cls, sid, U); q.cls = cls; q.sid = sid;
+    var o = fxOrigin(q), K = p.fxK > 0 ? p.fxK : SKILL_FX_SCALE;
+    var tn = FM ? FM.cur.tip : (cls === 'Archer' ? wMuz(p, CUR.muz) : tipPos(p, cls));
+    var tc = cls === 'Archer' ? wMuz(q, CUR.muz) : cls === 'Thief' ? (sid === 'kunai' ? wMuz(q, CUR.thr) : thiefCentre(q)) : tipPos(q, cls);
+    var hd = q.fp ? q.fp.hand : handPos(q); if (!q.fp) hd = bodyPoint(q, hd[0], hd[1], true);
+    var ch = wPivot(q), hdx = FM ? 0 : (p.dx || 0);
+    S14_ORG[0] = o[0]; S14_ORG[1] = o[1]; WK = K; WO = S14_ORG;
+    var a = W2L(tn); T.tx = a[0]; T.ty = a[1]; a = W2L(tc); T.cx = a[0]; T.cy = a[1]; a = W2L(hd); T.hx = a[0]; T.hy = a[1]; a = W2L(ch); T.chx = a[0]; T.chy = a[1];
+    a = W2L([hdx - 11, -58]); T.bx0 = a[0]; T.by0 = a[1]; a = W2L([hdx + 11, 0]); T.bx1 = a[0]; T.by1 = a[1];
+    T.ox = o[0]; T.oy = o[1]; T.K = K;
+    S14.low = !!p.lowFx; S14.rm = reducedMotion();
+    ctx.save();
+    if (K !== 1) { ctx.translate(o[0], o[1]); ctx.scale(K, K); ctx.translate(-o[0], -o[1]); }
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    try { f(ctx, layer, T); } finally {
+      ctx.restore(); WK = 1; WO = S14_WO0; FMX = fmx0;
+    }
+  }
+
   function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look, opts) {
     hero = hero || {};
+    if (hero.time != null && !isFinite(+hero.time)) { var h0 = hero; hero = {}; for (var hk in h0) hero[hk] = h0[hk]; hero.time = undefined; }   // timeFix14: a non-finite clock fell into NaN gradient alphas (v13 threw)
     var cls = normClass(hero.class || hero.cls), s = hero.scale || 1, f = hero.facing < 0 ? -1 : 1;
     var seed = hero.seed != null ? hero.seed | 0 : (hero.id != null || hero.name != null) ? hashStr(hero.id != null ? hero.id : hero.name) % 1000 : 0;
     var W = resolveWeapon(hero, cls), M = resolveMetricsW(hero, W, cls), popts = { cls: cls, timeMs: hero.time, seed: seed, skillId: hero.skillId, metrics: M };
@@ -3129,6 +4337,8 @@
     p.W = W;
     if (FM) { p.fp = FM.cur; p.fm = FM; p.dx0 = p.dx; p.dx = p.dy = p.upDy = p.lean = p.torso = 0; p.squash = 1; }   // the painted frame has its own motion
     p.lowFx = hero.lowFx === true || hero.effectsLow === true || (typeof hero.effects === 'string' && hero.effects.toLowerCase() === 'low');   // skip afterimages and the aura shimmer
+    var age14 = Math.max(0, +poseAgeMs || 0), sid14 = resolveSkill(cls, hero.skillId).id, sk14 = poseName === 'skill' && age14 < SKILL14_MS && hero.skillFxLegacy !== true;
+    p.sk14 = hero.skillFxLegacy !== true;
     if (W && W.tier >= 2 && (p.pose === 'attack' || p.pose === 'skill')) p.wfx = FM ? frameTrail(FM, W, W.god ? 10 : W.tier >= 4 ? 9 : W.tier === 3 ? 6 : 4, 12) : weaponTrail(poseName, Math.max(0, +poseAgeMs || 0), popts, M, cls, W, p);
     var gk2 = +hero.godAttackFxScale; p.atkK = (hero.godAttackFxScale != null && isFinite(gk2) && gk2 > 0) ? Math.min(gk2, 8) : undefined;
     var fk = +hero.skillFxScale; p.fxK = (hero.skillFxScale != null && isFinite(fk) && fk > 0) ? Math.min(fk, 8) : SKILL_FX_SCALE;
@@ -3142,6 +4352,7 @@
       ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * (1 - lift * 0.4) * (p.alpha == null ? 1 : p.alpha)) + ')'; ctx.beginPath(); ctx.ellipse(p.dx * 0.5 - (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 0.5, sw + (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 3, 0, 0, Math.PI * 2); ctx.fill();
     }
     drawEffects(ctx, 'back', p, seed);
+    if (sk14) drawSkill14(ctx, 'back', p, cls, sid14, seed, age14, FM);
     FX_TIP = FM ? FM.cur.tip : null;
     if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'back', f);   // one-shot level-up / class-swap (behind the body)
     var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
@@ -3192,6 +4403,7 @@
       else renderBody(ctx, p);
     }
     drawEffects(ctx, 'front', p, seed);
+    if (sk14) drawSkill14(ctx, 'front', p, cls, sid14, seed, age14, FM);
     FX_TIP = FM ? FM.cur.tip : null;
     if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'front', f);   // one-shot level-up / class-swap (in front of the body)
     FX_TIP = null;
@@ -3593,10 +4805,12 @@
     SKILL_NAMES: SKILL_NAMES,
     SKILLS: SKILLS,
     // v13 painted frames
-    VERSION: 'v13',
+    VERSION: 'v14',
     FRAME_SCALE: FRAME_PX,
     FRAME_POSE_MS: FRAME_POSE_MS,
-    poseMs: function (kind, framed) { return framed && FRAME_POSE_MS[kind] ? FRAME_POSE_MS[kind] : DURATIONS[kind] || 0; },
+    poseMs: function (kind, framed) { return kind === 'skill' ? SKILL14_MS : framed && FRAME_POSE_MS[kind] ? FRAME_POSE_MS[kind] : DURATIONS[kind] || 0; },
+    SKILL_FX_MS: SKILL14_MS,
+    skillCastMs: function (cls, sid, framed) { cls = normClass(cls); sid = resolveSkill(cls, sid).id; return framed && FRAME_SETS[cls] ? 7 * 1000 / 30 : (FRAME_SKILL_U[cls + ':' + sid] || 0.36) * DURATIONS.skill; },
     pointsFor: pointsFor,
     framePointsAt: function (hero, poseName, ageMs, opts) {
       hero = hero || {}; var cls = normClass(hero.class || hero.cls), W = resolveWeapon(hero, cls);
@@ -3646,5 +4860,6 @@ export {
   setFramePoints,
 };
 const FRAME_SCALE = FRAME_PX;
-const VERSION = 'v13';
-export { FRAME_SCALE, FRAME_POSE_MS, VERSION };
+const VERSION = 'v14';
+const SKILL_FX_MS = SKILL14_MS;
+export { FRAME_SCALE, FRAME_POSE_MS, VERSION, SKILL_FX_MS };

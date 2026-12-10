@@ -139,10 +139,10 @@ export const renderState = {
   chest: null,
 };
 
-// Spirit Piercer reaches 499px to one side at 3x and scale 1. On a narrow phone
+// Spirit Piercer reaches 258px to one side at 3x and scale 1. On a narrow phone
 // that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
 function skillFxScale(effects) {
-  const side = 499 * LOOK_SCALE;
+  const side = 258 * LOOK_SCALE;
   const fit = ((renderState.viewW || 390) / side) * 3;
   if (effects === "low") return 2;
   return Math.min(3, Math.max(2, Math.round(fit * 100) / 100));

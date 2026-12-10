@@ -1,4 +1,4 @@
-import { FRAME_POSE_MS, SKILLS } from "./hero-anim.js";
+import { FRAME_POSE_MS, SKILL_FX_MS, SKILLS } from "./hero-anim.js";
 import { skillIconEl } from "./skill-icons.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { frameDefaults, framesReady, preload as preloadFrames } from "./hero-frames.js";
@@ -403,8 +403,8 @@ function poseInfo(name, hp, classId) {
   if (!pose) return { name: "idle", age: 0, skillId: null, skillName: null };
   const age = performance.now() - pose.at;
   let poseName = "idle";
-  // Painted clips are 500/600 ms. The paper doll still cuts attack and skill at 280.
-  const swingMs = framesReady(classId) && FRAME_POSE_MS[pose.kind] ? FRAME_POSE_MS[pose.kind] : 280;
+  // Brush skills run for SKILL_FX_MS. Painted attacks use the frame length; the paper doll still cuts attack at 280.
+  const swingMs = pose.kind === "skill" ? SKILL_FX_MS : (framesReady(classId) && FRAME_POSE_MS[pose.kind] ? FRAME_POSE_MS[pose.kind] : 280);
   if (pose.kind === "down") poseName = age < 800 ? "down" : "idle";
   else if ((pose.kind === "attack" || pose.kind === "skill") && age < swingMs) poseName = pose.kind;
   else if (pose.kind === "hit" && age < 180) poseName = "hit";
