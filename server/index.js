@@ -41,6 +41,17 @@ import {
 } from "./sim.js";
 import { sanitizeLook } from "../public/js/look.js";
 import { stepZones } from "./world.js";
+import {
+  addGuest,
+  buyFurniture,
+  depositItem,
+  enterHouse,
+  moveFurniture,
+  pickupFurniture,
+  placeFurniture,
+  removeGuest,
+  withdrawItem,
+} from "./house.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
@@ -150,12 +161,104 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     return leaderboard(store.all(), online, extraKey || null);
   }
 
+  function roomOf(player) {
+    if (!player) return "";
+    if (player.zoneId === "house") return `house:${player.houseOwner || player.nameKey}`;
+    return player.zoneId || "";
+  }
+
+  function houseView(player) {
+    const mine = store.house(player.nameKey);
+    const ownerKey = player.zoneId === "house" ? (player.houseOwner || player.nameKey) : null;
+    const here = ownerKey ? store.house(ownerKey) : null;
+    const host = ownerKey ? store.get(ownerKey) : null;
+    return {
+      hostName: host?.name || "",
+      own: ownerKey === player.nameKey,
+      guests: mine.guests.map((guest) => ({ name: guest.name, nameKey: guest.nameKey })),
+      visits: store.visitsFor(player.nameKey),
+      bag: { ...mine.bag },
+      placed: here ? here.placed.map((piece) => ({ ...piece })) : [],
+      storage: ownerKey === player.nameKey && here ? here.storage.map((stack) => ({ ...stack })) : null,
+    };
+  }
+
   function present(player) {
     const view = viewPlayer(player, presence());
     const account = store.getAccount(player.nameKey);
     view.dev = isDevAccount(account);
     view.playerNumber = account?.playerNumber || null;
+    view.houseHostName = player.zoneId === "house" ? (store.get(player.houseOwner || player.nameKey)?.name || "") : "";
+    view.house = houseView(player);
     return view;
+  }
+
+  function broadcastHouse(ownerKey) {
+    for (const [key, socket] of sockets) {
+      const other = store.get(key);
+      if (!other || other.zoneId !== "house") continue;
+      if ((other.houseOwner || other.nameKey) !== ownerKey) continue;
+      send(socket, { t: "full", player: present(other) });
+    }
+  }
+
+  function onHouse(ws, msg) {
+    const player = must(ws);
+    if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
+    if (!player.classId) return send(ws, { t: "err", message: "Pick a path first." });
+    const op = typeof msg.op === "string" ? msg.op : "";
+    const mine = store.house(player.nameKey);
+    let result;
+    let ownerKey = player.nameKey;
+    if (op === "enter") {
+      result = enterHouse(player, player.nameKey, { isOwner: true, isGuest: false });
+    } else if (op === "visit") {
+      const name = cleanName(msg.name || "");
+      if (!name) return send(ws, { t: "err", message: "Use a character name." });
+      const host = store.get(name.toLowerCase());
+      if (!host) return send(ws, { t: "err", message: "No hero by that name." });
+      const house = store.house(host.nameKey);
+      const isGuest = house.guests.some((guest) => guest.nameKey === player.nameKey);
+      result = enterHouse(player, host.nameKey, { isOwner: false, isGuest });
+      ownerKey = host.nameKey;
+    } else if (op === "guest-add") {
+      const name = cleanName(msg.name || "");
+      if (!name) return send(ws, { t: "err", message: "Use a character name." });
+      const guest = store.get(name.toLowerCase());
+      if (!guest) return send(ws, { t: "err", message: "No hero by that name." });
+      if (guest.nameKey === player.nameKey) return send(ws, { t: "err", message: "You already live here." });
+      result = addGuest(mine, guest);
+    } else if (op === "guest-remove") {
+      const name = cleanName(msg.name || "");
+      if (!name) return send(ws, { t: "err", message: "Use a character name." });
+      result = removeGuest(mine, name.toLowerCase());
+    } else if (op === "deposit") {
+      result = depositItem(player, mine, typeof msg.uid === "string" ? msg.uid : "");
+      ownerKey = player.nameKey;
+    } else if (op === "withdraw") {
+      result = withdrawItem(player, mine, Number(msg.index), msg.qty);
+    } else if (op === "buy") {
+      result = buyFurniture(player, mine, cleanId(msg.id) || "");
+    } else if (op === "place") {
+      result = placeFurniture(player, mine, cleanId(msg.id) || "", msg.x, msg.y, msg.flip === true);
+    } else if (op === "move") {
+      result = moveFurniture(player, mine, typeof msg.pieceId === "string" ? msg.pieceId : "", msg.x, msg.y, msg.flip === true);
+    } else if (op === "pickup") {
+      result = pickupFurniture(player, mine, typeof msg.pieceId === "string" ? msg.pieceId : "");
+    } else {
+      return send(ws, { t: "err", message: "Unknown house action." });
+    }
+    if (!result.ok) return send(ws, { t: "err", message: result.error });
+    player._dirty = true;
+    store.markDirty();
+    if (result.bought) send(ws, { t: "house-event", kind: "bought", id: result.bought.id, price: result.bought.price });
+    if (result.placed) send(ws, { t: "house-event", kind: "placed", id: result.placed.id, x: result.placed.x, y: result.placed.y });
+    if (op === "enter" || op === "visit") {
+      send(ws, { t: "fx", kind: "warp", zoneName: op === "enter" ? "My House" : `${store.get(ownerKey)?.name || "A friend"}'s House` });
+    }
+    send(ws, { t: "full", player: present(player) });
+    broadcastHouse(player.zoneId === "house" ? (player.houseOwner || player.nameKey) : player.nameKey);
+    void store.flush();
   }
 
   function blocked(nameKey) {
@@ -541,7 +644,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
         const note = { t: "fx", kind: "swap", id: player.nameKey, from: result.from, to: result.to };
         for (const [key, socket] of sockets) {
           const other = store.get(key);
-          if (!other || other.zoneId !== player.zoneId) continue;
+          if (!other || roomOf(other) !== roomOf(player)) continue;
           send(socket, note);
         }
       }
@@ -566,6 +669,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));
     if (msg.t === "unequip") return act(ws, (player) => unequip(player, typeof msg.slot === "string" ? msg.slot : ""));
     if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));
+    if (msg.t === "house") return onHouse(ws, msg);
     if (msg.t === "retrain") return act(ws, (player) => retrain(player));
     if (msg.t === "look") {
       const player = must(ws);
@@ -634,9 +738,9 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     for (const key of sockets.keys()) {
       const player = store.get(key);
       if (!player?.classId) continue;
-      const bucket = byZone.get(player.zoneId) || [];
+      const bucket = byZone.get(roomOf(player)) || [];
       bucket.push(player);
-      byZone.set(player.zoneId, bucket);
+      byZone.set(roomOf(player), bucket);
       player.lastSimAt = now;
     }
     const echoed = [];
@@ -646,7 +750,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
       events.set(player.nameKey, bucketEvents);
       if ((event.type === "hit" && event.who === "foe") || event.type === "level") {
-        echoed.push({ zoneId: player.zoneId, from: player.nameKey, event });
+        echoed.push({ room: roomOf(player), from: player.nameKey, event });
       }
       if (event.type === "level" || event.type === "loot" || event.type === "overflow" || event.type === "god") {
         player._dirty = true;
@@ -658,7 +762,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       for (const key of sockets.keys()) {
         if (key === item.from) continue;
         const other = store.get(key);
-        if (!other || other.zoneId !== item.zoneId) continue;
+        if (!other || roomOf(other) !== item.room) continue;
         const bucketEvents = events.get(key) || [];
         bucketEvents.push({ ...item.event, echo: true });
         if (bucketEvents.length > 16) bucketEvents.splice(0, bucketEvents.length - 16);
@@ -668,12 +772,12 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     for (const [key, socket] of sockets) {
       const player = store.get(key);
       if (!player?.classId) continue;
-      const zonePlayers = byZone.get(player.zoneId) || [];
+      const zonePlayers = byZone.get(roomOf(player)) || [];
       send(socket, {
         t: "tick",
         self: viewCombatant(player),
         others: zonePlayers.filter((other) => other.nameKey !== key).map(viewCombatant),
-        mobs: mobsByZone.get(player.zoneId) || [],
+        mobs: mobsByZone.get(roomOf(player)) || [],
         events: events.get(key) || [],
         social: socialView(player, presence()),
         online: sockets.size,

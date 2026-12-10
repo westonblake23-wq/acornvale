@@ -1,6 +1,6 @@
 /** Original Acornvale bestiary, groves, and gear. No borrowed names. */
 
-import { publicMaps } from "./maps.js";
+import { HOUSE_LAYOUT, publicMaps } from "./maps.js";
 
 export const CLASS_MAX_LEVEL = 126;
 export const MAX_LEVEL = CLASS_MAX_LEVEL;
@@ -403,6 +403,27 @@ export function statLine(item) {
   return bits.join(" · ") || "A keepsake";
 }
 
+/** Placeholder cozy furniture. Art can drop a sprite at /img/furniture/<id>.png, or the client can draw(ctx, x, y, flip). */
+export const FURNITURE = [
+  { id: "tatami-rug", name: "Tatami Rug", price: 120, w: 160, h: 80, place: "floor" },
+  { id: "futon", name: "Futon", price: 260, w: 120, h: 64, place: "floor" },
+  { id: "kotatsu", name: "Kotatsu", price: 380, w: 96, h: 64, place: "floor" },
+  { id: "hearth", name: "Hearth", price: 520, w: 80, h: 72, place: "floor" },
+  { id: "bookshelf", name: "Bookshelf", price: 300, w: 56, h: 96, place: "floor" },
+  { id: "pine-plant", name: "Potted Pine", price: 70, w: 40, h: 56, place: "floor" },
+  { id: "floor-lantern", name: "Floor Lantern", price: 90, w: 32, h: 56, place: "floor" },
+  { id: "low-table", name: "Low Table", price: 160, w: 88, h: 48, place: "floor" },
+  { id: "zabuton", name: "Zabuton", price: 40, w: 40, h: 32, place: "floor" },
+  { id: "bench", name: "Wooden Bench", price: 240, w: 112, h: 48, place: "floor" },
+  { id: "hanging-scroll", name: "Hanging Scroll", price: 140, w: 48, h: 88, place: "wall" },
+  { id: "noren", name: "Noren", price: 110, w: 80, h: 72, place: "wall" },
+  { id: "wall-lantern", name: "Wall Lantern", price: 80, w: 28, h: 48, place: "wall" },
+  { id: "curtains", name: "Window Curtains", price: 180, w: 112, h: 96, place: "wall" },
+  { id: "wall-plant", name: "Wall Plant", price: 75, w: 36, h: 48, place: "wall" },
+];
+
+export const FURNITURE_BY_ID = new Map(FURNITURE.map((item) => [item.id, item]));
+
 export function catalog() {
   return {
     classes: Object.values(CLASSES).map((c) => ({
@@ -457,5 +478,16 @@ export function catalog() {
     rarities: Object.keys(RARITY),
     tiers: WEAPON_TIERS,
     maps: publicMaps(),
+    furniture: FURNITURE.map((item) => ({ ...item })),
+    house: {
+      w: HOUSE_LAYOUT.w,
+      h: HOUSE_LAYOUT.h,
+      grid: HOUSE_LAYOUT.grid,
+      storageSlots: HOUSE_LAYOUT.storageSlots,
+      floor: HOUSE_LAYOUT.floor,
+      wall: HOUSE_LAYOUT.wall,
+      chest: HOUSE_LAYOUT.chest,
+      door: HOUSE_LAYOUT.door,
+    },
   };
 }

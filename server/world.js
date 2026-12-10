@@ -1,5 +1,5 @@
 import { GROVE_MOBS, mobByKind } from "./bestiary.js";
-import { MAPS } from "./maps.js";
+import { houseMap, MAPS } from "./maps.js";
 import { floorAhead, stepBody } from "../public/js/physics.js";
 import {
   activeSkill,
@@ -59,15 +59,18 @@ function makeMob(zoneId, kind, x, feet, eliteForce = false) {
 }
 
 function createWorld(zoneId) {
-  const map = MAPS[zoneId];
-  const mobs = (map.spawns || []).map((spawn) => makeMob(zoneId, spawn.kind, spawn.x, spawn.feet));
-  return { zoneId, map, mobs, bossIn: 7000, time: 0 };
+  const house = typeof zoneId === "string" && zoneId.startsWith("house:");
+  const map = house ? houseMap() : MAPS[zoneId];
+  if (!map) return null;
+  const mobs = house ? [] : (map.spawns || []).map((spawn) => makeMob(zoneId, spawn.kind, spawn.x, spawn.feet));
+  return { zoneId, map, mobs, bossIn: 7000, time: 0, house };
 }
 
 function worldFor(zoneId) {
   let world = worlds.get(zoneId);
   if (!world) {
     world = createWorld(zoneId);
+    if (!world) return null;
     worlds.set(zoneId, world);
   }
   return world;
@@ -688,10 +691,10 @@ function stepWorld(world, players, dt, emit) {
   const { map, zoneId } = world;
   const zone = ZONE_BY_ID.get(zoneId);
   world.time += dt;
-  const safe = !!zone?.safe;
+  const safe = world.house || !!zone?.safe;
   world.bossIn -= dt;
   const eliteAlive = world.mobs.some((mob) => mob.elite && mob.alive);
-  if (!safe && !eliteAlive && world.bossIn <= 0 && map.boss) {
+  if (!world.house && !safe && !eliteAlive && world.bossIn <= 0 && map.boss) {
     const stats = (GROVE_MOBS[zoneId] || []).find((mob) => mob.elite);
     if (stats) {
       world.mobs.push(makeMob(zoneId, stats.kind, map.boss.x, map.boss.feet, true));
@@ -768,7 +771,7 @@ function stepWorld(world, players, dt, emit) {
   }
   separate(players);
 
-  for (const mob of world.mobs) stepMob(mob, players, map, dt, zoneId);
+  if (!world.house) for (const mob of world.mobs) stepMob(mob, players, map, dt, zoneId);
   world.mobs = world.mobs.filter((mob) => mob.alive || !mob.elite);
   for (const mob of world.mobs) {
     if (!mob.alive || mob.cool > 0) continue;
@@ -790,6 +793,7 @@ export function stepZones(grouped, dtMs, emit) {
   const dt = Math.max(16, Math.min(80, dtMs));
   for (const [zoneId, players] of grouped) {
     const world = worldFor(zoneId);
+    if (!world) continue;
     let bank = (leftover.get(zoneId) || 0) + dt;
     let guard = 0;
     while (bank >= 32 && guard < 3) {

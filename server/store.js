@@ -15,8 +15,45 @@ function blank() {
     chat: [],
     bans: new Map(),
     audit: [],
+    houses: new Map(),
     nextPlayerNumber: PLAYER_NUMBER_START,
   };
+}
+
+function blankHouse() {
+  return { guests: [], storage: [], bag: {}, placed: [] };
+}
+
+function houseRow(state, ownerKey) {
+  let row = state.houses.get(ownerKey);
+  if (!row) {
+    row = blankHouse();
+    state.houses.set(ownerKey, row);
+  }
+  return row;
+}
+
+function packHouses(state) {
+  return [...state.houses.entries()].map(([ownerKey, house]) => ({
+    ownerKey,
+    guests: house.guests,
+    storage: house.storage,
+    bag: house.bag,
+    placed: house.placed,
+  }));
+}
+
+function unpackHouses(state, rows) {
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    if (!row?.ownerKey) continue;
+    state.houses.set(row.ownerKey, {
+      guests: Array.isArray(row.guests) ? row.guests : [],
+      storage: Array.isArray(row.storage) ? row.storage : [],
+      bag: row.bag && typeof row.bag === "object" ? row.bag : {},
+      placed: Array.isArray(row.placed) ? row.placed : [],
+    });
+  }
 }
 
 function playerSnapshot(player) {
@@ -82,6 +119,7 @@ function bindApi(state, persist, close = async () => {}) {
       chat: state.chat.slice(-40),
       bans: [...state.bans.values()],
       audit: state.audit.slice(-400),
+      houses: packHouses(state),
       nextPlayerNumber: state.nextPlayerNumber,
     };
     writing = writing.then(() => persist(snapshot)).catch((error) => {
@@ -224,6 +262,17 @@ function bindApi(state, persist, close = async () => {}) {
       if (state.audit.length > 400) state.audit.splice(0, state.audit.length - 400);
       markDirty();
     },
+    house(ownerKey) {
+      return houseRow(state, ownerKey);
+    },
+    visitsFor(nameKey) {
+      const rows = [];
+      for (const [ownerKey, house] of state.houses) {
+        if (!house.guests.some((guest) => guest.nameKey === nameKey)) continue;
+        rows.push({ ownerKey, name: state.players[ownerKey]?.name || ownerKey });
+      }
+      return rows.sort((a, b) => a.name.localeCompare(b.name));
+    },
     markDirty,
     flush,
     close,
@@ -261,6 +310,7 @@ async function createFileStore(dataDir) {
       }
     }
     if (Array.isArray(parsed.audit)) state.audit = parsed.audit.slice(-400);
+    unpackHouses(state, parsed.houses);
     const numbered = sealPlayerNumbers(state, parsed.nextPlayerNumber);
     const api = bindApi(state, async (snapshot) => {
       const tmp = `${file}.${process.pid}.tmp`;
@@ -270,6 +320,7 @@ async function createFileStore(dataDir) {
         chat: snapshot.chat,
         bans: snapshot.bans,
         audit: snapshot.audit,
+        houses: snapshot.houses || [],
         nextPlayerNumber: snapshot.nextPlayerNumber,
       }));
       await rename(tmp, file);
@@ -288,6 +339,7 @@ async function createFileStore(dataDir) {
       chat: snapshot.chat,
       bans: snapshot.bans,
       audit: snapshot.audit,
+      houses: snapshot.houses || [],
       nextPlayerNumber: snapshot.nextPlayerNumber,
     }));
     await rename(tmp, file);
@@ -332,6 +384,22 @@ export const PG_SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS audit_log (
       id INT PRIMARY KEY,
       entries JSONB NOT NULL
+    )`,
+  `CREATE TABLE IF NOT EXISTS house_guests (
+      owner_key TEXT NOT NULL,
+      guest_key TEXT NOT NULL,
+      guest_name TEXT NOT NULL,
+      added_at BIGINT NOT NULL,
+      PRIMARY KEY (owner_key, guest_key)
+    )`,
+  `CREATE TABLE IF NOT EXISTS house_storage (
+      owner_key TEXT PRIMARY KEY,
+      items JSONB NOT NULL
+    )`,
+  `CREATE TABLE IF NOT EXISTS house_furniture (
+      owner_key TEXT PRIMARY KEY,
+      bag JSONB NOT NULL,
+      placed JSONB NOT NULL
     )`,
 ];
 
@@ -400,6 +468,24 @@ async function createPgStore(connectionString) {
   }
   const audit = await query("SELECT entries FROM audit_log WHERE id = 1");
   if (Array.isArray(audit.rows[0]?.entries)) state.audit = audit.rows[0].entries.slice(-400);
+  const guestRows = await query("SELECT owner_key, guest_key, guest_name, added_at FROM house_guests");
+  for (const row of guestRows.rows) {
+    houseRow(state, row.owner_key).guests.push({
+      nameKey: row.guest_key,
+      name: row.guest_name,
+      at: Number(row.added_at) || 0,
+    });
+  }
+  const stored = await query("SELECT owner_key, items FROM house_storage");
+  for (const row of stored.rows) {
+    houseRow(state, row.owner_key).storage = Array.isArray(row.items) ? row.items : [];
+  }
+  const furnished = await query("SELECT owner_key, bag, placed FROM house_furniture");
+  for (const row of furnished.rows) {
+    const house = houseRow(state, row.owner_key);
+    house.bag = row.bag && typeof row.bag === "object" ? row.bag : {};
+    house.placed = Array.isArray(row.placed) ? row.placed : [];
+  }
 
   const api = bindApi(state, async (snapshot) => {
     const client = await pool.connect();
@@ -479,6 +565,31 @@ async function createPgStore(connectionString) {
          ON CONFLICT (id) DO UPDATE SET entries = EXCLUDED.entries`,
         [JSON.stringify(snapshot.audit)],
       );
+      await client.query("DELETE FROM house_guests");
+      await client.query("DELETE FROM house_storage");
+      await client.query("DELETE FROM house_furniture");
+      for (const house of snapshot.houses || []) {
+        for (const guest of house.guests || []) {
+          await client.query(
+            `INSERT INTO house_guests (owner_key, guest_key, guest_name, added_at) VALUES ($1, $2, $3, $4)`,
+            [house.ownerKey, guest.nameKey, guest.name, guest.at || 0],
+          );
+        }
+        if ((house.storage || []).length) {
+          await client.query(
+            `INSERT INTO house_storage (owner_key, items) VALUES ($1, $2::jsonb)`,
+            [house.ownerKey, JSON.stringify(house.storage)],
+          );
+        }
+        const bag = house.bag && typeof house.bag === "object" ? house.bag : {};
+        const placed = Array.isArray(house.placed) ? house.placed : [];
+        if (Object.keys(bag).length || placed.length) {
+          await client.query(
+            `INSERT INTO house_furniture (owner_key, bag, placed) VALUES ($1, $2::jsonb, $3::jsonb)`,
+            [house.ownerKey, JSON.stringify(bag), JSON.stringify(placed)],
+          );
+        }
+      }
       await client.query("COMMIT");
     } catch (error) {
       if (isDbTimeout(error)) logDbTimeout(error, connectionString, BOOT_DB_TIMEOUT_MS);

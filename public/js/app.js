@@ -2,6 +2,7 @@ import { SKILLS } from "./hero-anim.js";
 import { skillReadyEvent } from "./skill-ready.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
+import { startTitle, TITLE_VERSION } from "./title.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
 import * as WorldBG from "./world-bg.js";
 import { stepBody } from "./physics.js";
@@ -34,6 +35,8 @@ const S = {
   spawnId: null,
   spawnGrade: null,
   spawnFilters: { classId: "all", grade: "all", slot: "all" },
+  houseEdit: false,
+  placeId: null,
   body: null,
   auto: true,
   bursts: [],
@@ -205,7 +208,24 @@ function classOf(id) {
 }
 
 function zoneOf(id) {
+  if (id === "house") {
+    const mine = !S.me?.houseOwner || S.me.houseOwner === S.me.id;
+    return {
+      id: "house",
+      name: mine ? "My House" : `${S.me?.houseHostName || "A friend"}'s House`,
+      safe: true,
+      sky: ["#3a2418", "#6a4632"],
+      hill: "#4a3024",
+      ground: "#6b4228",
+      accent: "#e7c48a",
+    };
+  }
   return S.catalog?.zones.find((row) => row.id === id) || null;
+}
+
+function mapFor(zoneId) {
+  if (zoneId === "house") return S.catalog?.maps?.house || null;
+  return S.catalog?.maps?.[zoneId] || null;
 }
 
 let backdropKey = "";
@@ -838,6 +858,120 @@ function renderBag() {
   window.AcornUI?.onBagRender();
 }
 
+function renderHouse() {
+  const node = $("house-body");
+  const me = S.me;
+  if (!node || !me) return;
+  const house = me.house || { guests: [], visits: [], bag: {}, placed: [] };
+  const own = me.zoneId !== "house" || !me.houseOwner || me.houseOwner === me.id;
+  const furniture = S.catalog?.furniture || [];
+  const byId = new Map(furniture.map((item) => [item.id, item]));
+  fill(node, [
+    el("div", { class: "house-row" },
+      el("button", { type: "button", class: "primary", text: "Enter my house", onclick: () => send({ t: "house", op: "enter" }) }),
+      own && me.zoneId === "house"
+        ? el("button", { type: "button", class: S.houseEdit ? "primary" : "ghost", text: S.houseEdit ? "Done editing" : "Edit room", onclick: () => { S.houseEdit = !S.houseEdit; renderHouse(); } })
+        : null,
+    ),
+    el("h3", { text: "Guests" }),
+    el("form", { id: "guest-form", class: "friend-form" },
+      el("input", { id: "guest-name", maxlength: "16", placeholder: "Character name", autocomplete: "off" }),
+      el("button", { type: "submit", text: "Add" }),
+    ),
+    ...(house.guests || []).map((guest) => el("article", { class: "card" },
+      el("div", { class: "card-top" },
+        el("b", { text: guest.name }),
+        el("button", { type: "button", class: "ghost slim", text: "Remove", onclick: () => send({ t: "house", op: "guest-remove", name: guest.name }) }),
+      ),
+    )),
+    (house.guests || []).length ? null : el("p", { class: "fine", text: "No guests yet. Only you can come in." }),
+    el("h3", { text: "Friends' houses" }),
+    ...(house.visits || []).map((visit) => el("article", { class: "card" },
+      el("div", { class: "card-top" },
+        el("b", { text: `${visit.name}'s House` }),
+        el("button", { type: "button", class: "primary slim", text: "Visit", onclick: () => send({ t: "house", op: "visit", name: visit.name }) }),
+      ),
+    )),
+    (house.visits || []).length ? null : el("p", { class: "fine", text: "Houses that have added you show up here." }),
+    el("h3", { text: "Furniture shop" }),
+    ...furniture.map((item) => el("article", { class: "card" },
+      el("div", { class: "card-top" },
+        el("b", { text: item.name }),
+        el("span", { text: item.place === "wall" ? "Wall" : "Floor" }),
+      ),
+      el("div", { class: "fine", text: `${item.w}×${item.h} · ${house.bag?.[item.id] || 0} owned` }),
+      el("button", {
+        type: "button",
+        class: "primary slim",
+        text: `Buy · ${fmt(item.price)}`,
+        disabled: me.gold < item.price,
+        onclick: () => send({ t: "house", op: "buy", id: item.id }),
+      }),
+    )),
+    S.houseEdit ? el("h3", { text: "Place from your pile" }) : null,
+    S.houseEdit ? el("div", { class: "spawn-chiprow" },
+      ...Object.entries(house.bag || {}).filter(([, qty]) => qty > 0).map(([id, qty]) => {
+        const spec = byId.get(id);
+        return el("button", {
+          type: "button",
+          class: S.placeId === id ? "on" : "",
+          text: `${spec?.name || id} ×${qty}`,
+          onclick: () => { S.placeId = id; renderHouse(); },
+        });
+      }),
+    ) : null,
+    S.houseEdit ? el("p", { class: "fine", text: "Tap the floor or the wall to place the selected piece. It snaps to the grid." }) : null,
+    S.houseEdit ? el("h3", { text: "In the room" }) : null,
+    ...(S.houseEdit ? (house.placed || []).map((piece) => el("article", { class: "card" },
+      el("b", { text: byId.get(piece.id)?.name || piece.id }),
+      el("div", { class: "house-row" },
+        el("button", { type: "button", class: "ghost slim", text: "Flip", onclick: () => send({ t: "house", op: "move", pieceId: piece.pieceId, x: piece.x, y: piece.y, flip: !piece.flip }) }),
+        el("button", { type: "button", class: "ghost slim", text: "Nudge", onclick: () => send({ t: "house", op: "move", pieceId: piece.pieceId, x: piece.x + 8, y: piece.y, flip: !!piece.flip }) }),
+        el("button", { type: "button", class: "ghost slim", text: "Pick up", onclick: () => send({ t: "house", op: "pickup", pieceId: piece.pieceId }) }),
+      ),
+    )) : []),
+  ]);
+  $("guest-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = $("guest-name")?.value || "";
+    if (!name.trim()) return;
+    send({ t: "house", op: "guest-add", name });
+    $("guest-name").value = "";
+  });
+}
+
+function renderStorage() {
+  const node = $("storage-body");
+  const me = S.me;
+  if (!node || !me) return;
+  const storage = me.house?.storage;
+  if (!storage) {
+    fill(node, [el("p", { text: "Only the owner can open this chest." })]);
+    return;
+  }
+  fill(node, [
+    el("p", { class: "fine", text: `${storage.length} / 48 stacks. Matching items pile up.` }),
+    el("div", { class: "storage-grid" },
+      el("div", { class: "storage-col" },
+        el("h3", { text: "Bag" }),
+        ...me.inventory.map((item) => el("button", {
+          type: "button",
+          text: `Store ${item.name}`,
+          onclick: () => send({ t: "house", op: "deposit", uid: item.uid }),
+        })),
+      ),
+      el("div", { class: "storage-col" },
+        el("h3", { text: "Chest" }),
+        ...storage.map((stack, index) => el("button", {
+          type: "button",
+          text: `Take ${stack.name} ×${stack.qty || 1}`,
+          onclick: () => send({ t: "house", op: "withdraw", index, qty: 1 }),
+        })),
+      ),
+    ),
+  ]);
+}
+
 function renderWorld() {
   const me = S.me;
   if (!me || !S.catalog) return;
@@ -870,7 +1004,18 @@ function renderWorld() {
   };
   const hall = S.catalog.zones.find((zone) => zone.id === "guild");
   const groves = S.catalog.zones.filter((zone) => zone.id !== "guild");
+  const visits = me.house?.visits || [];
   fill($("zone-list"), [
+    el("h3", { text: "My House" }),
+    el("button", { type: "button", class: "primary", text: me.zoneId === "house" && me.houseOwner === me.id ? "You are home" : "Enter my house", onclick: () => send({ t: "house", op: "enter" }) }),
+    el("h3", { text: "Friends' houses" }),
+    ...visits.map((visit) => el("button", {
+      type: "button",
+      class: "ghost",
+      text: `Visit ${visit.name}'s House`,
+      onclick: () => send({ t: "house", op: "visit", name: visit.name }),
+    })),
+    visits.length ? null : el("p", { class: "fine", text: "No one has added you as a guest." }),
     hall ? cardFor(hall, true) : null,
     ...groves.map((zone) => cardFor(zone, false)),
   ]);
@@ -1073,14 +1218,27 @@ function placePortal() {
   }
   let to = spot.to;
   let label = spot.label;
-  if (S.me?.zoneId === "guild") {
-    const back = S.me.returnZone && S.me.returnZone !== "guild" ? S.me.returnZone : "clover";
+  if (S.me?.zoneId === "guild" || S.me?.zoneId === "house") {
+    const back = S.me.returnZone && S.me.returnZone !== "guild" && S.me.returnZone !== "house" ? S.me.returnZone : "clover";
     to = back;
     label = zoneOf(back)?.name || "Way out";
   }
   button.classList.remove("hidden");
   button.textContent = label;
   button.dataset.to = to;
+  button.style.left = `${Math.max(8, spot.x)}px`;
+  button.style.top = `${spot.y}px`;
+}
+
+function placeChest() {
+  const button = $("btn-chest");
+  const spot = renderState.chest;
+  if (!button) return;
+  if (!spot?.own) {
+    button.classList.add("hidden");
+    return;
+  }
+  button.classList.remove("hidden");
   button.style.left = `${Math.max(8, spot.x)}px`;
   button.style.top = `${spot.y}px`;
 }
@@ -1241,7 +1399,9 @@ function applyFull(player) {
   S.me = player;
   warmBackdrop(player?.zoneId);
   syncDev(player);
-  S.map = S.catalog?.maps?.[player.zoneId] || S.map;
+  S.map = mapFor(player.zoneId) || S.map;
+  if ($("panel-house")?.classList.contains("active")) renderHouse();
+  if ($("panel-storage")?.classList.contains("active")) renderStorage();
   S.weaponRarity = player.equipment?.weapon?.rarity || null;
   S.me.weapon = clientWeapon(player.equipment?.weapon);
   updateHud();
@@ -1275,6 +1435,8 @@ function applyTick(msg) {
     }
   }
   S.me.zoneId = self.zoneId;
+  if (self.houseOwner) S.me.houseOwner = self.houseOwner;
+  else if (self.zoneId !== "house") S.me.houseOwner = null;
   warmBackdrop(self.zoneId);
   S.monster = self.monster;
   S.weaponRarity = self.weaponRarity;
@@ -1283,7 +1445,7 @@ function applyTick(msg) {
   if (self.loadout) S.me.loadout = self.loadout;
   S.others = msg.others || [];
   S.mobs = msg.mobs || [];
-  S.map = S.catalog?.maps?.[self.zoneId] || null;
+  S.map = mapFor(self.zoneId);
   S.here = msg.here || 1;
   if (msg.social) {
     S.me.social = msg.social;
@@ -1323,7 +1485,7 @@ function onWelcome(msg) {
   show("game");
   warmBackdrop(msg.player.zoneId);
   S.auto = msg.player.autoHunt !== false;
-  S.map = msg.catalog?.maps?.[msg.player.zoneId] || null;
+  S.map = mapFor(msg.player.zoneId);
   applyFull(msg.player);
   pushLine("Your hero stretches, ready for the grove.");
   sendInput(true);
@@ -1351,7 +1513,13 @@ function onMessage(msg) {
     if (msg.player.classId) show("game");
   } else if (msg.t === "tick") applyTick(msg);
   else if (msg.t === "fx" && msg.kind === "swap") noteClassSwap(msg.id, msg.from, msg.to);
-  else if (msg.t === "fx" && msg.kind === "warp") {
+  else if (msg.t === "house-event") {
+    if (msg.kind === "placed") {
+      window.dispatchEvent(new CustomEvent("acorn:furniture-placed", { detail: { id: msg.id, x: msg.x, y: msg.y } }));
+    } else if (msg.kind === "bought") {
+      window.dispatchEvent(new CustomEvent("acorn:furniture-bought", { detail: { id: msg.id, price: msg.price } }));
+    }
+  } else if (msg.t === "fx" && msg.kind === "warp") {
     S.warpUntil = performance.now() + 700;
     warmBackdrop(S.me?.zoneId);
     if (msg.zoneName) toast(`You step into ${msg.zoneName}.`);
@@ -1394,6 +1562,8 @@ const SHEET_TITLES = {
   skills: "Skills",
   bag: "Inventory",
   world: "World",
+  house: "House",
+  storage: "Storage",
   social: "World Chat",
   friends: "Friends",
   dev: "Dev",
@@ -1442,6 +1612,8 @@ function activate(tab) {
     renderDev();
     send({ t: "dev-bans" });
   }
+  if (tab === "house") renderHouse();
+  if (tab === "storage") renderStorage();
   window.AcornUI?.onSheetOpen(tab);
 }
 
@@ -1539,7 +1711,11 @@ function pruneGhosts(prefix, live) {
 function groveMates() {
   const zone = S.me?.zoneId;
   const mine = S.me?.name?.toLowerCase();
-  return (S.others || []).filter((hero) => hero.zoneId === zone && hero.id !== mine);
+  return (S.others || []).filter((hero) => {
+    if (hero.zoneId !== zone || hero.id === mine) return false;
+    if (zone === "house" && hero.houseOwner !== S.me?.houseOwner) return false;
+    return true;
+  });
 }
 
 function gateLevel(me) {
@@ -1551,6 +1727,9 @@ function heroView(hero, pose, pos) {
   return {
     name: hero.name,
     id: hero.id || hero.name?.toLowerCase(),
+    zoneId: hero.zoneId,
+    houseOwner: hero.houseOwner || null,
+    ownHouse: hero.zoneId === "house" && (!hero.houseOwner || hero.houseOwner === (hero.id || hero.name?.toLowerCase())),
     level: hero.level,
     classLevel: hero.classLevel,
     className: hero.className || job?.name || "",
@@ -1614,6 +1793,10 @@ function snapshot() {
   return {
     zone,
     map: S.map,
+    house: {
+      placed: me?.house?.placed || [],
+      catalog: S.catalog?.furniture || [],
+    },
     self: me && job ? heroView(me, poseInfo(me.name, me.hp), S.body) : null,
     mobs: mobs.map((mob) => {
       const ghost = smoothed(`mob:${mob.id}`, mob.x, mob.y, dt);
@@ -1867,6 +2050,7 @@ $("btn-effects").addEventListener("click", () => {
 setInterval(() => {
   placePortal();
   placeNpc();
+  placeChest();
   sendInput(false);
 }, 80);
 $("player-id")?.addEventListener("click", () => {
@@ -1933,6 +2117,24 @@ $("btn-portal").addEventListener("click", () => {
 
 $("combat-log").textContent = S.lines.join("\n");
 createStage($("stage"), snapshot);
+$("btn-chest")?.addEventListener("click", () => activate("storage"));
+$("stage")?.addEventListener("pointerdown", (event) => {
+  if (!S.houseEdit || !S.placeId || S.me?.zoneId !== "house") return;
+  if (S.me.houseOwner && S.me.houseOwner !== S.me.id) return;
+  const rect = $("stage").getBoundingClientRect();
+  const x = ((event.clientX - rect.left) / rect.width) * (renderState.viewW || rect.width) + (renderState.camX || 0);
+  const y = ((event.clientY - rect.top) / rect.height) * (renderState.viewH || rect.height) + (renderState.camY || 0) - (renderState.drop || 0);
+  send({ t: "house", op: "place", id: S.placeId, x, y, flip: false });
+});
+const titleVersion = document.querySelector(".title-version");
+if (titleVersion) titleVersion.textContent = TITLE_VERSION;
+const stopTitle = startTitle($("title-canvas"), { reduce: S.reduce });
+function dismissTitle() {
+  $("screen-title")?.classList.add("hidden");
+  stopTitle();
+  $("screen-title")?.removeEventListener("pointerdown", dismissTitle);
+}
+$("screen-title")?.addEventListener("pointerdown", dismissTitle);
 connect();
 
 if ("serviceWorker" in navigator) {

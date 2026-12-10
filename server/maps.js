@@ -100,6 +100,33 @@ function hall() {
   };
 }
 
+/** Bare player house. Same footprint as the Guild Hall. Art can replace the paint via /img/house-bg.png. */
+export const HOUSE_LAYOUT = {
+  w: 720,
+  h: 560,
+  grid: 8,
+  storageSlots: 48,
+  floor: { x0: 24, y0: 300, x1: 696, y1: 478 },
+  wall: { x0: 104, y0: 88, x1: 640, y1: 268 },
+  chest: { x: 248, y: 406, w: 84, h: 72 },
+  door: { x: 16, y: 392, w: 64, h: 94 },
+};
+
+export function houseMap() {
+  const box = HOUSE_LAYOUT;
+  return {
+    w: box.w,
+    h: box.h,
+    platforms: [plat(0, 486, box.w)],
+    ladders: [],
+    spawn: { x: 120, y: 446 },
+    spawns: [],
+    portals: [{ id: "out", x: box.door.x, y: box.door.y, w: box.door.w, h: box.door.h, to: "clover", label: "Way out" }],
+    npcs: [],
+    chest: { id: "storage", ...box.chest },
+  };
+}
+
 export const MAPS = {
   guild: hall(),
   clover: grove({
@@ -249,5 +276,16 @@ export function publicMaps() {
       npcs: map.npcs || [],
     };
   }
+  const home = houseMap();
+  out.house = {
+    w: home.w,
+    h: home.h,
+    platforms: home.platforms,
+    ladders: home.ladders,
+    spawn: home.spawn,
+    portals: home.portals,
+    npcs: [],
+    chest: home.chest,
+  };
   return out;
 }

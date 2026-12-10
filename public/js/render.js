@@ -1,5 +1,15 @@
 import * as HeroAnim from "./hero-anim.js";
 import * as WorldBG from "./world-bg.js";
+import { drawFurniture } from "./furniture.js";
+
+let houseBg = null;
+let houseBgReady = false;
+if (typeof Image === "function") {
+  houseBg = new Image();
+  houseBg.onload = () => { houseBgReady = houseBg.naturalWidth > 0; };
+  houseBg.onerror = () => { houseBgReady = false; };
+  houseBg.src = "/img/house-bg.png";
+}
 
 const fxState = new Map();
 
@@ -112,7 +122,18 @@ function eye(ctx, x, y, iris, big = false) {
 
 const ANIM_CLASS = { warrior: "Warrior", mage: "Mage", archer: "Archer", thief: "Thief" };
 
-export const renderState = { autoLow: false, effects: "high", viewW: 390, portal: null, npc: null };
+export const renderState = {
+  autoLow: false,
+  effects: "high",
+  viewW: 390,
+  viewH: 480,
+  camX: 0,
+  camY: 0,
+  drop: 0,
+  portal: null,
+  npc: null,
+  chest: null,
+};
 
 // Spirit Piercer reaches 499px to one side at 3x and scale 1. On a narrow phone
 // that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
@@ -446,12 +467,84 @@ function drawClassCounter(ctx, npc, now, low) {
   ctx.fill();
 }
 
-function drawScenery(ctx, zone, map, now, low) {
+function drawBareHouse(ctx, map, now) {
+  if (houseBgReady) {
+    ctx.drawImage(houseBg, 0, 0, map.w, map.h);
+    return;
+  }
+  const wall = ctx.createLinearGradient(0, 0, 0, 486);
+  wall.addColorStop(0, "#4a3028");
+  wall.addColorStop(0.55, "#6b4636");
+  wall.addColorStop(1, "#3a261c");
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, map.w, 486);
+  ctx.fillStyle = "#2a1c16";
+  ctx.fillRect(0, 0, map.w, 36);
+  ctx.fillStyle = "#c4a574";
+  for (let y = 0; y < 486; y += 28) ctx.fillRect(0, y, 18, 20);
+  ctx.fillRect(map.w - 18, 0, 18, 486);
+  ctx.fillStyle = "#8d6a45";
+  for (let x = 0; x < map.w; x += 36) ctx.fillRect(x, 486, 34, 74);
+  ctx.fillStyle = "#5c4030";
+  ctx.fillRect(0, 470, map.w, 8);
+  ctx.fillStyle = "#d7c4a2";
+  ctx.fillRect(250, 120, 150, 110);
+  ctx.fillStyle = "#8ec8f5";
+  ctx.fillRect(262, 132, 126, 86);
+  ctx.strokeStyle = "#6b442c";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(250, 120, 150, 110);
+  ctx.beginPath();
+  ctx.moveTo(325, 132);
+  ctx.lineTo(325, 218);
+  ctx.moveTo(262, 175);
+  ctx.lineTo(388, 175);
+  ctx.stroke();
+  const glow = ctx.createRadialGradient(360, 300, 10, 360, 340, 220);
+  glow.addColorStop(0, "rgba(255, 196, 120, 0.35)");
+  glow.addColorStop(1, "rgba(255, 180, 90, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(160, 140, 400, 340);
+  const chest = map.chest || { x: 600, y: 406, w: 84, h: 72 };
+  ctx.fillStyle = "#6b3a22";
+  roundRect(ctx, chest.x, chest.y, chest.w, chest.h, 8);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#e7c48a";
+  ctx.fillRect(chest.x + 8, chest.y + chest.h / 2 - 3, chest.w - 16, 6);
+  ctx.beginPath();
+  ctx.arc(chest.x + chest.w / 2, chest.y + chest.h / 2 + 8, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#3a2418";
+  roundRect(ctx, 16, 392, 64, 94, 6);
+  ctx.fill();
+  ctx.fillStyle = `rgba(255, 210, 140, ${0.35 + Math.sin(now / 280) * 0.08})`;
+  ctx.beginPath();
+  ctx.arc(360, 250, 18, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawScenery(ctx, zone, map, now, low, layout) {
   // Trees, gates, lanterns, and the hall walls come from world-bg.js.
   // The Class Master desk and the way out stay, because they are the hall's controls.
   if (zone?.id === "guild") {
     for (const npc of map.npcs || []) drawClassCounter(ctx, npc, now, low);
     for (const portal of map.portals || []) drawDoor(ctx, portal, "Way out");
+  }
+  if (zone?.id === "house") {
+    drawBareHouse(ctx, map, now);
+    const catalog = new Map((layout?.catalog || []).map((item) => [item.id, item]));
+    for (const piece of layout?.placed || []) {
+      const spec = catalog.get(piece.id);
+      drawFurniture(ctx, {
+        id: piece.id,
+        x: piece.x,
+        y: piece.y,
+        w: spec?.w || 48,
+        h: spec?.h || 48,
+        flip: !!piece.flip,
+      });
+    }
   }
 }
 
@@ -622,12 +715,19 @@ function draw(ctx, snap, now, view, cam, dt) {
   const shot = followCamera(cam, self, map, view, zone?.id || "", dt);
   const floor = (map.platforms || []).reduce((max, platform) => Math.max(max, platform.y), map.h - 74);
   const drop = view.h > map.h ? Math.max(0, view.h - 168 - floor) : 0;
+  renderState.camX = shot.x;
+  renderState.camY = shot.y;
+  renderState.drop = drop;
   const low = snap.effects === "low";
-  WorldBG.drawBack(ctx, zone, map, view, shot, drop, now, { low });
+  if (zone?.id !== "house") WorldBG.drawBack(ctx, zone, map, view, shot, drop, now, { low });
+  else {
+    ctx.fillStyle = "#2a1c16";
+    ctx.fillRect(0, 0, view.w, view.h);
+  }
 
   ctx.save();
   ctx.translate(-shot.x, -shot.y + drop);
-  drawScenery(ctx, zone, map, now, low);
+  drawScenery(ctx, zone, map, now, low, snap.house);
   const heroX = (self.x || 0) + 13;
   let portal = null;
   let npcSpot = null;
@@ -652,6 +752,15 @@ function draw(ctx, snap, now, view, cam, dt) {
     };
   }
   renderState.npc = npcSpot;
+  if (zone?.id === "house" && map.chest) {
+    renderState.chest = {
+      x: map.chest.x - shot.x,
+      y: Math.max(72, map.chest.y - shot.y + drop - 28),
+      own: !!snap.self?.ownHouse,
+    };
+  } else {
+    renderState.chest = null;
+  }
   drawPlatforms(ctx, map, zone);
   for (const mob of snap.mobs || []) {
     drawMonster(ctx, mob, now);
@@ -692,7 +801,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   drawFloaters(ctx, snap.floaters || [], now);
   ctx.restore();
 
-  WorldBG.drawFront(ctx, zone, view, shot, now, { low, reduce: snap.reduce });
+  if (zone?.id !== "house") WorldBG.drawFront(ctx, zone, view, shot, now, { low, reduce: snap.reduce });
   if (snap.speedUntil > now) speedLines(ctx, view, now);
   if (snap.cutin && snap.cutin.until > now) cutIn(ctx, snap.cutin, view);
   if (snap.levelFx && now < snap.levelFx.until) {
@@ -752,6 +861,7 @@ export function createStage(canvas, getSnapshot) {
     if (Math.abs(cssW - view.w) >= 2) view.w = cssW;
     if (Math.abs(cssH - view.h) >= 2) view.h = cssH;
     renderState.viewW = view.w;
+    renderState.viewH = view.h;
     ctx.setTransform(canvas.width / view.w, 0, 0, canvas.height / view.h, 0, 0);
     draw(ctx, getSnapshot() || {}, now, view, cam, dt);
     requestAnimationFrame(frame);

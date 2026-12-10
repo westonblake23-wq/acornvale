@@ -18,6 +18,15 @@
 </head>
 <body>
   <div id="app">
+    <section id="screen-title" class="screen-title">
+      <canvas id="title-canvas" aria-hidden="true"></canvas>
+      <div class="title-mark">
+        <img id="title-logo" alt="" hidden>
+        <h1>Acornvale</h1>
+        <p class="title-start">Tap to Start</p>
+      </div>
+      <p class="title-version">v33</p>
+    </section>
     <section id="screen-login" class="screen">
       <div class="diorama" aria-hidden="true">
         <div class="sun"></div>
@@ -101,6 +110,7 @@
         </header>
         <button id="btn-auto" class="auto-toggle on" type="button">Auto</button>
         <button id="btn-portal" class="portal-tap hidden" type="button">The Guild Hall</button>
+        <button id="btn-chest" class="portal-tap hidden" type="button">Storage</button>
         <button id="btn-npc" class="portal-tap hidden" type="button">Class Master</button>
         <div id="class-panel" class="class-panel hidden">
           <div class="class-card">
@@ -162,6 +172,7 @@
                 <button type="button" data-tab="skills"><span class="menu-glyph" aria-hidden="true">✦</span>Skills<span id="dot-skills" class="dot hidden"></span></button>
                 <button type="button" data-tab="bag"><span class="menu-glyph" aria-hidden="true">▣</span>Bag</button>
                 <button type="button" data-tab="world"><span class="menu-glyph" aria-hidden="true">⌖</span>World</button>
+                <button type="button" data-tab="house"><span class="menu-glyph" aria-hidden="true">⌂</span>House</button>
                 <button type="button" data-tab="social"><span class="menu-glyph" aria-hidden="true">✉</span>Town<span id="dot-town" class="dot hidden"></span></button>
                 <button type="button" data-tab="friends"><span class="menu-glyph" aria-hidden="true">☺</span>Friends<span id="dot-friends" class="dot hidden"></span></button>
                 <button id="menu-dev" type="button" data-tab="dev" class="hidden"><span class="menu-glyph" aria-hidden="true">⚑</span>Dev</button>
@@ -233,6 +244,12 @@
             </section>
             <section id="panel-world" class="panel">
               <div id="zone-list"></div>
+            </section>
+            <section id="panel-house" class="panel">
+              <div id="house-body"></div>
+            </section>
+            <section id="panel-storage" class="panel">
+              <div id="storage-body"></div>
             </section>
             <section id="panel-social" class="panel">
               <div class="subtabs">

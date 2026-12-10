@@ -23,7 +23,7 @@ import {
   statLine,
   xpToNext,
 } from "./content.js";
-import { MAPS } from "./maps.js";
+import { houseMap, MAPS } from "./maps.js";
 
 const ACTIVE = { warrior: "cleave", mage: "arc", archer: "volley", thief: "stab" };
 const STAT_KEYS = ["str", "dex", "int", "luk"];
@@ -167,7 +167,7 @@ function spawnShift(nameKey) {
 }
 
 export function ensureBody(player) {
-  const map = MAPS[player.zoneId] || MAPS.clover;
+  const map = player.zoneId === "house" ? houseMap() : (MAPS[player.zoneId] || MAPS.clover);
   if (!player.body || player.body.zoneId !== player.zoneId) {
     player.body = {
       zoneId: player.zoneId,
@@ -205,8 +205,13 @@ export function normalize(player) {
   player.xp = Math.max(0, Math.floor(player.xp || 0));
   player.skillPoints = Math.max(0, Math.floor(player.skillPoints || 0));
   if (player.hp == null) player.hp = 1;
-  if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
-  if (!player.returnZone || player.returnZone === "guild" || !ZONE_BY_ID.has(player.returnZone)) player.returnZone = "clover";
+  if (player.zoneId === "house") {
+    if (typeof player.houseOwner !== "string" || !player.houseOwner) player.houseOwner = player.nameKey;
+  } else {
+    player.houseOwner = null;
+    if (!player.zoneId || !ZONE_BY_ID.has(player.zoneId)) player.zoneId = "clover";
+  }
+  if (!player.returnZone || player.returnZone === "guild" || player.returnZone === "house" || !ZONE_BY_ID.has(player.returnZone)) player.returnZone = "clover";
   player.input ||= {};
   player.cool ||= { swing: 0, skill: 0 };
   player.cool.slots ||= {};
@@ -881,7 +886,7 @@ function monsterStrike(player, derived, rng, emit) {
 
 export function tick(player, dt, rng = Math.random, emit = null) {
   if (!player.classId) return;
-  if (ZONE_BY_ID.get(player.zoneId)?.safe) return;
+  if (player.zoneId === "house" || ZONE_BY_ID.get(player.zoneId)?.safe) return;
   const combat = player.combat;
   if (combat.down > 0) {
     combat.down -= dt;
@@ -1242,6 +1247,7 @@ export function travel(player, zoneId) {
   if (player.zoneId === zoneId) return ok();
   if (zoneId === "guild" && player.zoneId !== "guild") player.returnZone = player.zoneId;
   player.zoneId = zoneId;
+  player.houseOwner = null;
   player.combat.monster = null;
   player.combat.respawn = 500;
   player.combat.attackAcc = 0;
@@ -1372,6 +1378,7 @@ export function viewPlayer(player, presence = null) {
     xpNext: player.level >= MAX_LEVEL ? 0 : xpToNext(player.level),
     gold: player.gold,
     zoneId: player.zoneId,
+    houseOwner: player.zoneId === "house" ? (player.houseOwner || player.nameKey) : null,
     returnZone: player.returnZone || "clover",
     hp: Math.max(0, Math.round(player.hp)),
     maxHp: derived ? derived.maxHp : 1,
@@ -1446,6 +1453,7 @@ export function viewCombatant(player) {
     maxed: player.level >= MAX_LEVEL,
     classId: player.classId,
     zoneId: player.zoneId,
+    houseOwner: player.zoneId === "house" ? (player.houseOwner || player.nameKey) : null,
     hp: Math.max(0, Math.round(player.hp)),
     maxHp: derived.maxHp,
     gold: player.gold,
