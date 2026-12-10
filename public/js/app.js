@@ -893,7 +893,7 @@ function renderHouse() {
     )),
     (house.visits || []).length ? null : el("p", { class: "fine", text: "Houses that have added you show up here." }),
     el("h3", { text: "Furniture shop" }),
-    ...furniture.map((item) => el("article", { class: "card" },
+    ...furniture.map((item) => el("article", { class: "card", "data-furniture-id": item.id },
       el("div", { class: "card-top" },
         el("b", { text: item.name }),
         el("span", { text: item.place === "wall" ? "Wall" : "Floor" }),
@@ -1471,6 +1471,7 @@ function onWelcome(msg) {
   $("toasts").replaceChildren();
   localStorage.setItem(TOKEN_KEY, msg.token);
   S.catalog = msg.catalog;
+  window.AcornFurnFX?.configure({ catalog: () => S.catalog?.furniture || [] });
   S.me = msg.player;
   loginBtn.disabled = false;
   loginStatus.textContent = "";
@@ -2125,6 +2126,7 @@ $("stage")?.addEventListener("pointerdown", (event) => {
   const y = ((event.clientY - rect.top) / rect.height) * (renderState.viewH || rect.height) + (renderState.camY || 0) - (renderState.drop || 0);
   send({ t: "house", op: "place", id: S.placeId, x, y, flip: false });
 });
+window.AcornFurnFX?.configure({ catalog: () => S.catalog?.furniture || [] });
 connect();
 
 if ("serviceWorker" in navigator) {

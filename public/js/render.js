@@ -536,6 +536,8 @@ function drawScenery(ctx, zone, map, now, low, layout) {
     const catalog = new Map((layout?.catalog || []).map((item) => [item.id, item]));
     for (const piece of layout?.placed || []) {
       const spec = catalog.get(piece.id);
+      ctx.save();
+      window.AcornFurnFX?.applyBounce(ctx, piece.id, piece);
       drawFurniture(ctx, {
         id: piece.id,
         x: piece.x,
@@ -544,6 +546,7 @@ function drawScenery(ctx, zone, map, now, low, layout) {
         h: spec?.h || 48,
         flip: !!piece.flip,
       });
+      ctx.restore();
     }
   }
 }
@@ -728,6 +731,7 @@ function draw(ctx, snap, now, view, cam, dt) {
   ctx.save();
   ctx.translate(-shot.x, -shot.y + drop);
   drawScenery(ctx, zone, map, now, low, snap.house);
+  if (zone?.id === "house") window.AcornFurnFX?.draw(ctx, now);
   const heroX = (self.x || 0) + 13;
   let portal = null;
   let npcSpot = null;
