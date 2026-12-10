@@ -1,7 +1,7 @@
-import { SKILLS } from "./hero-anim.js";
+import { FRAME_POSE_MS, SKILLS } from "./hero-anim.js";
 import { skillIconEl } from "./skill-icons.js";
 import { skillReadyEvent } from "./skill-ready.js";
-import { frameDefaults, preload as preloadFrames } from "./hero-frames.js";
+import { frameDefaults, framesReady, preload as preloadFrames } from "./hero-frames.js";
 import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sanitizeLook } from "./look.js";
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState } from "./render.js";
@@ -397,14 +397,16 @@ function notePose(name, pose) {
   }
 }
 
-function poseInfo(name, hp) {
+function poseInfo(name, hp, classId) {
   const pose = S.poses.get(name);
   if (hp <= 0) return { name: "down", age: pose ? performance.now() - pose.at : 0, skillId: null, skillName: null };
   if (!pose) return { name: "idle", age: 0, skillId: null, skillName: null };
   const age = performance.now() - pose.at;
   let poseName = "idle";
+  // Painted clips are 500/600 ms. The paper doll still cuts attack and skill at 280.
+  const swingMs = framesReady(classId) && FRAME_POSE_MS[pose.kind] ? FRAME_POSE_MS[pose.kind] : 280;
   if (pose.kind === "down") poseName = age < 800 ? "down" : "idle";
-  else if ((pose.kind === "attack" || pose.kind === "skill") && age < 280) poseName = pose.kind;
+  else if ((pose.kind === "attack" || pose.kind === "skill") && age < swingMs) poseName = pose.kind;
   else if (pose.kind === "hit" && age < 180) poseName = "hit";
   return { name: poseName, age, skillId: pose.skillId, skillName: pose.skillName };
 }
@@ -1901,14 +1903,14 @@ function snapshot() {
       placed: me?.house?.placed || [],
       catalog: S.catalog?.furniture || [],
     },
-    self: me && job ? heroView(me, poseInfo(me.name, me.hp), S.body) : null,
+    self: me && job ? heroView(me, poseInfo(me.name, me.hp, me.classId), S.body) : null,
     mobs: mobs.map((mob) => {
       const ghost = smoothed(`mob:${mob.id}`, mob.x, mob.y, dt);
       return { ...mob, x: ghost.x, y: ghost.y };
     }),
     others: mates.map((hero) => {
       const ghost = smoothed(`hero:${hero.id || hero.name}`, hero.x, hero.y, dt);
-      return heroView(hero, poseInfo(hero.name, hero.hp), { ...hero, x: ghost.x, y: ghost.y });
+      return heroView(hero, poseInfo(hero.name, hero.hp, hero.classId), { ...hero, x: ghost.x, y: ghost.y });
     }),
     floaters: S.floaters,
     bursts: S.bursts,
