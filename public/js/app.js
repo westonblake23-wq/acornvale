@@ -155,7 +155,8 @@ function startLookLoop() {
     ctx.beginPath();
     ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
     ctx.fill();
-    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000);
+    const shown = classShowcase(S.me?.classId);
+    drawChibiLook(ctx, 110, 214, lookUi.look, 2.05, ts / 1000, shown);
   };
   lookUi.frame = requestAnimationFrame(loop);
 }
@@ -1135,6 +1136,47 @@ function formatAway(ms) {
   return `${h}h ${m}m`;
 }
 
+const CLASS_GOD = {
+  warrior: { cls: "Warrior", weapon: { id: "god-scythe", tier: "god", element: "none" } },
+  mage: { cls: "Mage", weapon: { id: "god-staff", tier: "god", element: "none" } },
+  archer: { cls: "Archer", weapon: { id: "heavenly-bow", tier: "god", element: "none" } },
+  thief: { cls: "Thief", weapon: { id: "god-daggers", tier: "god", element: "none" } },
+};
+const CLASS_SHOW_LOOK = {
+  warrior: { body: "male", skin: "#f5c9a0", hair: "#c0392b", hairStyle: "spiky", eyes: "#c0392b", eyeStyle: "fierce", outfit: "tunic", outfitColor: "#c0392b" },
+  mage: { body: "female", skin: "#ffe0c4", hair: "#f2e6c9", hairStyle: "long", eyes: "#4a7bd0", eyeStyle: "gentle", outfit: "robe", outfitColor: "#7b4bb3" },
+  archer: { body: "male", skin: "#f5c9a0", hair: "#3aa57a", hairStyle: "spiky", eyes: "#3aa57a", eyeStyle: "sharp", outfit: "vest", outfitColor: "#27ae60" },
+  thief: { body: "male", skin: "#e0a878", hair: "#1a1418", hairStyle: "spiky", eyes: "#c0392b", eyeStyle: "fierce", outfit: "cloak", outfitColor: "#c0392b" },
+};
+
+function classShowcase(classId) {
+  return CLASS_GOD[classId] || null;
+}
+
+function paintClassCanvas(canvas, classId, ts) {
+  const spec = classShowcase(classId);
+  const look = CLASS_SHOW_LOOK[classId];
+  if (!canvas || !spec || !look) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = canvas.clientWidth || 140;
+  const cssH = canvas.clientHeight || 108;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
+  drawChibiLook(ctx, cssW * 0.5, cssH - 8, look, Math.min(cssW, cssH) / 78, (ts || 0) / 1000, spec);
+}
+
+let jobPreviewFrame = 0;
+function paintJobPreviews(ts) {
+  if ($("screen-job").classList.contains("hidden")) return;
+  jobPreviewFrame = requestAnimationFrame(paintJobPreviews);
+  for (const canvas of document.querySelectorAll("#job-grid canvas.job-hero")) paintClassCanvas(canvas, canvas.dataset.class, ts);
+}
+
 function fillJobs() {
   fill($("job-grid"), (S.catalog?.classes || []).map((job) => el("button", {
     type: "button",
@@ -1144,11 +1186,14 @@ function fillJobs() {
       send({ t: "class", id: job.id });
     },
   },
+    el("canvas", { class: "job-hero", "data-class": job.id, width: "160", height: "120" }),
     el("i", { class: "swatch", style: `background:${job.color}` }),
     el("b", { text: job.name }),
     el("span", { text: job.title }),
     el("small", { text: job.blurb }),
   )));
+  cancelAnimationFrame(jobPreviewFrame);
+  jobPreviewFrame = requestAnimationFrame(paintJobPreviews);
 }
 
 function signOut() {

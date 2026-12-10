@@ -1,5 +1,5 @@
 // Acornvale character look: data + renderer. Plain JS, no deps.
-// v3: simple flat chibi samurai style (thick near-black outlines, flat fills, big round head, small solid eyes). Original art.
+// v4: ornate anime chibi (bold varied outlines, 2-3 tone cel, glossy eye and hair highlights, gold trim). Same skeleton and look fields as v3.
 // look = { body, skin, hair, hairStyle, eyes, eyeStyle, outfit, outfitColor }
   const OUTFITS_BY_BODY = { male: ['tunic', 'vest', 'cloak'], female: ['dress', 'robe', 'blouse'] };
   const LOOK_OPTIONS = {
@@ -20,7 +20,10 @@
   const HEX6 = /^#[0-9a-fA-F]{6}$/;
   // key order here is the JSON key order
   const DEFAULT_LOOK = { body: 'male', skin: '#f5c9a0', hair: '#5a3a22', hairStyle: 'short', eyes: '#2b1d16', eyeStyle: 'round', outfit: 'tunic', outfitColor: '#2980b9' };
-  const INK = '#1a1416';   // bold near-black outline colour
+  const INK = '#140c10';   // bold near-black outline colour
+  const GOLD = '#f2c14e';
+  const GOLD_D = '#a87420';
+  const HEAD_CACHE = new Map();
   // Down-pose lying correction (px, local x, + = toward the ground side). Scaled by how flat the body lies (0 upright).
   // up: upper body (gi, arms, head) toward the ground so the chest rests; head: extra for the head, away from the ground;
   // legs: legs + sandals, away from the ground.
@@ -171,7 +174,7 @@
     const hi = scale >= 1.5;
     ctx.save();
     ctx.translate(x, y); ctx.scale(scale, scale);
-    const LW = hi ? 1.3 : 1.45, IW = hi ? 0.75 : 0.9;   // thick outer / inner line weights
+    const LW = hi ? 1.7 : 1.85, IW = hi ? 0.95 : 1.05;   // varied outline weights: outer thicker than detail
     ctx.lineWidth = LW; ctx.strokeStyle = INK; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     // pose (optional 7th arg, for the animation module). Omitted -> idle bob from t.
     const P = pose || {};
@@ -204,9 +207,9 @@
       }
     }
     // ---- palette: every tone derived from the base hex, so any custom colour works ----
-    const oc = L.outfitColor, ocD = shade(oc, -0.22), ocL = shade(oc, 0.22);
-    const SK = L.skin, skD = shade(mix(SK, '#e08a3c', 0.35), -0.06);   // warm orange cel shade like the ref
-    const H = L.hair, hD = shade(H, -0.3), hL = shade(H, 0.32);
+    const oc = L.outfitColor, ocD = shade(oc, -0.28), ocM = shade(oc, -0.12), ocL = shade(oc, 0.28);
+    const SK = L.skin, skD = shade(mix(SK, '#c46a3a', 0.4), -0.08), skL = shade(SK, 0.42);
+    const H = L.hair, hD = shade(H, -0.38), hM = shade(H, -0.16), hL = shade(H, 0.42);
     const sw = 7.6;                       // half shoulder width
     const T = -24.4 + bob;                // shoulder line
     const WA = -14.6 + bob;               // belt line
@@ -220,6 +223,12 @@
     function shape(path, fill, shadeCol, shadeFn, w = LW) {
       ctx.beginPath(); path(ctx); ctx.fillStyle = fill; ctx.fill();
       if (shadeCol && shadeFn) { ctx.save(); ctx.clip(); ctx.beginPath(); shadeFn(ctx); ctx.fillStyle = shadeCol; ctx.fill(); ctx.restore(); }
+      if (hi && fill && w >= LW) {
+        ctx.save(); ctx.beginPath(); path(ctx); ctx.clip();
+        ctx.globalAlpha = 0.42; ctx.fillStyle = shade(fill, 0.5);
+        ctx.fillRect(-48, -90, 14, 180);
+        ctx.globalAlpha = 1; ctx.restore();
+      }
       if (w) { ink(w); ctx.beginPath(); path(ctx); ctx.stroke(); }
     }
     const rightOf = (x0) => (c) => c.rect(x0, -100, 60, 120);
@@ -256,7 +265,8 @@
     // lower garments (hakama / skirt) counter part of the upper-body lying shift
     const lowerPart = (fn) => { if (!(lieOn && LIE.lower)) { fn(); return; } ctx.save(); lieShift(LIE.lower); fn(); ctx.restore(); };
     // cape / scarf swing about the shoulders (pose.capeSway -1..1 ambient, pose.capeFly 0..1 streaming back, < 0 forward)
-    const capeSw = capeSway * 0.22 + (capeFly >= 0 ? capeFly : capeFly * 0.5) * 0.4;
+    const idleCape = (capeSway === 0 && capeFly === 0) ? Math.sin((t || 0) * 2.2) * 0.45 : 0;
+    const capeSw = (capeSway + idleCape) * 0.28 + (capeFly >= 0 ? capeFly : capeFly * 0.5) * 0.45;
     const capePart = (fn, px, py) => { if (!capeSw) { fn(); return; } ctx.save(); ctx.translate(px, py); ctx.rotate(capeSw); ctx.translate(-px, -py); fn(); ctx.restore(); };
     // upper body (everything above the hips) = torso twist about the hip + lying shift of the upper body
     let upperOpen = false;
@@ -316,8 +326,11 @@
 
     const hairShade = (c) => { c.moveTo(7.4, hy - 22); c.quadraticCurveTo(10.4, hy - 6, 9.2, hy + 30); c.lineTo(30, hy + 30); c.lineTo(30, hy - 22); c.closePath(); };
     const strands = () => {
-      if (!hi || HS === 'bald') return;
-      curve(-10.2, hy - 9.0, -7.0, hy - 12.4, -2.4, hy - 12.8, 1.4, hL);   // one light streak
+      if (HS === 'bald') return;
+      curve(-9.4, hy - 8.2, -5.2, hy - 13.2, -1.2, hy - 12.4, 1.15, hL);
+      curve(1.4, hy - 11.6, 4.6, hy - 14.2, 8.2, hy - 9.2, 0.9, hL);
+      curve(-6.2, hy - 4.4, -4.4, hy - 8.6, -1.6, hy - 6.8, 0.85, hM);
+      curve(2.2, hy - 6.2, 5.4, hy - 9.4, 8.6, hy - 4.8, 0.8, hD);
     };
 
     // ---------- back hair (behind body) ----------
@@ -377,7 +390,10 @@
     });
 
     // ---------- class gear: back layer ----------
-    if (CLS === 'Warrior') lowerPart(() => capePart(() => shape((c) => { c.moveTo(-sw + 1.5, T - 0.6); c.quadraticCurveTo(-sw - 6.5, T + 6, -sw - 7.5, -6.2); c.quadraticCurveTo(-sw - 4, -5.0, -sw - 1.5, -6.4); c.lineTo(sw - 3.0, T - 0.6); c.closePath(); }, '#d6453f', '#a8302c', rightOf(-4)), -sw + 1.5, T - 0.6));
+    if (CLS === 'Warrior') lowerPart(() => capePart(() => {
+      shape((c) => { c.moveTo(-sw + 1.5, T - 0.6); c.quadraticCurveTo(-sw - 8.5, T + 8, -sw - 9.2, -7.4); c.quadraticCurveTo(-sw - 4.2, -5.2, -sw - 1.2, -7.6); c.lineTo(sw - 2.4, T - 0.6); c.closePath(); }, '#9a1c28', '#6a1018', rightOf(-4));
+      curve(-sw + 1.2, T - 0.4, -sw - 5.5, -1.2, -sw - 1.4, -7.2, 0.9, GOLD);
+    }, -sw + 1.5, T - 0.6));
     if (CLS === 'Archer') lowerPart(() => {
       ctx.save(); ctx.translate(-7.2, T + 3.2); ctx.rotate(-0.35);
       for (let q = 0; q < 3; q++) shape((c) => { c.moveTo(-1.8 + q * 1.8, -5.4); c.lineTo(-2.8 + q * 1.8, -8.2); c.lineTo(-0.8 + q * 1.8, -8.2); c.closePath(); }, '#7ed957', null, null, IW);
@@ -387,7 +403,10 @@
     if (CLS === 'Thief') lowerPart(() => capePart(() => { for (let k = 0; k < 2; k++) shape((c) => { c.moveTo(-3.6, T + 1 + k * 1.4); c.quadraticCurveTo(-9, T + 2 + k * 2, -13.4 - k * 2, T + 5.4 + k * 2.2); c.lineTo(-10.6 - k * 2, T + 6.4 + k * 2.2); c.quadraticCurveTo(-7, T + 4.4 + k * 2, -2.6, T + 3 + k * 1.4); c.closePath(); }, k ? '#d03a86' : '#ff5fa8', null, null); }, -3.6, T + 1.5));
 
     // ---------- cape (cloak outfit) ----------
-    if (O === 'cloak') lowerPart(() => capePart(() => shape((c) => { c.moveTo(-sw + 0.4, T + 0.6); c.lineTo(-11.6, -4.2); c.lineTo(11.6, -4.2); c.lineTo(sw - 0.4, T + 0.6); c.closePath(); }, ocD, shade(oc, -0.38), rightOf(4)), 0, T + 0.6));
+    if (O === 'cloak' || O === 'robe') lowerPart(() => capePart(() => {
+      shape((c) => { c.moveTo(-sw + 0.2, T + 0.4); c.quadraticCurveTo(-14, T + 6, -13.2, -5.6); c.lineTo(13.2, -5.6); c.quadraticCurveTo(14, T + 6, sw - 0.2, T + 0.4); c.closePath(); }, ocD, shade(oc, -0.42), rightOf(4));
+      curve(-11.4, -4.6, 0, -6.2, 11.4, -4.6, 0.85, GOLD);
+    }, 0, T + 0.6));
 
     if (upperOpen) { ctx.restore(); upperOpen = false; }
     ctx.save();
@@ -487,11 +506,13 @@
         return;
       }
       if (ti === 4 && CLS === 'Archer' && s > 0) {   // ===== god tier, Archer: heavenly bow (white + gold wing limbs, glowing string, light-beam arrow) =====
-        const h = 16.5, pulse = 1 + 0.15 * Math.sin(t * 3);
+        const h = 20, pulse = 1 + 0.15 * Math.sin(t * 3);
+        ctx.save();
+        ctx.scale(1.22, 1.22);
         const GOLD = '#f2c14e', GOLDD = '#c9962f', GOLDH = '#ffe9a0', WHT = '#fbf8ef', WHTD = '#e3d8bf';
         glowAt(1.5, h + 5, '#ffe9a8', 0.26 * pulse, 0.7);
         let pu = 0, pv = 0;
-        if (pull > 0.02) { const f = handAbs(1, armFront), b = handAbs(-1, armBack), dx = b[0] - f[0], dy = b[1] - f[1], c = Math.cos(wA), sn = Math.sin(wA); pu = dx * c - dy * sn; pv = dx * sn + dy * c; }
+        if (pull > 0.02) { const f = handAbs(1, armFront), b = handAbs(-1, armBack), dx = b[0] - f[0], dy = b[1] - f[1], c = Math.cos(wA), sn = Math.sin(wA); pu = (dx * c - dy * sn) / 1.22; pv = (dx * sn + dy * c) / 1.22; }
         // halo ring behind the grip
         ctx.save(); ink(0.8, rgba('#ffe9a8', 0.9)); ctx.beginPath(); ell(ctx, 1.0, 0, 5.6, 5.6); ctx.stroke(); ctx.restore();
         // angel-wing limbs: each limb is a fan of three rounded feathers (white, soft shade) on the outer (+x) side
@@ -522,9 +543,11 @@
         // glowing string
         const str = () => { ctx.beginPath(); ctx.moveTo(0.6, -h); if (pull > 0.02) ctx.lineTo(pu * pull, pv * pull); ctx.lineTo(0.6, h); };
         ctx.save(); ink(2.6, rgba('#fff1b8', 0.45)); str(); ctx.stroke(); ink(1.0, '#fffdf0'); str(); ctx.stroke(); ctx.restore();
-        // sparkles
-        const sp = (x, y, r) => { ink(0.6, '#fff6cf'); ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke(); };
-        sp(-9.5, -6, 1.5); sp(11, 9, 1.2); sp(-10, 8, 1.1);
+        // sparkles drift around the limbs so the bow reads as divine even at phone size
+        const sp = (x, y, r) => { ink(0.7, '#fff6cf'); ctx.beginPath(); ctx.moveTo(x - r, y); ctx.lineTo(x + r, y); ctx.moveTo(x, y - r); ctx.lineTo(x, y + r); ctx.stroke(); };
+        [[-10, -7, 1.7], [12, 9, 1.35], [-11, 8, 1.2], [9, -11, 1.15], [-4, 14, 1.05]].forEach((m, i) => {
+          sp(m[0] + Math.sin(t * 2.4 + i) * 1.5, m[1] + Math.cos(t * 1.8 + i) * 1.7, m[2]);
+        });
         // nocked arrow = beam of light
         if (arrowOn) {
           const nx = pull > 0.02 ? pu * pull : 0, ny = pull > 0.02 ? pv * pull : 0;
@@ -538,6 +561,7 @@
           ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(tx + ux * 2.4, uy * 2.4); ctx.lineTo(tx - ux * 2.6 + px * 2.2, -uy * 2.6 + py * 2.2); ctx.lineTo(tx - ux * 2.6 - px * 2.2, -uy * 2.6 - py * 2.2); ctx.closePath(); ctx.fill();
           ctx.restore();
         }
+        ctx.restore();
         return;
       }
       if (ti === 4 && CLS === 'Thief') {   // ===== god tier, Thief: twin jet-black curved daggers, glowing red edge, red runes (both hands) =====
@@ -882,6 +906,17 @@
         if (hi) lowerPart(() => { for (const px of [-5.6, -1.9, 1.9, 5.6]) line([px * 0.7, WA + 1.6, px, -7.6], IW, shade(oc, -0.4)); });
         giTop('#fbfcfe', '#e3e8ef'); collar(oc); belt(oc); break;
     }
+    // gold piping and a small clasp so every outfit keeps its own colour and gains the ornate trim
+    curve(-sw + 1.4, T - 1.6, 0, T - 3.4, sw - 1.4, T - 1.6, 0.7, GOLD);
+    curve(-6.2, WA + 0.2, 0, WA + 1.6, 6.2, WA + 0.2, 0.65, GOLD_D);
+    shape((c) => ell(c, 0, WA - 0.2, 1.5, 1.15), GOLD, GOLD_D, below(WA + 0.2), IW);
+    if (CLS === 'Warrior') {
+      shape((c) => { c.moveTo(-3.2, T + 1.2); c.lineTo(0, T + 4.4); c.lineTo(3.2, T + 1.2); c.lineTo(0, WA - 1.2); c.closePath(); }, GOLD, GOLD_D, rightOf(0.4), IW);
+    } else if (CLS === 'Mage') {
+      for (const sx of [-3.2, 2.4]) dot(sx, T + 4.2, 0.7, GOLD);
+    } else if (CLS === 'Archer') {
+      curve(-5.4, WA - 0.4, 0, WA - 1.8, 5.4, WA - 0.4, 0.7, GOLD);
+    }
     if (CLS === 'Thief') shape((c) => ell(c, 0, T + 0.6, 6.6, 2.0), '#ff5fa8', '#d03a86', below(T + 1.2));
     drawArm(1, armFront, CLS ? wA : null);    // front arm (over the body)
     if (CLS === 'Warrior') {   // small gold pauldron on the front shoulder
@@ -892,7 +927,7 @@
     }
 
     // ================= HEAD =================
-    headFrame(() => {
+    const paintHead = () => {
       // ears: small, with a simple inner curl (drawn before the face so only the outer part shows)
       for (const s of [-1, 1]) {
         shape((c) => ell(c, s * 11.9, hy + 2.2, 2.2, 2.6), SK, skD, s > 0 ? rightOf(12.6) : null);
@@ -902,45 +937,46 @@
       const face = (c) => ell(c, 0, hy, HR, HR);
       shape(face, SK, skD, (c) => { c.moveTo(7.6, hy - 14); c.quadraticCurveTo(9.6, hy, 7.2, hy + 14); c.lineTo(20, hy + 14); c.lineTo(20, hy - 14); c.closePath(); });
 
-      // ---- eyes: small solid black round, tiny highlight, subtle eye-colour ring ----
+      // ---- eyes: big anime irises, two shines, thick upper lid. Style changes the shape. ----
       const ES = EYE_STYLES[L.eyeStyle] || EYE_STYLES.round;
-      const E = L.eyes, eDark = mix(E, '#0e0a0c', 0.8);
-      const ey = hy + 1.4, exo = 4.6;
+      const E = L.eyes;
+      const ey = hy + 1.2, exo = 4.8;
+      const eyeW = ES.r * 1.85, eyeH = ES.r * (L.eyeStyle === 'sleepy' ? 0.85 : L.eyeStyle === 'sharp' || L.eyeStyle === 'fierce' ? 1.15 : 1.45);
       for (const s of [-1, 1]) {
         const ex = s * exo;
         const X = (u) => ex + s * u;
-        if (eyeState === 'hurt') {   // >< squeezed shut (hero-anim hit / early down)
+        if (eyeState === 'hurt') {
           ink(LW * 0.95); ctx.beginPath();
-          ctx.moveTo(X(-2.3), ey - 2.1); ctx.lineTo(X(1.5), ey); ctx.lineTo(X(-2.3), ey + 2.1);
+          ctx.moveTo(X(-2.6), ey - 2.2); ctx.lineTo(X(1.8), ey); ctx.lineTo(X(-2.6), ey + 2.2);
           ctx.stroke();
           continue;
         }
-        if (eyeState === 'dizzy') {  // spiral-ish rings
-          ink(LW * 0.8); ctx.beginPath(); ell(ctx, ex, ey, 2.3, 2.3); ctx.stroke();
-          ctx.beginPath(); ell(ctx, ex, ey, 0.9, 0.9); ctx.stroke();
+        if (eyeState === 'dizzy') {
+          ink(LW * 0.8); ctx.beginPath(); ell(ctx, ex, ey, 2.6, 2.6); ctx.stroke();
+          ctx.beginPath(); ell(ctx, ex, ey, 1.1, 1.1); ctx.stroke();
           continue;
         }
         if (blink >= 0.95) {
-          curve(X(-ES.r - 0.2), ey + 0.2, ex, ey + 1.2, X(ES.r + 0.2), ey + 0.2, LW);
+          curve(X(-eyeW), ey + 0.2, ex, ey + 1.4, X(eyeW), ey + 0.2, LW * 1.05);
           continue;
         }
         ctx.save();
-        if (blink > 0) { const k = 1 - blink, ty = ey + ES.r; ctx.translate(0, ty); ctx.scale(1, k); ctx.translate(0, -ty); }
-        ctx.save();
-        if (ES.cut) {
-          ctx.beginPath(); ctx.moveTo(X(-4), ey + ES.cut[0] + (ES.cut[0] - ES.cut[1]) * 0.6); ctx.lineTo(X(-ES.r), ey + ES.cut[0]); ctx.lineTo(X(ES.r), ey + ES.cut[1]);
-          ctx.lineTo(X(4), ey + ES.cut[1] - (ES.cut[0] - ES.cut[1]) * 0.6); ctx.lineTo(X(4), ey + 5); ctx.lineTo(X(-4), ey + 5); ctx.closePath(); ctx.clip();
-        }
-        ctx.beginPath(); ell(ctx, ex, ey, ES.r, ES.r * 1.08); ctx.fillStyle = eDark; ctx.fill();
-        if (hi) {   // subtle ring of the eye colour at the bottom
-          ctx.save(); ctx.beginPath(); ell(ctx, ex, ey, ES.r, ES.r * 1.08); ctx.clip();
-          ctx.globalAlpha = 0.85; ctx.fillStyle = E; ctx.beginPath(); ell(ctx, ex, ey + ES.r * 1.05, ES.r * 0.9, ES.r * 0.45); ctx.fill();
-          ctx.globalAlpha = 1; ctx.fillStyle = eDark; ctx.beginPath(); ell(ctx, ex, ey + ES.r * 0.7, ES.r * 0.72, ES.r * 0.4); ctx.fill();
-          ctx.restore();
-        }
-        dot(ex - ES.r * 0.38, ey - ES.r * 0.42 + (ES.cut ? 0.5 : 0), 0.5, '#ffffff');
+        if (blink > 0) { const k = 1 - blink, ty = ey + eyeH; ctx.translate(0, ty); ctx.scale(1, k); ctx.translate(0, -ty); }
+        ctx.beginPath();
+        ctx.moveTo(X(-eyeW), ey);
+        ctx.quadraticCurveTo(ex, ey - eyeH, X(eyeW), ey);
+        ctx.quadraticCurveTo(ex, ey + eyeH * 0.72, X(-eyeW), ey);
+        ctx.closePath();
+        ctx.fillStyle = '#fffaf6'; ctx.fill();
+        ink(LW * 0.9); ctx.stroke();
+        ctx.save(); ctx.beginPath(); ctx.moveTo(X(-eyeW), ey); ctx.quadraticCurveTo(ex, ey - eyeH, X(eyeW), ey); ctx.quadraticCurveTo(ex, ey + eyeH * 0.72, X(-eyeW), ey); ctx.clip();
+        ctx.fillStyle = E; ctx.beginPath(); ell(ctx, ex + s * 0.15, ey + 0.25, eyeW * 0.52, eyeH * 0.58); ctx.fill();
+        ctx.fillStyle = shade(E, -0.45); ctx.beginPath(); ell(ctx, ex + s * 0.15, ey + eyeH * 0.22, eyeW * 0.42, eyeH * 0.28); ctx.fill();
+        ctx.fillStyle = '#1a1014'; ctx.beginPath(); ell(ctx, ex + s * 0.05, ey + 0.35, eyeW * 0.2, eyeH * 0.32); ctx.fill();
+        dot(ex - s * 0.15 - 0.55, ey - eyeH * 0.22, 0.62, '#ffffff');
+        dot(ex + s * 0.55, ey + eyeH * 0.08, 0.32, '#ffffff', 0.9);
         ctx.restore();
-        if (ES.cut) line([X(-ES.r - 0.2), ey + ES.cut[0], X(ES.r + 0.3), ey + ES.cut[1]], LW * 0.8);
+        curve(X(-eyeW * 0.9), ey - eyeH * 0.15, ex, ey - eyeH * 1.05, X(eyeW * 0.95), ey - eyeH * 0.05, LW * 0.85);
         ctx.restore();
       }
       // ---- mouth: tiny frown (gentle: smile); pose.mouth > 0 opens it (shouting) ----
@@ -988,6 +1024,30 @@
       } else if (CLS === 'Thief') {
         shape(rrect(-12.8, hy - 8.6, 25.6, 2.6, 1), '#ff5fa8', '#d03a86', below(hy - 7.3));
       }
+    };
+    headFrame(() => {
+      const neutral = blink < 0.02 && eyeState === 'normal' && mouth < 0.05 && flash < 0.02;
+      const key = [L.body, L.skin, L.hair, L.hairStyle, L.eyes, L.eyeStyle, L.outfit, L.outfitColor, CLS || ''].join('|');
+      if (neutral && !paintHead.plating) {
+        let plate = HEAD_CACHE.get(key);
+        if (!plate) {
+          plate = makeCanvas(150, 160);
+          if (plate) {
+            const g = plate.getContext('2d');
+            const saved = ctx;
+            paintHead.plating = true;
+            ctx = g;
+            g.setTransform(3, 0, 0, 3, 75, 84 - hy * 3);
+            paintHead();
+            paintHead.plating = false;
+            ctx = saved;
+            if (HEAD_CACHE.size >= 24) HEAD_CACHE.delete(HEAD_CACHE.keys().next().value);
+            HEAD_CACHE.set(key, plate);
+          }
+        }
+        if (plate) { ctx.drawImage(plate, -25, hy - 28, 50, 53.4); return; }
+      }
+      paintHead();
     });   // headFrame
     if (upperOpen) ctx.restore();
     ctx.restore();   // whole-body lean/squash
