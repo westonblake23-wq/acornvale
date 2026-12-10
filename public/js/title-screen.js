@@ -32,7 +32,8 @@
     autoArt: true,            // false = never probe artBase for title-logo.png / title-bg.png
     artBase: "/img/",         // where Art's drop-in files live (title-logo.png, title-bg.png)
     logoAlt: "Acornvale",
-    backgroundSrc: { portrait: "/img/title-bg.jpg", landscape: "/img/title-bg-wide.jpg" },
+    backgroundSrc: { portrait: "/img/title-bg-portrait-v9.jpg", landscape: "/img/title-bg-wide-v9.jpg" },
+    backgroundVideo: { portrait: "/img/title-bg-v9-web.mp4", landscape: "/img/title-bg-wide-v9-web.mp4" },
     backgroundHorizon: 0,     // 0 = auto
     scene: "auto",            // "auto" (image > world-bg > drawn) | "drawn" (always the built-in drawn sunset scene)
     world: "orchard",         // world-bg id: clover | orchard | hollow | glass | spire | guild
@@ -718,7 +719,12 @@
     var wide = S.W >= S.H;
     var still = wide ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape);
     if (!still) return null;
-    return { still: still, video: String(still).replace(/\.jpe?g(\?.*)?$/i, ".mp4") };
+    var videos = S.opts.backgroundVideo;
+    var video = videos && typeof videos === "object"
+      ? (wide ? (videos.landscape || videos.portrait) : (videos.portrait || videos.landscape))
+      : null;
+    if (!video) video = String(still).replace(/\.jpe?g(\?.*)?$/i, ".mp4");
+    return { still: still, video: video };
   }
   function armVideoAttrs(vid) {
     vid.muted = true;
@@ -898,7 +904,14 @@
       ctx.drawImage(S.rays, 0, 0, S.W, S.H); ctx.restore();
     }
     if (S.opts.particles) { drawLeaves(ctx, true); drawPetals(ctx, true); }
-    if (S.heroes.length) {
+    var titleHeroes = keyArt && root.TitleHeroes && root.TitleHeroes.isReady && root.TitleHeroes.isReady();
+    if (titleHeroes) {
+      var plate = (S.videoOn && S.bgEls.vid) ? S.bgEls.vid : S.bgEls.still;
+      root.TitleHeroes.draw(ctx, plate, S.root.getBoundingClientRect(), t, {
+        reduced: !!(S.reduced || S.low),
+        fireTint: !(S.reduced || S.low)
+      });
+    } else if (S.heroes.length) {
       scheduleFx(t);
       var order = S.heroes.slice().sort(function (a, b) { return a.y - b.y; });
       for (var i = 0; i < order.length; i++) { ctx.save(); paintHero(ctx, order[i], t); ctx.restore(); }
@@ -1028,6 +1041,9 @@
     try { parts.root.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
 
     var cur = S;
+    if (root.TitleHeroes && root.TitleHeroes.load) {
+      root.TitleHeroes.load({ base: "/img/title-heroes/" }).then(function () { if (S === cur) S.dirty = true; });
+    }
     try { if (doc.fonts && doc.fonts.load) doc.fonts.load("800 60px Fredoka"); } catch (e) { /* ignore */ }
     Promise.all([loadModules(o), probeArt(o)]).then(function (res) {
       if (S !== cur) return;

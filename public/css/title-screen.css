@@ -387,6 +387,9 @@
 }
 .at-root.at-reduced.at-keyart .at-bg-still,
 .at-root.at-reduced.at-keyart .at-bg-vid { transform: none; }
+@media (max-aspect-ratio: 1/1) {
+  .at-root.at-keyart .at-bottom { position: relative; top: 22px; }
+}
 
 /* ---------------------------------------------------------------- v1.5.0 lacquer finish
    Matches the hero / dragon style sheet: bold ink line, cel (hard-band) shading, black + crimson + gold. */
