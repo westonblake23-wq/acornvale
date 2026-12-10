@@ -140,13 +140,9 @@ export const renderState = {
   chest: null,
 };
 
-// Spirit Piercer reaches 258px to one side at 3x and scale 1. On a narrow phone
-// that beam is wider than the screen, so High is capped until it fits. Low stays at 2.
+// v15 fits each skill to the viewport. Low stays at 2, High asks for the full 3.
 function skillFxScale(effects) {
-  const side = 258 * LOOK_SCALE;
-  const fit = ((renderState.viewW || 390) / side) * 3;
-  if (effects === "low") return 2;
-  return Math.min(3, Math.max(2, Math.round(fit * 100) / 100));
+  return effects === "low" ? 2 : 3;
 }
 
 function heldDrawWeapon(hero) {
@@ -226,26 +222,8 @@ function paintHero(ctx, hero, now, effects, space) {
   }
   applyWeaponMetrics(animHero);
   animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
-  const elementFx = globalThis.ElementFX;
-  const drawnBefore = elementFx?.stats?.().drawn || 0;
   const poseAge = hero.poseAge || 0;
   HeroAnim.drawHeroAnim(ctx, animHero, pose, poseAge, hero.look, { weaponElement: animHero.weaponElement });
-  // v14 draws the breath here, after the body. v15 draws it inside drawHeroAnim and bumps ElementFX.stats().drawn, or sets elementFxDrawn.
-  if (pose === "attack" && !animHero.elementFxDrawn && (elementFx?.stats?.().drawn || 0) === drawnBefore) {
-    elementFx?.drawAttack(ctx, animHero, "attack", poseAge, {
-      cls: animHero.class,
-      tier: animHero.weapon?.tier,
-      facing: animHero.facing,
-      scale: animHero.scale,
-      pointsFor: HeroAnim.pointsFor,
-      hitMs: 167,
-      poseMs: HeroAnim.FRAME_POSE_MS?.attack || 500,
-      lowFx: effects === "low",
-      element: animHero.weaponElement,
-      weaponElement: animHero.weaponElement,
-      space: "world",
-    });
-  }
   ctx.restore();
 }
 

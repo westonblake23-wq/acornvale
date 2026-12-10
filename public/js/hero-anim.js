@@ -48,7 +48,8 @@
  * (see PART KEYS below). applyBodyTransform(ctx, parts) applies the whole-body transform so you can
  * wrap an existing drawChibi / drawChibiLook.
  */
-'use strict';
+const HeroAnimApi = (function () {
+  'use strict';
 
   var DURATIONS = { idle: 0, attack: 280, skill: 280, hit: 180, down: 800 };
   var CLASSES = ['Warrior', 'Mage', 'Archer', 'Thief'];
@@ -4322,6 +4323,938 @@
     }
   }
 
+  // ================================================================ v15 SKILL PASS 2: breathing-technique brushwork
+  // v15 keeps every v14 scene and adds, per skill: (1) a long painted element ribbon that follows the measured weapon swing (wind-up
+  // tip -> cast tip around the measured grip, then a follow-through that ends in a crest curl), sampled from a smoothed spline every
+  // frame (no corners, no popping), (2) brush texture on every ribbon (dry-brush streaks, an extra inner tone band, frayed bristle
+  // tails), (3) element detail (wave crests, foam scallops, spray, koi-scale and highlight lines on water; layered flame-scroll tongues
+  // and embers on fire; zigzag ribbons with branching crackle on thunder; sharp gust hooks on wind; dry ink with red edges on shadow),
+  // (4) kanji-free brush sigils, speed-line backdrops on the big hits, (5) a lingering painted residue that holds until the end of the
+  // 600 ms pose, and (6) a per-skill viewport fit so every skill stays inside a 390x844 phone at the live hero size.
+  // Later function declarations in this block replace the v14 ones of the same name (rib / fling14 / embers14 / env14).
+  var S15 = { on: false }, TPN = 48, DRY15 = 5;
+  EL.flowerB = { ink: '#2c0718', dark: '#8a1c4a', mid: '#e0609a', hi: '#ffc2dc', core: '#ffffff', acc: '#ffd36b' };
+  EL.foamW = { ink: '#0a2a66', dark: '#5fa8ee', mid: '#dff2ff', hi: '#ffffff', core: '#ffffff', acc: '#ffffff' };
+  EL.ember = { ink: '#3a0800', dark: '#ff5e16', mid: '#ffb03a', hi: '#fff0b0', core: '#ffffff', acc: '#ffd84a' };
+  var R15X = new Float32Array(S14N), R15Y = new Float32Array(S14N), R15W = new Float32Array(S14N), R15NX = new Float32Array(S14N), R15NY = new Float32Array(S14N), R15N = 0;
+  var TP15 = { hx: 0, hy: 0, a0: 0, d: 1, rb: 7, ft: 1.4, sg: 0.55, grow: 1.1 };
+  function ss15(t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+  function sseg(u, a, b) { return ss15((u - a) / (b - a)); }
+  function back15(t) { t = t < 0 ? 0 : t > 1 ? 1 : t; var c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); }   // overshoot + settle
+  function env14(t, a, b, c, d) { return sseg(t, a, b) * (1 - sseg(t, c, d)); }   // v15: smooth envelopes everywhere (was linear)
+  // ---- the brush ribbon (v15 replaces v14's): ink rim, dark band, blended tone band, mid band, highlight, inner ink line, and
+  // dry-brush texture: broken streaks running along the stroke in ink and highlight, plus frayed bristle tails at the start.
+  // flags: 1 broken rim, 2 flip lit side, 4 blunt, 8 glow underlay, 16 no inner ink line, 32 no dry brush
+  function rib(ctx, W, peak, swell, C, a, fl) {
+    var n = SN, i, s, tp; if (n < 2 || !(a > 0.01) || !(W > 0.03)) return;
+    fl = fl | 0; var side = fl & 2 ? -1 : 1;
+    for (i = 0; i < n; i++) {
+      s = i / (n - 1);
+      tp = s < peak ? Math.pow(s / peak, 0.55) : Math.pow((1 - s) / (1 - peak), 0.85);
+      if (fl & 4) tp = 0.3 + 0.7 * tp;
+      SW[i] = W * tp * (1 + swell * Math.sin(s * 9.42 + W * 3.1));
+      var i0 = i > 0 ? i - 1 : 0, i1 = i < n - 1 ? i + 1 : n - 1, dx = SX[i1] - SX[i0], dy = SY[i1] - SY[i0], L = Math.sqrt(dx * dx + dy * dy) || 1;
+      SNX[i] = -dy / L * side; SNY[i] = dx / L * side;
+    }
+    if ((fl & 8) && !S14.low) { lit(ctx); for (i = 1; i < n; i += 4) softDot(ctx, SX[i], SY[i], SW[i] * 2.6 + 1, C.mid, a * 0.32); unlit(ctx); }
+    ga(ctx, a);
+    var e = 0.5;
+    if (fl & 1) { var g1 = (n * 0.34) | 0, g2 = (n * 0.67) | 0; band14(ctx, 0, g1 - 1, 1, -1, e, C.ink); band14(ctx, g1 + 1, g2 - 1, 1, -1, e, C.ink); band14(ctx, g2 + 1, n - 1, 1, -1, e, C.ink); }
+    else band14(ctx, 0, n - 1, 1, -1, e, C.ink);
+    band14(ctx, 0, n - 1, 1, -1, 0, C.dark);
+    if (!S14.low && W > 0.6) { ga(ctx, a * 0.5); band14(ctx, 0, n - 1, 0.97, -0.62, 0, C.mid); ga(ctx, a); }   // blended tone between dark and mid
+    band14(ctx, 0, n - 1, 0.92, -0.22, 0, C.mid);
+    if (!S14.low) {
+      band14(ctx, (n * 0.08) | 0, (n * 0.86) | 0, 0.66, 0.2, 0, C.hi);
+      if (!(fl & 16) && n > 6) {
+        ctx.strokeStyle = C.ink; ctx.lineWidth = 0.32; ctx.beginPath();
+        var j0 = (n * 0.22) | 0, j1 = (n * 0.9) | 0;
+        for (i = j0; i <= j1; i++) { var w2 = -SW[i] * 0.5; if (i === j0) ctx.moveTo(SX[i] + SNX[i] * w2, SY[i] + SNY[i] * w2); else ctx.lineTo(SX[i] + SNX[i] * w2, SY[i] + SNY[i] * w2); }
+        ctx.stroke();
+      }
+      if (!(fl & 32) && W > 0.75 && n > 7) dry15(ctx, W, C, a, fl);
+    }
+    ctx.globalAlpha = 1;
+  }
+  // dry-brush streaks along the current ribbon (SX/SY/SW/SNX/SNY): dashes whose gaps are hashed per stroke, so they stay put
+  function dry15(ctx, W, C, a, fl) {
+    var n = SN, k, i, nk = W > 2.6 ? 5 : W > 1.5 ? 4 : 3, seed = DRY15;
+    ctx.lineCap = 'round';
+    for (k = 0; k < nk; k++) {
+      var f = -0.78 + 1.56 * (k + 0.5) / nk + (hh(k, seed) - 0.5) * 0.12, dark = (k & 1) === 0;
+      ctx.strokeStyle = dark ? C.ink : C.hi; ctx.lineWidth = dark ? 0.26 + W * 0.05 : 0.2 + W * 0.035; ga(ctx, a * (dark ? 0.55 : 0.45));
+      ctx.beginPath(); var on = false;
+      for (i = 1; i < n - 1; i++) {
+        var vis = hh((i / 3) | 0, seed + k * 7) > 0.3, w = SW[i] * f;
+        if (vis) { var px = SX[i] + SNX[i] * w, py = SY[i] + SNY[i] * w; if (!on) { ctx.moveTo(px, py); on = true; } else ctx.lineTo(px, py); }
+        else on = false;
+      }
+      ctx.stroke();
+    }
+    if (!(fl & 4) && n > 4) {   // frayed bristles off the tail (start) of the stroke
+      var tx = SX[1] - SX[3], ty = SY[1] - SY[3], tl = Math.sqrt(tx * tx + ty * ty) || 1; tx /= tl; ty /= tl;
+      ctx.strokeStyle = C.ink; ctx.lineWidth = 0.22; ga(ctx, a * 0.7); ctx.beginPath();
+      for (k = 0; k < 3; k++) { var o = (k - 1) * Math.max(0.4, SW[3]) * 0.8, bx = SX[3] + SNX[3] * o, by = SY[3] + SNY[3] * o, bl = W * (1.2 + 0.8 * hh(k, seed + 3)); ctx.moveTo(bx, by); ctx.lineTo(bx + tx * bl + SNX[3] * o * 0.6, by + ty * bl + SNY[3] * o * 0.6); }
+      ctx.stroke();
+    }
+    ga(ctx, a);
+  }
+  function save15() { for (var i = 0; i < SN; i++) { R15X[i] = SX[i]; R15Y[i] = SY[i]; R15W[i] = SW[i]; R15NX[i] = SNX[i]; R15NY[i] = SNY[i]; } R15N = SN; }
+  // v15 flung debris / embers: fade in over the first 12% of life and drift on a curl (no pop-in), same signatures as v14
+  function fling14(ctx, x, y, n, age, life, seed, a0, a1, v0, v1, g, sz, C, a, shape) {
+    if (!(a > 0.02) || age < 0) return; var i;
+    if (S14.low) n = Math.ceil(n * 0.5);
+    for (i = 0; i < n; i++) {
+      var d = hh(i, seed + 7) * 40, ag = age - d; if (ag < 0 || ag > life) continue;
+      var s = ag / 1000, an = a0 + (a1 - a0) * hh(i, seed), v = v0 + (v1 - v0) * hh(i, seed + 1), drag = 1 - Math.exp(-s * 3.2), ds = drag / 3.2;
+      var k = ag / life, cu = Math.sin(ag * 0.006 + i * 1.7) * 2.2 * k;
+      var px = x + Math.cos(an) * v * ds - Math.sin(an) * cu, py = y + Math.sin(an) * v * ds + Math.cos(an) * cu + 0.5 * g * s * s;
+      if (py > GROUND && g > 0) py = GROUND;
+      var r = sz * (0.6 + 0.8 * hh(i, seed + 2)) * (1 - 0.35 * k), rot = hh(i, seed + 3) * 6.28 + ag * 0.012 * (i & 1 ? 1 : -1), fa = a * ss15(k / 0.12) * (1 - ss15((k - 0.55) / 0.45));
+      if (shape === 1) bead14(ctx, px, py, r * 0.5, C, fa);
+      else if (shape === 2) rock14(ctx, px, py, r, rot, seed + i, C, fa, null);
+      else if (shape === 3) petalT15(ctx, px, py, r, rot, ag * 0.011 + i, C, fa);
+      else if (shape === 4) leafT15(ctx, px, py, r, rot, ag * 0.009 + i, C, fa);
+      else {
+        ga(ctx, fa); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(px + Math.cos(rot) * r * 1.6, py + Math.sin(rot) * r * 1.6); ctx.lineTo(px + Math.cos(rot + 2.3) * r * 0.9, py + Math.sin(rot + 2.3) * r * 0.9); ctx.lineTo(px + Math.cos(rot + 3.9) * r * 0.8, py + Math.sin(rot + 3.9) * r * 0.8); ctx.closePath(); ctx.fill();
+        if (shape === 0) { ctx.fillStyle = C.mid; ctx.beginPath(); ctx.moveTo(px + Math.cos(rot) * r * 1.1, py + Math.sin(rot) * r * 1.1); ctx.lineTo(px + Math.cos(rot + 2.4) * r * 0.5, py + Math.sin(rot + 2.4) * r * 0.5); ctx.lineTo(px + Math.cos(rot + 3.8) * r * 0.45, py + Math.sin(rot + 3.8) * r * 0.45); ctx.closePath(); ctx.fill(); }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function embers14(ctx, x, y, n, age, life, seed, C, a, sx, rise, sz) {
+    if (!(a > 0.02) || age < 0) return; var i, pass;
+    if (S14.low) n = Math.ceil(n * 0.4);
+    for (pass = 0; pass < 2; pass++) {
+      ctx.fillStyle = pass ? C.hi : C.ink;
+      for (i = 0; i < n; i++) {
+        var d = hh(i, seed) * life * 0.45, ag = age - d; if (ag < 0 || ag > life) continue;
+        var k = ag / life, ek = EASE.out(k), px = x + (hh(i, seed + 1) - 0.5) * sx * (0.6 + 0.4 * ek) + Math.sin(ag * 0.008 + i) * 2.6 * k, py = y - rise * ek * (0.5 + 0.7 * hh(i, seed + 2)), r = sz * (1 - k * 0.7) * (0.6 + 0.8 * hh(i, seed + 3)) + (pass ? 0 : 0.45);
+        ga(ctx, a * ss15(k / 0.15) * (1 - ss15((k - 0.6) / 0.4))); ctx.beginPath();
+        ctx.moveTo(px, py - r); ctx.lineTo(px + r * 0.6, py); ctx.lineTo(px, py + r); ctx.lineTo(px - r * 0.6, py); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // tumbling petal / leaf: the flat shape turns in 3D (x squashed by |cos|), so it flips as it falls
+  function petalT15(ctx, x, y, s, rot, tum, C, a) {
+    if (!(a > 0.02) || !(s > 0.1)) return; var c = Math.cos(tum);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(1, 0.18 + 0.82 * Math.abs(c)); petal14(ctx, -s * 0.7, 0, s, 0, c < 0 && !S14.low ? EL.flowerB || C : C, a); ctx.restore();
+  }
+  function leafT15(ctx, x, y, s, rot, tum, C, a) {
+    if (!(a > 0.02) || !(s > 0.1)) return; var c = Math.cos(tum);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(1, 0.18 + 0.82 * Math.abs(c)); leaf14(ctx, 0, 0, s, 0, C, a); ctx.restore();
+  }
+  // hard-edged ink splatter: an irregular blot, satellite drops and elongated flicks thrown along ang
+  function splat15(ctx, x, y, r, ang, seed, col, a) {
+    if (!(a > 0.02) || !(r > 0.15)) return; var i, n = 11;
+    ga(ctx, a); ctx.fillStyle = col; ctx.beginPath();
+    for (i = 0; i <= n; i++) { var an = i * 6.2832 / n, rr = r * (0.62 + 0.5 * hh(i % n, seed)) * (i & 1 ? 0.8 : 1.08); if (!i) ctx.moveTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); else ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); }
+    ctx.closePath(); ctx.fill();
+    for (i = 0; i < (S14.low ? 3 : 7); i++) {
+      var da = ang + (hh(i, seed + 1) - 0.5) * 1.6, dd = r * (1.3 + 1.8 * hh(i, seed + 2)), dr = r * (0.12 + 0.2 * hh(i, seed + 3)), px = x + Math.cos(da) * dd, py = y + Math.sin(da) * dd, tl = dr * (2 + 3 * hh(i, seed + 4));
+      ctx.beginPath(); ctx.arc(px, py, dr, 0, 6.2832); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(px - Math.sin(da) * dr * 0.8, py + Math.cos(da) * dr * 0.8); ctx.lineTo(px - Math.cos(da) * tl, py - Math.sin(da) * tl); ctx.lineTo(px + Math.sin(da) * dr * 0.8, py - Math.cos(da) * dr * 0.8); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // kanji-free brush sigil: an enso circle (one open, swelling brush stroke), four brush ticks and a dot ring. k = how far it is drawn.
+  function enso15(ctx, x, y, R, fy, rot, k, C, a) {
+    if (!(a > 0.02) || !(R > 0.4) || !(k > 0.01)) return; var i;
+    pArc(x, y, R, R * 0.94, rot, rot + 5.7 * EASE.out(k), fy, S14.low ? 18 : 34, R * 0.03, 7, rot); rib(ctx, Math.max(0.5, R * 0.13), 0.22, 0.25, C, a, 1);
+    if (S14.low) return;
+    pArc(x, y, R * 0.7, R * 0.72, rot + 3.4, rot + 3.4 + 3.6 * EASE.out(seg(k, 0.25, 1)), fy, 20, 0, 0, 0); rib(ctx, Math.max(0.3, R * 0.06), 0.5, 0.3, C, a * 0.9, 16 | 32);
+    ga(ctx, a * EASE.out(seg(k, 0.4, 1))); ctx.fillStyle = C.ink;
+    for (i = 0; i < 4; i++) { var an = rot + 0.8 + i * 1.5708, cx = x + Math.cos(an) * R * 0.84, cy = y + Math.sin(an) * R * 0.84 * fy, l = R * 0.16, c = Math.cos(an + 0.7), s = Math.sin(an + 0.7) * fy;
+      ctx.beginPath(); ctx.moveTo(cx - c * l, cy - s * l); ctx.quadraticCurveTo(cx + s * l * 0.3, cy - c * l * 0.3, cx + c * l, cy + s * l); ctx.lineTo(cx + c * l * 0.6, cy + s * l * 0.6 + l * 0.15); ctx.closePath(); ctx.fill(); }
+    ctx.fillStyle = C.hi; ctx.beginPath();
+    for (i = 0; i < 8; i++) { var b = -rot * 0.6 + i * 0.785; ctx.moveTo(x + Math.cos(b) * R * 0.5 + R * 0.04, y + Math.sin(b) * R * 0.5 * fy); ctx.arc(x + Math.cos(b) * R * 0.5, y + Math.sin(b) * R * 0.5 * fy, R * 0.04, 0, 6.2832); }
+    ctx.fill(); ctx.globalAlpha = 1;
+  }
+  // concentrated speed-line backdrop behind a big hit: tapered wedges aimed at the focus, with a pale band so they read on dark maps
+  function speedBack15(ctx, x, y, r0, r1, n, a, seed, C, rot, spread) {
+    if (!(a > 0.02)) return; if (S14.low) n = Math.ceil(n * 0.5);
+    speed14(ctx, x, y, r0, r1, n, rot, spread, C.ink, a * 0.75, seed, 0.9);
+    if (!S14.low) speed14(ctx, x, y, r0 * 1.2, r1 * 0.9, (n * 0.6) | 0, rot, spread, C.hi, a * 0.45, seed + 31, 0.35);
+  }
+  // ground ripples: n broken brush ellipses expanding with ease-out, each fading as it grows
+  function ripple15(ctx, x, y, t, life, rx, C, a, n, gap) {
+    if (!(a > 0.02) || t < 0) return; var i;
+    for (i = 0; i < n; i++) {
+      var k = (t - i * gap) / life; if (k <= 0 || k >= 1) continue; var e = EASE.out(k), fa = a * ss15(k / 0.1) * (1 - ss15(k));
+      pArc(x, y, rx * (0.15 + 0.85 * e), rx * (0.15 + 0.85 * e), -3.0 + i, 2.6 + i, 0.24, S14.low ? 14 : 26, 0, 0, 0); rib(ctx, 0.5 + 0.6 * (1 - e), 0.5, 0.35, C, fa, 1 | 4 | 16 | 32);
+    }
+  }
+  // rising steam / smoke curls: short S ribbons drifting up and sideways, fading in and out
+  function steam15(ctx, x, y, n, t, life, seed, C, a, spread, rise) {
+    if (!(a > 0.02) || t < 0) return; var i; if (S14.low) n = Math.ceil(n * 0.5);
+    for (i = 0; i < n; i++) {
+      var d = hh(i, seed) * life * 0.4, ag = t - d; if (ag < 0 || ag > life) continue;
+      var k = ag / life, e = EASE.out(k), sx = x + (hh(i, seed + 1) - 0.5) * spread + Math.sin(ag * 0.006 + i) * 2 * k, sy = y - rise * e * (0.6 + 0.5 * hh(i, seed + 2)), L = 5 + 4 * hh(i, seed + 3), ph = ag * 0.008 + i;
+      pQuad(sx, sy + L * 0.5, sx + Math.sin(ph) * 3, sy, sx - Math.sin(ph) * 2, sy - L * 0.6, 12, 0, 1, 0, 0, 0);
+      rib(ctx, 0.7 + 0.6 * e, 0.45, 0.3, C, a * ss15(k / 0.2) * (1 - ss15((k - 0.45) / 0.55)), 16 | 32);
+    }
+  }
+  // drifting residue particles (kind 0 ember, 1 petal, 2 leaf, 3 snow bead, 4 ink flake, 5 spark), born evenly, faded in and out
+  function drift15(ctx, kind, x, y, w, h, n, t, life, seed, C, a, vx, vy) {
+    if (!(a > 0.02) || t < 0) return; var i; if (S14.low) n = Math.ceil(n * 0.45);
+    for (i = 0; i < n; i++) {
+      var d = hh(i, seed) * life * 0.5, ag = t - d; if (ag < 0 || ag > life) continue;
+      var k = ag / life, s = ag / 1000, ph = hh(i, seed + 4) * 6.28, px = x + (hh(i, seed + 1) - 0.5) * w + vx * s + Math.sin(ag * 0.005 + ph) * 3 * k, py = y + (hh(i, seed + 2) - 0.5) * h + vy * s + Math.cos(ag * 0.004 + ph) * 1.5 * k;
+      var fa = a * ss15(k / 0.15) * (1 - ss15((k - 0.6) / 0.4)), sz = 0.8 + 0.7 * hh(i, seed + 3), rot = ph + ag * 0.004;
+      if (kind === 1) petalT15(ctx, px, py, 1.6 * sz, rot, ag * 0.01 + ph, C, fa);
+      else if (kind === 2) leafT15(ctx, px, py, 1.5 * sz, rot, ag * 0.008 + ph, C, fa);
+      else if (kind === 3) bead14(ctx, px, py, 0.45 * sz, C, fa);
+      else if (kind === 4) { ga(ctx, fa); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(px + Math.cos(rot) * sz * 1.6, py + Math.sin(rot) * sz * 1.6); ctx.lineTo(px + Math.cos(rot + 2.2) * sz, py + Math.sin(rot + 2.2) * sz); ctx.lineTo(px + Math.cos(rot + 4) * sz * 0.7, py + Math.sin(rot + 4) * sz * 0.7); ctx.closePath(); ctx.fill(); }
+      else if (kind === 5) star14(ctx, px, py, 1.4 * sz * (0.6 + 0.4 * Math.sin(ag * 0.03 + ph)), rot, S14.rm ? C.hi : C.core, fa);
+      else { ga(ctx, fa); ctx.fillStyle = C.hi; ctx.beginPath(); ctx.moveTo(px, py - sz); ctx.lineTo(px + sz * 0.5, py); ctx.lineTo(px, py + sz); ctx.lineTo(px - sz * 0.5, py); ctx.closePath(); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+  // brush marks hanging in the air: a few short dry strokes that stay where a slash was and thin out
+  function hang15(ctx, x, y, R, n, ang, t, life, seed, C, a) {
+    if (!(a > 0.02) || t < 0) return; var i, k = clamp01(t / life);
+    for (i = 0; i < n; i++) {
+      var an = ang + (hh(i, seed) - 0.5) * 1.2, ox = x + (hh(i, seed + 1) - 0.5) * R, oy = y + (hh(i, seed + 2) - 0.5) * R * 0.6, L = R * (0.35 + 0.35 * hh(i, seed + 3)) * (1 - 0.3 * k), c = Math.cos(an), s = Math.sin(an);
+      pQuad(ox - c * L, oy - s * L, ox - s * L * 0.15, oy + c * L * 0.15, ox + c * L, oy + s * L, 14, 0, 1, 0, 0, 0);
+      rib(ctx, (0.9 + 0.6 * hh(i, seed + 4)) * (1 - 0.5 * k), 0.3, 0.3, C, a * (1 - ss15((k - 0.35) / 0.65)), 16);
+    }
+  }
+  // ---------------------------------------------------------------- v15 signature: the element ribbon on the measured swing
+  // The centreline is a smooth spiral around the measured grip (hand on the cast frame): it starts at the measured wind-up tip angle,
+  // passes the measured cast tip angle at s = sg and carries on for a follow-through that tightens into a crest curl at the end.
+  // Angle and radius are one smooth polynomial each, so the stroke has no corners; it is re-sampled every frame between frames.
+  function tp15(s) {
+    var P = TP15, sg = P.sg, D = Math.abs(P.d), sn = P.d < 0 ? -1 : 1;
+    var be = (D - (D + P.ft) * sg) / (sg * sg - sg), al = D + P.ft - be;   // Theta(s) = al s + be s^2 : Theta(sg) = D, Theta(1) = D + ft
+    var th = P.a0 + sn * (al * s + be * s * s + P.cu * Math.pow(s, 5)), rr = P.rb * (1 + P.grow * s * s) * (1 - P.tight * Math.pow(s, 6));
+    PT.x = P.hx + Math.cos(th) * rr; PT.y = P.hy + Math.sin(th) * rr * P.fy; PT.a = th + sn * 1.5708; return PT;
+  }
+  function cyc15(t, per, i, seed) { var v = t / per + hh(i, seed); return v - Math.floor(v); }   // looping particle phase 0..1
+  var TR15 = { kind: 'flame', C: null, W: 3, seed: 0 };
+  // draws the ribbon segment k0..k1 of the path; dis = 0..1 dissolve into hanging dry-brush marks
+  function trail15(ctx, kind, k0, k1, W, a, dis, T, fl) {
+    if (!(a > 0.02) || !(k1 - k0 > 0.015)) return;
+    var low = S14.low, n = kind === 'thunder' ? (low ? 12 : 17) : low ? 18 : 40, i, C = trailPal(kind), w = W * (1 - 0.45 * dis), fa = a * (1 - 0.8 * dis);
+    DRY15 = T.seed * 3 + 11;
+    for (i = 0; i < n; i++) { tp15(k0 + (k1 - k0) * i / (n - 1)); SX[i] = PT.x; SY[i] = PT.y; } SN = n;
+    if (kind === 'thunder') zig15(n, W * 1.7, T.seed + ((T.t / 70) | 0));
+    rib(ctx, w, 0.8, 0.18, C, fa, (fl == null ? 1 | 8 : fl)); save15();
+    if (dis > 0.05) {   // brush echoes left hanging where the stroke was
+      for (i = 0; i < n; i++) { SX[i] = R15X[i] + R15NX[i] * W * 0.7; SY[i] = R15Y[i] + R15NY[i] * W * 0.7; } SN = n;
+      rib(ctx, W * 0.32, 0.55, 0.3, C, a * Math.sin(Math.PI * Math.min(1, dis * 1.1)) * 0.8, 16 | 4);
+      for (i = 0; i < n; i++) { SX[i] = R15X[i] - R15NX[i] * W * 0.5; SY[i] = R15Y[i] - R15NY[i] * W * 0.5; } SN = n;
+      rib(ctx, W * 0.22, 0.4, 0.3, C, a * Math.sin(Math.PI * Math.min(1, dis * 1.1)) * 0.6, 16 | 4 | 2);
+    }
+    var da = a * (1 - dis);
+    if (da > 0.03) trailDeco(ctx, kind, C, W, da, T, k1);
+  }
+  function trailPal(kind) {
+    return kind === 'flame' ? EL.flame : kind === 'thunder' ? EL.thunder : kind === 'water' ? EL.water : kind === 'ice' ? EL.ice : kind === 'wind' ? EL.wind :
+      kind === 'shadow' ? EL.inkS : kind === 'mist' ? EL.mist : kind === 'moon' ? EL.moon : kind === 'flower' ? EL.flower : kind === 'insect' ? EL.insect : kind === 'venom' ? EL.venom : EL.flame;
+  }
+  // zigzag: alternate points thrown off the centreline (ends pinned)
+  function zig15(n, J, seed) {
+    for (var i = 1; i < n - 1; i += 2) {
+      var dx = SX[i + 1] - SX[i - 1], dy = SY[i + 1] - SY[i - 1], L = Math.sqrt(dx * dx + dy * dy) || 1, o = J * (0.45 + 0.55 * hh(i, seed)) * ((i >> 1) & 1 ? 1 : -1) * Math.sin(Math.PI * i / (n - 1));
+      SX[i] += -dy / L * o; SY[i] += dx / L * o;
+    }
+  }
+  function edge15(i, f) { PT.x = R15X[i] + R15NX[i] * R15W[i] * f; PT.y = R15Y[i] + R15NY[i] * R15W[i] * f; PT.a = Math.atan2(R15NY[i], R15NX[i]); return PT; }
+  function line15(ctx, f, i0, i1, col, lw, a) {
+    ga(ctx, a); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+    for (var i = i0; i <= i1; i++) { var x = R15X[i] + R15NX[i] * R15W[i] * f, y = R15Y[i] + R15NY[i] * R15W[i] * f; if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y); }
+    ctx.stroke();
+  }
+  function trailDeco(ctx, kind, C, W, a, T, k1) {
+    var n = R15N, low = S14.low, i, j, st = low ? 4 : 2, t = T.t, tx, ty, ang, tang;
+    if (n < 6) return;
+    var i0 = (n * 0.1) | 0, i1 = (n * 0.88) | 0;
+    if (kind === 'water' || kind === 'ice') {
+      var Fm = EL.foamW;
+      if (!low) {
+        line15(ctx, 0.42, i0, i1, C.core, 0.42, a * 0.9);   // white highlight line
+        ctx.strokeStyle = C.hi; ctx.lineWidth = 0.26; ga(ctx, a * 0.6);   // koi-scale / wave pattern rows
+        for (i = 3; i < n - 3; i += 3) { tang = Math.atan2(R15Y[i + 1] - R15Y[i - 1], R15X[i + 1] - R15X[i - 1]); for (j = 0; j < 2; j++) { edge15(i + j, j ? 0.12 : -0.3); var sr = R15W[i] * 0.3; if (sr < 0.25) continue; ctx.beginPath(); ctx.arc(PT.x, PT.y, sr, tang + 3.1416 - 1.3, tang + 3.1416 + 1.3); ctx.stroke(); } }
+      }
+      for (i = 2; i < n - 2; i += st) {   // foam scallops on the outer edge
+        edge15(i, 0.92); var fr = R15W[i] * 0.34 * (0.75 + 0.35 * hh(i, 5)); if (fr < 0.2) continue;
+        ga(ctx, a); ctx.fillStyle = Fm.ink; ctx.beginPath(); ctx.arc(PT.x, PT.y, fr + 0.35, PT.a - 1.75, PT.a + 1.75); ctx.fill();
+        ctx.fillStyle = Fm.mid; ctx.beginPath(); ctx.arc(PT.x, PT.y, fr, PT.a - 1.6, PT.a + 1.6); ctx.fill();
+      }
+      for (j = 0; j < (low ? 2 : 4); j++) {   // crest curls rolling back off the edge
+        i = Math.min(n - 2, ((0.3 + j * 0.22) * (n - 1)) | 0); edge15(i, 1.05); var cr = R15W[i] * (j === 3 ? 1.1 : 0.75); if (cr < 0.4) continue;
+        curl14(ctx, PT.x + Math.cos(PT.a) * cr * 0.6, PT.y + Math.sin(PT.a) * cr * 0.6, cr, PT.a + 3.1416 + t * 0.004, 1.15, Math.max(0.35, cr * 0.3), Fm, a, -1);
+      }
+      for (j = 0; j < (low ? 5 : 12); j++) {   // spray droplets thrown off the crest, looping
+        var k = cyc15(t, 420, j, T.seed + 3); i = 2 + ((hh(j, T.seed + 4) * (n - 4)) | 0); edge15(i, 1);
+        var sd = W * (0.4 + 2.6 * EASE.out(k)), px = PT.x + Math.cos(PT.a) * sd, py = PT.y + Math.sin(PT.a) * sd + 6 * k * k;
+        bead14(ctx, px, py, (0.35 + 0.4 * hh(j, 9)) * (1 - 0.5 * k), kind === 'ice' ? EL.ice : C, a * Math.sin(Math.PI * k));
+      }
+    } else if (kind === 'flame') {
+      var D = EL.flameD;
+      for (i = 2; i < n - 1; i += st) {   // layered flame-scroll tongues licking back off the outer edge
+        edge15(i, 0.75); tang = Math.atan2(R15Y[i] - R15Y[i - 1], R15X[i] - R15X[i - 1]);
+        var L = R15W[i] * (1.1 + 0.9 * hh(i, 3)) * (0.85 + 0.2 * Math.sin(t * 0.02 + i)); if (L < 0.4) continue;
+        tongue(ctx, PT.x, PT.y, PT.a - Math.sign(Math.sin(PT.a - tang)) * 0.75, L, R15W[i] * 0.36 + 0.2, i & 2 ? C : EL.ember, a, (hh(i, 4) - 0.5) * 1.6);
+      }
+      if (!low) for (i = 4; i < n - 2; i += 4) { edge15(i, -0.7); tongue(ctx, PT.x, PT.y, PT.a, R15W[i] * 0.8, R15W[i] * 0.25 + 0.15, D, a * 0.9, (hh(i, 6) - 0.5)); }
+      if (!low) line15(ctx, -0.05, i0, i1, C.core, 0.38, a * 0.85);
+      for (j = 0; j < (low ? 1 : 3); j++) { i = Math.min(n - 2, ((0.35 + j * 0.3) * (n - 1)) | 0); edge15(i, 1); var fr2 = R15W[i] * (j === 2 ? 0.95 : 0.6); if (fr2 > 0.4) curl14(ctx, PT.x, PT.y, fr2, PT.a + t * 0.006, 1.2, Math.max(0.3, fr2 * 0.32), j & 1 ? D : C, a, 1); }
+      for (j = 0; j < (low ? 4 : 10); j++) {   // ember flecks rising off the edge
+        var ke = cyc15(t, 520, j, T.seed + 5); i = 2 + ((hh(j, T.seed + 6) * (n - 4)) | 0); edge15(i, 1.1);
+        var ex = PT.x + Math.sin(t * 0.006 + j) * 2 * ke, ey = PT.y - 9 * EASE.out(ke), er = 0.55 * (1 - 0.6 * ke);
+        ga(ctx, a * Math.sin(Math.PI * ke)); ctx.fillStyle = EL.ember.mid; ctx.beginPath(); ctx.moveTo(ex, ey - er * 1.6); ctx.lineTo(ex + er, ey); ctx.lineTo(ex, ey + er * 1.6); ctx.lineTo(ex - er, ey); ctx.closePath(); ctx.fill();
+      }
+    } else if (kind === 'thunder') {
+      if (!low) line15(ctx, 0, i0, i1, S14.rm ? C.hi : C.core, 0.55, a);
+      var q = (t / 70) | 0;
+      for (j = 0; j < (low ? 2 : 5); j++) {   // branching crackle off the vertices
+        i = 3 + ((hh(j, T.seed + q) * (n - 6)) | 0); edge15(i, hh(j, q + 3) > 0.5 ? 1 : -1); var bl = W * (1.8 + 2.2 * hh(j, q + 1)), ba = PT.a + (hh(j, q + 2) - 0.5) * 1.2;
+        bolt14(ctx, PT.x, PT.y, PT.x + Math.cos(ba) * bl, PT.y + Math.sin(ba) * bl, 5, bl * 0.25, 0.45, T.seed + j + q * 7, C, a * (0.5 + 0.5 * Math.sin(t * 0.05 + j)), 1);
+      }
+      for (j = 0; j < (low ? 2 : 4); j++) { var kq = cyc15(t, 260, j, T.seed + 8); i = 2 + ((hh(j, T.seed + 9) * (n - 4)) | 0); edge15(i, 1.2); star14(ctx, PT.x, PT.y, 1.4 + W * 0.4 * Math.sin(Math.PI * kq), t * 0.01, S14.rm ? C.hi : C.core, a * Math.sin(Math.PI * kq)); }
+    } else if (kind === 'wind') {
+      for (j = 0; j < 2; j++) {   // companion gust lines
+        if (low && j) break; var f = j ? -1.25 : 1.35;
+        for (i = 0; i < n; i++) { SX[i] = R15X[i] + R15NX[i] * (R15W[i] * f + (j ? -0.6 : 0.6)); SY[i] = R15Y[i] + R15NY[i] * (R15W[i] * f + (j ? -0.6 : 0.6)); } SN = n;
+        rib(ctx, W * 0.3, j ? 0.6 : 0.75, 0.2, j ? EL.leaf : C, a * 0.9, 16 | 32);
+      }
+      for (j = 0; j < (low ? 2 : 4); j++) {   // sharp gust hooks
+        i = Math.min(n - 2, ((0.25 + j * 0.22) * (n - 1)) | 0); edge15(i, j & 1 ? -1.1 : 1.1); var hr = R15W[i] * 0.8 + 0.6;
+        curl14(ctx, PT.x, PT.y, hr, PT.a + 3.1416, 0.85, Math.max(0.3, hr * 0.3), C, a, j & 1 ? 1 : -1);
+        spikes14(ctx, PT.x + Math.cos(PT.a) * hr, PT.y + Math.sin(PT.a) * hr, hr * 0.8, 2, j, C.ink, a * 0.8, PT.a);
+      }
+      for (j = 0; j < (low ? 3 : 7); j++) { var kl = cyc15(t, 600, j, T.seed + 2); i = 2 + ((hh(j, T.seed + 1) * (n - 4)) | 0); edge15(i, 1.4 + 2 * kl); leafT15(ctx, PT.x, PT.y, 1.3, t * 0.01 + j, t * 0.012 + j * 2, j & 1 ? EL.leaf : EL.maple, a * Math.sin(Math.PI * kl)); }
+    } else if (kind === 'shadow') {
+      var B = EL.blood;
+      if (!low) { line15(ctx, 0.9, i0, i1, B.mid, 0.5, a); line15(ctx, -0.35, i0 + 2, i1 - 4, C.hi, 0.25, a * 0.6); }
+      edge15(n - 3, 0); splat15(ctx, PT.x, PT.y, W * 0.9, Math.atan2(R15Y[n - 1] - R15Y[n - 4], R15X[n - 1] - R15X[n - 4]), T.seed + 4, C.ink, a);
+      if (!low) { edge15(3, 0); splat15(ctx, PT.x, PT.y, W * 0.55, Math.atan2(R15Y[0] - R15Y[4], R15X[0] - R15X[4]), T.seed + 9, C.ink, a * 0.85); }
+      for (j = 0; j < (low ? 3 : 8); j++) { var kf = cyc15(t, 560, j, T.seed + 6); i = 2 + ((hh(j, T.seed + 7) * (n - 4)) | 0); edge15(i, 1.2 + 2.5 * kf); drift1(ctx, PT.x, PT.y + 3 * kf, 0.9, t * 0.01 + j, j & 2 ? B : C, a * Math.sin(Math.PI * kf)); }
+    } else if (kind === 'mist' || kind === 'venom') {
+      for (j = 0; j < (low ? 2 : 4); j++) { i = Math.min(n - 2, ((0.2 + j * 0.22) * (n - 1)) | 0); edge15(i, j & 1 ? -1 : 1); var mr = R15W[i] * 0.8 + 0.5; curl14(ctx, PT.x, PT.y, mr, PT.a + t * 0.004, 1.1, Math.max(0.3, mr * 0.3), C, a * 0.9, j & 1 ? 1 : -1); }
+      for (j = 0; j < (low ? 3 : 8); j++) { var km = cyc15(t, 640, j, T.seed + 2); i = 2 + ((hh(j, T.seed + 3) * (n - 4)) | 0); edge15(i, 1 + 2 * km); if (kind === 'venom') bead14(ctx, PT.x, PT.y - 3 * km, 0.6 * (1 - 0.4 * km), EL.venom, a * Math.sin(Math.PI * km)); else leafT15(ctx, PT.x, PT.y - 2 * km, 1.1, t * 0.01 + j, t * 0.01 + j, EL.leaf, a * Math.sin(Math.PI * km) * 0.9); }
+    } else if (kind === 'moon') {
+      for (i = 3; i < n - 2; i += low ? 8 : 5) { edge15(i, 1.15); moon14(ctx, PT.x, PT.y, R15W[i] * 0.5 + 0.4, PT.a + 1.57, C, a); }
+      for (j = 0; j < (low ? 2 : 5); j++) { var ks = cyc15(t, 380, j, T.seed + 5); i = 2 + ((hh(j, T.seed + 6) * (n - 4)) | 0); edge15(i, 1.5 + ks); star14(ctx, PT.x, PT.y, 1.6 * Math.sin(Math.PI * ks), t * 0.01, S14.rm ? C.hi : C.core, a * Math.sin(Math.PI * ks)); }
+    } else if (kind === 'flower') {
+      if (!low) line15(ctx, 0.4, i0, i1, C.core, 0.35, a * 0.7);
+      for (j = 0; j < (low ? 4 : 11); j++) { var kp = cyc15(t, 700, j, T.seed + 2); i = 2 + ((hh(j, T.seed + 3) * (n - 4)) | 0); edge15(i, 1 + 3 * EASE.out(kp)); petalT15(ctx, PT.x, PT.y + 4 * kp * kp, 1.5, t * 0.004 + j, t * 0.012 + j * 1.7, j % 3 ? C : EL.flowerB, a * Math.sin(Math.PI * kp)); }
+    } else if (kind === 'insect') {
+      if (!low) line15(ctx, 0.5, i0, i1, C.acc, 0.3, a * 0.7);
+      for (j = 0; j < (low ? 2 : 5); j++) { var ki = cyc15(t, 640, j, T.seed + 2); i = 2 + ((hh(j, T.seed + 3) * (n - 4)) | 0); edge15(i, 1.4 + 3 * ki); moth14(ctx, PT.x, PT.y - 3 * ki, 1.7, Math.sin(t * 0.01 + j) * 0.4, Math.sin(t * 0.05 + j * 2), C, a * Math.sin(Math.PI * ki)); }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drift1(ctx, x, y, sz, rot, C, a) { if (!(a > 0.02)) return; ga(ctx, a); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(x + Math.cos(rot) * sz * 1.6, y + Math.sin(rot) * sz * 1.6); ctx.lineTo(x + Math.cos(rot + 2.2) * sz, y + Math.sin(rot + 2.2) * sz); ctx.lineTo(x + Math.cos(rot + 4) * sz * 0.7, y + Math.sin(rot + 4) * sz * 0.7); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1; }
+  // ---------------------------------------------------------------- v15 Mage Spirits: fox and crane spirits of mist and brush
+  // (replaces v14's little ghosts) Five spirits, alternating fox and crane, gather round the staff, run / fly out on curving paths
+  // trailing mist ribbons and leaves, and dissolve on arrival into a mist crest curl, a brush ring and a scatter of leaves.
+  EL.spiritF = { ink: '#0b2a20', dark: '#2a8a66', mid: '#a6f0cf', hi: '#f0fff8', core: '#ffffff', acc: '#ffcf4a' };
+  EL.spirit = { ink: '#121c3a', dark: '#4a68b0', mid: '#cfe0ff', hi: '#ffffff', core: '#ffffff', acc: '#ffcf4a' };
+  function fox15(ctx, x, y, s, ang, t, C, a, i) {
+    if (!(a > 0.02)) return; var low = S14.low, ph = t * 0.032 + i * 1.3, j;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); if (Math.cos(ang) < 0) ctx.scale(1, -1);
+    // plume tail: a long swelling brush stroke that ends in a mist curl
+    pQuad(-0.6 * s, 0.1 * s, -3.4 * s, -1.6 * s + Math.sin(ph) * 0.6 * s, -6.2 * s, 0.3 * s + Math.sin(ph + 1) * 0.5 * s, low ? 12 : 22, 0, 1, 0, 0, 0);
+    rib(ctx, 1.15 * s, 0.55, 0.2, C, a, 1 | 2);
+    if (!low) curl14(ctx, -6.2 * s, 0.3 * s + Math.sin(ph + 1) * 0.5 * s, 0.9 * s, ph, 1.2, 0.3 * s, C, a, -1);
+    // body
+    pQuad(-1.3 * s, 0.25 * s, 0, -0.75 * s, 1.35 * s, -0.15 * s, low ? 8 : 14, 0, 1, 0, 0, 0); rib(ctx, 0.62 * s, 0.45, 0.1, C, a, 4 | 32);
+    // legs: four brush flicks in a gallop
+    ga(ctx, a); ctx.strokeStyle = C.ink; ctx.lineCap = 'round';
+    for (j = 0; j < (low ? 2 : 4); j++) { var lx = (j < 2 ? 0.9 : -0.9) * s + (j & 1) * 0.3 * s, sw = Math.sin(ph * 1.6 + j * 1.6) * 0.7; ctx.lineWidth = 0.26 * s; ln14(ctx, lx, 0.15 * s, lx - (0.5 + sw) * s, 0.9 * s); }
+    // head: snout, two ears, cheek ruff
+    for (var pass = 0; pass < 3; pass++) {
+      if (pass === 2 && low) break; var e = pass === 0 ? 0.22 * s : 0, k = pass === 2 ? 0.7 : 1;
+      ctx.fillStyle = pass === 0 ? C.ink : pass === 1 ? C.mid : C.hi; ctx.beginPath();
+      ctx.moveTo(1.05 * s - e, -0.15 * s); ctx.lineTo(1.25 * s, (-1.15 - 0.15 * k) * s - e); ctx.lineTo(1.6 * s, -0.55 * s); ctx.lineTo(1.9 * s, (-1.1 - 0.1 * k) * s - e); ctx.lineTo(2.05 * s, -0.4 * s);
+      ctx.lineTo(2.75 * s * (pass === 2 ? 0.92 : 1) + e, 0.05 * s); ctx.lineTo(1.75 * s, 0.5 * s + e); ctx.lineTo(1.2 * s, 0.45 * s + e); ctx.closePath(); ctx.fill();
+    }
+    ctx.strokeStyle = C.ink; ctx.lineWidth = 0.2 * s; ln14(ctx, 1.85 * s, -0.25 * s, 2.25 * s, -0.08 * s);   // eye slit
+    if (!low) { ctx.fillStyle = C.acc; ctx.beginPath(); ctx.arc(2.05 * s, -0.17 * s, 0.11 * s, 0, 6.2832); ctx.fill(); ctx.strokeStyle = EL.blood.mid; ctx.lineWidth = 0.14 * s; ln14(ctx, 1.55 * s, 0.05 * s, 2.0 * s, 0.25 * s); }
+    if (!low) leaf14(ctx, 1.55 * s, -0.55 * s, 0.4 * s, -0.6, EL.leaf, a);   // a leaf caught on the brow
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function crane15(ctx, x, y, s, ang, t, C, a, i) {
+    if (!(a > 0.02)) return; var low = S14.low, f = Math.sin(t * 0.04 + i * 2.1), j;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(ang); if (Math.cos(ang) < 0) ctx.scale(1, -1);
+    // tail streamers
+    for (j = 0; j < (low ? 1 : 2); j++) { pQuad(-0.9 * s, 0, -2.8 * s, (j ? 0.9 : -0.5) * s + Math.sin(t * 0.02 + j) * 0.5 * s, -5 * s, (j ? 0.4 : -0.9) * s, low ? 10 : 18, 0, 1, 0.3 * s, 6, t * 0.01 + j); rib(ctx, 0.32 * s, 0.25, 0.3, C, a, 16 | 2); }
+    // far wing, body, near wing (swept brush strokes with feather flicks at the tip)
+    for (j = 0; j < 2; j++) {
+      var wy = (j ? -2.3 : -1.7) * s * f, wx = (j ? -1.4 : -1.0) * s;
+      pQuad(0.4 * s, -0.15 * s, -0.2 * s, wy * 0.6 - 0.3 * s, wx, wy, low ? 8 : 16, 0, 1, 0, 0, 0); rib(ctx, (j ? 0.85 : 0.6) * s, 0.35, 0.15, j ? C : EL.moon, a, j ? 1 : 16);
+      if (j && !low) for (var q = 0; q < 3; q++) { var fx = wx + q * 0.35 * s, fy = wy + q * 0.25 * s * (f > 0 ? 1 : -1); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.18 * s; ga(ctx, a); ln14(ctx, fx, fy, fx - 0.8 * s, fy + 0.2 * s * f); }
+      if (j === 0) { ga(ctx, a); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.ellipse(0, 0, 1.25 * s, 0.5 * s, 0, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.mid; ctx.beginPath(); ctx.ellipse(0, 0, 1.05 * s, 0.36 * s, 0, 0, 6.2832); ctx.fill(); if (!low) { ctx.fillStyle = C.hi; ctx.beginPath(); ctx.ellipse(0.2 * s, -0.12 * s, 0.6 * s, 0.14 * s, 0, 0, 6.2832); ctx.fill(); } }
+    }
+    // neck, head, beak, crown mark
+    ga(ctx, a); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.42 * s; ctx.beginPath(); ctx.moveTo(0.9 * s, -0.1 * s); ctx.quadraticCurveTo(1.4 * s, -0.7 * s, 1.9 * s, -0.45 * s); ctx.stroke();
+    ctx.strokeStyle = C.mid; ctx.lineWidth = 0.22 * s; ctx.stroke();
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(1.95 * s, -0.45 * s, 0.32 * s, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.hi; ctx.beginPath(); ctx.arc(1.95 * s, -0.48 * s, 0.2 * s, 0, 6.2832); ctx.fill();
+    ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(2.15 * s, -0.55 * s); ctx.lineTo(3.0 * s, -0.35 * s); ctx.lineTo(2.15 * s, -0.32 * s); ctx.closePath(); ctx.fill();
+    if (!low) { ctx.fillStyle = EL.blood.mid; ctx.beginPath(); ctx.arc(1.9 * s, -0.68 * s, 0.12 * s, 0, 6.2832); ctx.fill(); ctx.fillStyle = C.acc; ctx.beginPath(); ctx.arc(2.02 * s, -0.48 * s, 0.07 * s, 0, 6.2832); ctx.fill(); }
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+  function s15Spirits(ctx, L, T) {
+    var r = T.r, C = EL.spirit, M = EL.mist, F = T.fin, low = S14.low, i, j, front = L === 'front', n = low ? 3 : 5;
+    if (!front) {
+      if (r > 120) for (i = 0; i < n; i++) { var tx = T.ox + 4 + i * 6; decal14(ctx, tx, GROUND, 4, '#8a96b8', 0.35 * F * (1 - seg(r, 300, 560)), i); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, EL.moon, T.seed, 8, 10);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, -0.6);
+    for (i = 0; i < n; i++) {
+      var app = ss15((T.A - i * 0.12) * 2.5), k = wispAt(T, i, r), sz = 1.9 + 0.2 * (i % 3);
+      if (k >= 1) {   // dissolve: the spirit unravels into a mist crest curl, a brush ring and leaves
+        var bt = r - (i * 24 + 170), bk = EASE.out(seg(bt, 0, 240)), hx = WP.x, hy = WP.y, fa = F * (1 - sseg(bt, 140, 360));
+        if (bt < 0) continue;
+        var ua = F * (1 - sseg(bt, 0, 120));   // the body thins out as it unravels
+        if (ua > 0.03) { if (i & 1) crane15(ctx, hx, hy - bk * 3, sz * (1 + 0.3 * bk), WP.a, T.t, C, ua, i); else fox15(ctx, hx, hy - bk * 3, sz * (1 + 0.3 * bk), WP.a, T.t, EL.spiritF, ua, i); }
+        curl14(ctx, hx, hy - 2 - bk * 5, 2 + 3 * bk, bt * 0.01 + i, 1.3, 0.8, C, fa, i & 1 ? 1 : -1);
+        if (!low) inkRing(ctx, hx, hy, 2 + 9 * bk, 1.5 + 5 * bk, 0, 0.7 * (1 - bk) + 0.2, EL.moon, fa * 0.8);
+        cloud14(ctx, hx, hy - bk * 4, 2 + 3.2 * bk, C, fa * 0.8, T.seed + i * 9, 5);
+        flash14(ctx, hx, hy, 5, seg(bt, 0, 110), EL.moon, T.seed + i);
+        fling14(ctx, hx, hy, low ? 4 : 8, bt, 520, T.seed + i * 5, -3.1, 0, 15, 50, 25, 1.3, EL.leaf, F, 4);
+        continue;
+      }
+      var tn = low ? 8 : 16;
+      if (k > 0) {   // mist ribbon: the path a moment ago
+        for (j = 0; j < tn; j++) { wispAt(T, i, r - (tn - 1 - j) * 10); SX[j] = WP.x; SY[j] = WP.y; } SN = tn;
+        rib(ctx, 0.75, 0.85, 0.3, M, F * 0.7, 8);
+        if (!low) { wispAt(T, i, r - 70); leafT15(ctx, WP.x, WP.y + 2, 1.1, T.t * 0.01 + i, T.t * 0.015 + i, EL.leaf, F * 0.8); }
+      } else if (app > 0.05) { pArc(T.cx - 3, T.cy + 1, 8, 8, i * 1.2566 + T.t * 0.009 - 1.4, i * 1.2566 + T.t * 0.009, 0.62, 12, 0, 0, 0); rib(ctx, 0.7, 0.9, 0.2, M, app * F * 0.7, 16); }
+      wispAt(T, i, r);
+      var g = k > 0 ? 1 : app;
+      if (i & 1) crane15(ctx, WP.x, WP.y, sz * (0.5 + 0.5 * g), WP.a, T.t, C, F * g, i); else fox15(ctx, WP.x, WP.y, sz * (0.5 + 0.5 * g), WP.a, T.t, EL.spiritF, F * g, i);
+    }
+  }
+  // ---------------------------------------------------------------- v15 compact geometry (generated by v15/geo.py from the v14 scenes)
+  function s15Gale(ctx, L, T) {
+    var r = T.r, C = EL.wind, F = T.fin, low = S14.low, i, j, front = L === 'front', mx = T.cx, my = T.cy, D = 16;
+    var fk = EASE.out(seg(r, 0, 130)), dis = seg(r, 200, 420);
+    if (!front) {
+      if (r > 0) for (j = 0; j < 3; j++) for (i = 1; i <= 3; i++) { var s = i / 4, pk = seg(r, s * 130, s * 130 + 200), an = (j - 1) * 0.12; if (pk > 0 && pk < 1) inkRing(ctx, mx + Math.cos(an) * D * s, my + Math.sin(an) * D * s, 1 + 1.5 * pk, 3.5 + 4 * pk, an, 0.6, C, F * (1 - pk) * (j === 1 ? 1 : 0.6)); }
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 10, 13); for (i = 0; i < (low ? 1 : 3); i++) curl14(ctx, T.tx - 5 + i * 2, T.ty - 4 + i * 4, 3 * (1 - T.A * 0.5), T.t * 0.02 + i * 2, 1.2, 0.8, C, T.A * 0.9, 1); }
+    if (r >= 0) {
+      release14(ctx, mx, my, r, C, T.seed + 1, 0);
+      for (j = 0; j < 3; j++) {
+        if (low && j !== 1) continue;
+        var an = (j - 1) * 0.12, ex = mx + Math.cos(an) * D * fk, ey = my + Math.sin(an) * D * fk, s0 = dis;
+        var sl = Math.max(s0, 1 - 14 / Math.max(14, D * fk));   // a short drill sleeve wrapped round the arrow, not a beam
+        for (i = 0; i < (j === 1 ? 2 : 1); i++) {
+          pLine(mx, my, ex, ey, low ? 12 : 22, 2.4 + (j === 1 ? 0.8 : 0), 30, T.t * 0.04 + i * 3.14 + j, 3, sl, 1);
+          rib(ctx, j === 1 ? 1.25 : 0.95, 0.75, 0.25, i ? EL.leaf : C, F * (1 - dis), (i === 0 ? 8 : 0) | (i & 1 ? 2 : 0));
+        }
+        if (!low) for (i = 1; i <= 3; i++) { var cs = i * 0.22; if (cs < fk * 0.9) curl14(ctx, mx + Math.cos(an) * D * cs, my + Math.sin(an) * D * cs + (i & 1 ? -2.5 : 2.5), 1.6, T.t * 0.02 + i + j, 1.1, 0.55, C, F * (1 - dis) * (1 - seg(r, 60 + i * 30, 260 + i * 30)), i & 1 ? 1 : -1); }
+        if (fk < 1) arrow14(ctx, ex, ey, an, 9, C, F, 1.5);
+        else if (r < 250) arrow14(ctx, ex + (r - 130) * 0.02, ey, an, 9, C, F * (1 - seg(r, 130, 250)), 1.5);
+      }
+      for (i = 0; i < (low ? 3 : 7); i++) { var lk = clamp01(fk - hh(i, 2) * 0.3), la = T.t * 0.02 + i * 0.9, ld = D * lk; leaf14(ctx, mx + ld + Math.cos(la) * 3, my + Math.sin(la) * 3.2 + ld * 0.02, 1.5, la * 1.6, EL.leaf, F * (1 - dis) * lk); }
+      if (r < 120) speed14(ctx, mx + D * fk, my, 3, 20, low ? 4 : 10, 3.14, 0.4, C.ink, 0.5, T.seed, 0.6);
+    }
+    if (r > 110) {   // the air tears
+      var tx = mx + D + 1, tk = EASE.out(seg(r, 110, 200)), ta = F * (1 - seg(r, 230, 400));
+      pArc(tx - 5, my, 7 + 3 * tk, 8 + 4 * tk, -1.2 * tk - 0.1, 1.2 * tk + 0.1, 1, low ? 12 : 22, 0.9, 13, 0); rib(ctx, 2.8, 0.5, 0.35, C, ta, 1 | 8);
+      if (!low) { pArc(tx - 8, my, 7 + 5 * tk, 8 + 6 * tk, -1 * tk - 0.1, 1 * tk + 0.1, 1, 18, 0.7, 11, 2); rib(ctx, 1.4, 0.5, 0.35, EL.leaf, ta, 16); }
+      flash14(ctx, tx, my, 10, seg(r, 110, 210), C, T.seed);
+      speed14(ctx, tx, my, 4, 18, low ? 6 : 14, 0, 6.28, C.ink, 0.5 * (1 - seg(r, 120, 220)), T.seed + 2, 0.7);
+      fling14(ctx, tx, my, 10, r - 110, 460, T.seed + 3, -2.4, 1.2, 12, 38, 40, 1.4, EL.leaf, F, 4);
+      if (!low) for (i = 0; i < 3; i++) curl14(ctx, mx + 7 + i * 7, my - 5 + (i & 1) * 9, 2.4, T.t * 0.01 + i, 1.1, 0.8, C, F * env14(r, 150, 220, 300, 460), i & 1 ? 1 : -1);
+    }
+  }
+  function s15Pierce(ctx, L, T) {
+    var r = T.r, C = EL.wind, F = T.fin, low = S14.low, i, front = L === 'front', mx = T.cx, my = T.cy, D = 18;
+    var gk = EASE.out(seg(r, 0, 90)), s0 = seg(r, 190, 380), ex = mx + D * gk;
+    if (!front) {
+      if (r >= 0 && s0 < 1) { pLine(mx, my, ex, my, low ? 18 : 34, 5, 16, T.t * 0.03 + 1.6, 2, s0, 1); rib(ctx, 2, 0.6, 0.2, C, F * 0.8, 2); }
+      if (r < 0) sigil14(ctx, T.tx + 1, T.ty, 6 + 4 * T.A, 2.2, T.t * 0.01, C, T.A * 0.9, 6);
+      return;
+    }
+    if (r < 0) {
+      charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 12, 16);
+      for (i = 0; i < (low ? 2 : 4); i++) { var ca = i * 1.57 + T.t * 0.012, cr = 10 * (1 - T.A) + 3; curl14(ctx, T.tx + Math.cos(ca) * cr, T.ty + Math.sin(ca) * cr, 2.2, ca + 3.14, 1.1, 0.8, C, T.A, 1); }
+      lit(ctx); softDot(ctx, T.tx, T.ty, 4 + 6 * T.A, C.hi, 0.8 * T.A); unlit(ctx);
+    }
+    release14(ctx, mx, my, r, C, T.seed + 1, 0);
+    if (r >= 0 && s0 < 1) {
+      for (i = 0; i < (low ? 2 : 4); i++) { pLine(mx, my, ex, my, low ? 18 : 34, 6.5, 13, T.t * 0.03 + i * 1.57, 3, s0, 1); rib(ctx, 1.5, 0.7, 0.3, i & 1 ? EL.leaf : C, F, (i === 0 ? 1 | 8 : 0) | (i & 1 ? 2 : 0)); }
+      if (!low) for (i = 0; i < 6; i++) { var gs = (hh(i, 9) + r * 0.005) % 1, gx = mx + D * gk * (s0 + (1 - s0) * gs), gy = my + (hh(i, 10) - 0.5) * 14 * gs; ga(ctx, F * (1 - gs)); ctx.strokeStyle = C.ink; ctx.lineWidth = 0.9; ln14(ctx, gx - 7, gy, gx, gy); ctx.strokeStyle = C.hi; ctx.lineWidth = 0.4; ln14(ctx, gx - 6.5, gy, gx, gy); ctx.globalAlpha = 1; }
+      for (i = 0; i < (low ? 2 : 3); i++) { var rk = (r * 0.006 + i / 3) % 1, rs = s0 + (1 - s0) * rk, rx = mx + D * gk * rs, ry = 1 + 6.5 * (rs < 0.78 ? 0.25 + 0.75 * rs / 0.78 : (1 - rs) / 0.22); inkRing(ctx, rx, my, 1.2, ry, 0, 0.6, C, F * (1 - rk * 0.6)); }
+      for (i = 0; i < (low ? 3 : 8); i++) { var lk = (hh(i, 1) + r * 0.004) % 1, la = T.t * 0.03 + i * 0.8, lr = 6 * (1 - lk) + 1.5; leaf14(ctx, mx + D * gk * (0.15 + 0.8 * lk), my + Math.sin(la) * lr, 1.5, la, EL.leaf, F * (1 - s0)); }
+      if (gk < 1 || r < 220) { lit(ctx); softDot(ctx, ex, my, 7, C.mid, 0.7 * F); unlit(ctx); arrow14(ctx, ex + 2, my, 0, 5, C, F * (1 - s0), 1.8); spikes14(ctx, ex + 2, my, 4, 4, 3, C.hi, F * (1 - s0) * 0.9, 0); }
+      speed14(ctx, ex, my, 6, 24, low ? 5 : 12, 3.14, 0.35, C.ink, 0.5 * (1 - s0), T.seed + 2, 0.7);
+    }
+    if (r > 85) {
+      var tx = mx + D + 2, tk = EASE.out(seg(r, 85, 180)), ta = F * (1 - seg(r, 220, 420));
+      for (i = 0; i < (low ? 1 : 2); i++) { pArc(tx - 6 - i * 3, my, 7 + 4 * tk + i * 3, 8 + 5 * tk + i * 3, -1.3 * tk - 0.1, 1.3 * tk + 0.1, 1, low ? 12 : 22, 1, 13, i * 2); rib(ctx, 3 - i, 0.5, 0.35, i ? EL.leaf : C, ta, 1 | 8); }
+      flash14(ctx, tx, my, 13, seg(r, 85, 200), C, T.seed);
+      fling14(ctx, tx, my, 14, r - 85, 480, T.seed + 3, -2.6, 1.4, 18, 48, 50, 1.5, EL.leaf, F, 4);
+      fling14(ctx, tx, my, 10, r - 85, 360, T.seed + 4, -2.2, 2.2, 24, 56, 0, 0.8, C, F, 0);
+      if (!low) for (i = 0; i < 4; i++) curl14(ctx, mx + 6 + i * 7, my + (i & 1 ? 7 : -7), 2.6, T.t * 0.01 + i, 1.2, 0.8, C, F * env14(r, 200, 260, 340, 500), i & 1 ? 1 : -1);
+    }
+  }
+  var RQ15 = [7, 1.5, 13, -15, 19, 0.5, 25, -12, 31, -8];
+  function ricoAt15(T, d) {   // position along the bounce path at distance d (0..5 legs) -> PT, PT.a = leg angle
+    var leg = Math.min(4, Math.floor(d)), f = d - leg, x0 = leg ? T.cx + RQ15[leg * 2 - 2] : T.cx, y0 = leg ? GROUND + RQ15[leg * 2 - 1] - 2 : T.cy, x1 = T.cx + RQ15[leg * 2], y1 = GROUND + RQ15[leg * 2 + 1] - 2;
+    if (leg === 0) { x0 = T.cx; y0 = T.cy; }
+    PT.x = x0 + (x1 - x0) * f; PT.y = y0 + (y1 - y0) * f; PT.a = Math.atan2(y1 - y0, x1 - x0); return PT;
+  }
+  function s15Ricochet(ctx, L, T) {
+    var r = T.r, C = EL.wind, M = EL.maple, F = T.fin, low = S14.low, i, front = L === 'front', LEG = 44, d = clamp01(r / (LEG * 5)) * 5;
+    if (!front) {
+      for (i = 0; i < 4; i++) { var mk = r < 0 ? clamp01(T.A * 4 - i) : 1 - seg(r, (i + 1) * LEG, (i + 1) * LEG + 80); sigil14(ctx, T.cx + RQ15[i * 2], GROUND + RQ15[i * 2 + 1] - 2, 3.6, 1, T.t * 0.01, M, F * mk, 4); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 11);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, Math.atan2(GROUND + RQ15[1] - 2 - T.cy, RQ15[0]));
+    if (r >= 0) {
+      var d0 = Math.max(0, d - 1.6), n = low ? 16 : 34, j;
+      for (j = 0; j < n; j++) { ricoAt15(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y; } SN = n;
+      if (d - d0 > 0.02) { rib(ctx, 2, 0.9, 0.25, C, F, 1 | 8); if (!low) { for (j = 0; j < n; j++) { ricoAt15(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y + Math.sin(j * 0.9 + T.t * 0.03) * 1.2; } SN = n; rib(ctx, 0.8, 0.9, 0, M, F, 16); } }
+      if (d < 5) { ricoAt15(T, d); arrow14(ctx, PT.x, PT.y, PT.a, 9, C, F, 1.5); }
+      for (i = 0; i < 4; i++) {
+        var bt = r - (i + 1) * LEG, bx = T.cx + RQ15[i * 2], by = GROUND + RQ15[i * 2 + 1] - 2;
+        if (bt < 0) continue;
+        flash14(ctx, bx, by, 6, seg(bt, 0, 100), M, T.seed + i);
+        inkRing(ctx, bx, by, 2 + 8 * seg(bt, 0, 140), 2 + 8 * seg(bt, 0, 140), 0, 0.7, C, F * (1 - seg(bt, 0, 160)));
+        fling14(ctx, bx, by, 7, bt, 520, T.seed + i * 7, -3.1, 0.3, 15, 55, 40, 1.4, i & 1 ? EL.leaf : M, F, 4);
+      }
+      if (r > LEG * 4) { var ta = F * (1 - seg(r, LEG * 5, LEG * 5 + 160)), tk = EASE.out(seg(r, LEG * 4.6, LEG * 5.4)); var ex = T.cx + RQ15[8], ey = GROUND + RQ15[9] - 2; if (tk > 0) { pArc(ex - 4, ey, 6 + 4 * tk, 7 + 5 * tk, -1.1 * tk - 0.1, 1.1 * tk + 0.1, 1, 16, 0.8, 11, 0); rib(ctx, 2, 0.5, 0.3, C, ta, 1); } }
+    }
+  }
+  function kunaiAt15(T, i, rr, n) {   // kunai i -> PT (x, y, a = flight angle); returns flight progress
+    var lx = T.cx + 9 + i * 2.9, ly = GROUND - 0.5, k = clamp01((rr - i * 12) / 95), c1x = (T.cx + lx) * 0.5, c1y = Math.min(T.cy, ly) - 6 + i;
+    var m = 1 - k; PT.x = m * m * T.cx + 2 * m * k * c1x + k * k * lx; PT.y = m * m * T.cy + 2 * m * k * c1y + k * k * ly;
+    PT.a = Math.atan2(2 * m * (c1y - T.cy) + 2 * k * (ly - c1y), 2 * m * (c1x - T.cx) + 2 * k * (lx - c1x)); return k;
+  }
+  function s15Kunai(ctx, L, T) {
+    var r = T.r, C = EL.insect, F = T.fin, low = S14.low, i, j, front = L === 'front', n = low ? 4 : 7;
+    if (!front) {
+      for (i = 0; i < n; i++) { var lt = r - i * 12 - 95; if (lt > 0) splat14(ctx, T.cx + 9 + i * 2.9, GROUND, 2.6 * EASE.out(seg(lt, 0, 60)), T.seed + i, C.ink, 0.6 * F); }
+      if (r < 0) sigil14(ctx, T.tx, T.ty, 5 + 3 * T.A, 1, T.t * 0.01, C, T.A * 0.8, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9); for (i = 0; i < 3; i++) kunai14(ctx, T.tx, T.ty, -0.9 + i * 0.5 * T.A, 1.1, T.A); }
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, 0.3);
+    if (r >= 0) for (i = 0; i < n; i++) {
+      var k = kunaiAt15(T, i, r, n), x = PT.x, y = PT.y, a = PT.a; if (k <= 0) continue;
+      if (k < 1) {
+        for (j = 0; j < 10; j++) { kunaiAt15(T, i, r - (9 - j) * 7, n); SX[j] = PT.x; SY[j] = PT.y; } SN = 10;
+        rib(ctx, 1.1, 0.9, 0.3, C, F, 8 | 16);
+        kunai14(ctx, x, y, r * 0.07 + i, 1.6, F);
+        if (((r / 40) | 0) % 2 === i % 2) star14(ctx, x, y - 1, 2.6, r * 0.02, C.core, F);
+      } else {
+        var lt2 = r - i * 12 - 95;
+        kunai14(ctx, x - Math.cos(a) * 2, y - Math.sin(a) * 2, a, 1.6, F * (1 - seg(r, 420, 560)));
+        if (lt2 < 80) { spikes14(ctx, x, y, 3 * (1 - lt2 / 80) + 0.5, 6, i, C.ink, F * (1 - lt2 / 80)); spikes14(ctx, x, y, 2 * (1 - lt2 / 80) + 0.3, 6, i, C.mid, F * (1 - lt2 / 80)); }
+        if (!low && ((T.t / 70) | 0) % n === i) star14(ctx, x - 1.5, y - 2.5, 2, 0.3, C.core, F);
+        if (!low || i % 2 === 0) for (j = 0; j < 2; j++) { var mt = lt2 - j * 30; if (mt > 0) moth14(ctx, x + (j - 0.5) * 6 + Math.sin(mt * 0.012 + j) * 3, y - 3 - mt * 0.05, 2.3, -0.3 + j * 0.6, Math.sin(mt * 0.06 + j), C, F * (1 - seg(mt, 150, 330))); }
+      }
+    }
+    for (i = 0; i < (low ? 2 : 5); i++) {   // escort moths
+      var ek = clamp01((r + 60 - i * 15) / 260); if (ek <= 0 || ek >= 1) continue;
+      var exx = T.cx + 4 + ek * (17 + i * 2.5), eyy = T.cy - 4 - Math.sin(ek * 3.14) * (8 + i * 3) + i * 2;
+      moth14(ctx, exx, eyy, 2.5, 0.2 * Math.sin(T.t * 0.01 + i), Math.sin(T.t * 0.05 + i * 2), C, F * Math.sin(ek * 3.14));
+    }
+  }
+  function s15Aegis(ctx, L, T) {
+    var r = T.r, C = EL.thunder, G = EL.gold, F = T.fin, low = S14.low, i, front = L === 'front';
+    var sx = Math.max(T.ox + 4, T.bx1 + 9), sy = T.chy - 3, hr = 4.4;
+    if (!front) {
+      if (r > 0) { cracks14(ctx, sx, GROUND, 24 * EASE.out(seg(r, 0, 90)), 8, T.seed, G, 0.8 * F, 0.9 * F * (1 - seg(r, 200, 450))); }
+      if (r > 0) { var dk = EASE.out(seg(r, 0, 150)), da = F * (1 - seg(r, 150, 420)); pArc(sx - 2, GROUND, 20 * dk, 20 * dk, -3.1, -0.04, 0.95, low ? 20 : 36, 0, 0, 0); rib(ctx, 1.6, 0.5, 0.2, C, da, 1 | 4); }
+      if (r < 0) sigil14(ctx, sx, GROUND, 6 + 8 * T.A, 0.3, T.A * 2, G, T.A, 6);
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9);
+    if (r < 40) {   // assemble
+      var ak = 1 - seg(r, 0, 40);
+      for (i = 0; i < 7; i++) {
+        var gi = clamp01((T.A - i * 0.08) * 2.2), hx = sx + HEXO[i * 2] * hr * 1.55 * 0.62, hy = sy + HEXO[i * 2 + 1] * hr * 1.55;
+        hex14(ctx, hx, hy, hr * EASE.out(gi), 0, G, ak * gi * F);
+      }
+      if (T.A > 0.4) for (i = 1; i < 7; i++) if (hh(i, (T.t / 45) | 0) > 0.5) bolt14(ctx, sx, sy, sx + HEXO[i * 2] * hr * 0.96, sy + HEXO[i * 2 + 1] * hr * 1.55, 4, 0.9, 0.35, T.seed + i + ((T.t / 45) | 0), C, ak * T.A, 0);
+    }
+    if (r >= 0) {
+      var ek = EASE.out(seg(r, 0, 260));
+      for (i = 0; i < 7; i++) {   // the plates blow out as spinning shards
+        var dx = HEXO[i * 2], dy = HEXO[i * 2 + 1] - (i ? 0 : 0.3), dl = Math.sqrt(dx * dx + dy * dy) || 1, d = 20 * ek;
+        hex14(ctx, sx + dx / dl * d + dx * hr * 0.96, sy + dy / dl * d * 0.8 + dy * hr * 1.55 + 40 * ek * ek * 0.3, hr * (1 - 0.6 * ek), r * 0.02 * (i & 1 ? 1 : -1), G, F * (1 - seg(r, 120, 300)));
+      }
+      for (i = 0; i < (low ? 4 : 8); i++) { var ba = i * 6.2832 / (low ? 4 : 8) + 0.2, bk = env14(r, 0, 15, 90, 150); if (bk > 0.02) bolt14(ctx, sx, sy, sx + Math.cos(ba) * 19, sy + Math.sin(ba) * 16, 7, 2, 1, T.seed + i * 7 + ((r / 35) | 0), C, F * bk, 2); }
+      flash14(ctx, sx, sy, 14, seg(r, 0, 120), C, T.seed);
+      inkRing(ctx, sx, sy, 6 + 17 * ek, 6 + 15 * ek, 0, 1.8 * (1 - ek) + 0.3, C, F * (1 - seg(r, 60, 240)));
+      fling14(ctx, sx, sy, 14, r, 420, T.seed + 2, -3.14, 3.14, 30, 70, 120, 1, G, F, 0);
+      embers14(ctx, sx, sy + 10, 16, r - 100, 460, T.seed + 3, G, F, 40, 30, 0.8);
+    }
+  }
+  function s15Meteor(ctx, L, T) {
+    var r = T.r, C = EL.moonF, Lv = EL.lava, F = T.fin, low = S14.low, i, tx = T.ox, front = L === 'front', fallMs = 160;
+    var k = clamp01(r / fallMs), e = k * k, sx0 = tx - 22, sy0 = -60, mx = sx0 + (tx - sx0) * e, my = sy0 + (GROUND - 4 - sy0) * e, ia = r - fallMs;
+    if (!front) {
+      sigil14(ctx, tx, GROUND, 10 + 10 * EASE.out(seg(T.t, 0, T.c + 60)), 0.3, -T.t * 0.004, EL.moon, F * (1 - seg(ia, 0, 60)), 6);
+      if (ia > 0) {
+        var ck = EASE.out(seg(ia, 0, 60)), ca = F;
+        decal14(ctx, tx, GROUND, 20 * ck, '#120608', 0.8 * ca, 11);
+        lit(ctx); softDot(ctx, tx, GROUND, 13 * ck, Lv.mid, 0.6 * ca * (0.8 + 0.2 * Math.sin(T.t * 0.03))); unlit(ctx);
+        ga(ctx, ca); ctx.fillStyle = Lv.dark; ctx.beginPath(); ctx.ellipse(tx, GROUND, 13 * ck, 3.2 * ck, 0, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = Lv.mid; ctx.beginPath(); ctx.ellipse(tx, GROUND - 0.3, 9 * ck, 2.1 * ck, 0, 0, 6.2832); ctx.fill();
+        ctx.fillStyle = Lv.hi; ctx.beginPath(); ctx.ellipse(tx - 1, GROUND - 0.5, 4.5 * ck, 1 * ck, 0, 0, 6.2832); ctx.fill(); ctx.globalAlpha = 1;
+        cracks14(ctx, tx, GROUND, 26 * ck, 9, T.seed, Lv, 0.8 * ca, 0.9 * ca);
+        for (i = 0; i < (low ? 4 : 9); i++) { var ra = i * 0.698 + 0.2; if (Math.sin(ra) > 0) continue; rock14(ctx, tx + Math.cos(ra) * 15 * ck, GROUND + Math.sin(ra) * 3.6 * ck, 1.6 + hh(i, 3), i, T.seed + i, EL.rock, ca, null); }
+        if (!low) for (i = 0; i < 4; i++) cloud14(ctx, tx + (i - 1.5) * 9, GROUND - 6 - seg(ia, 60, 400) * 14, 4 + 3 * seg(ia, 40, 300), EL.smoke, 0.8 * F * (1 - seg(ia, 250, 440)), T.seed + i * 3, 6);
+      }
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, EL.moon, T.seed, 10, 12); lit(ctx); softDot(ctx, sx0, sy0, 10 * T.A, C.mid, 0.6 * T.A); unlit(ctx); }
+    release14(ctx, T.cx, T.cy, r, EL.moon, T.seed + 1, -1.2);
+    if (r >= 0 && k < 1) {
+      var ang = Math.atan2(GROUND - 4 - sy0, tx - sx0), bx = -Math.cos(ang), by = -Math.sin(ang);
+      for (i = 0; i < (low ? 2 : 3); i++) {   // fire-scroll tail
+        var tl = 24 + i * 7;
+        pLine(mx + bx * tl, my + by * tl, mx, my, low ? 14 : 26, 2.6 + i, 9 + i * 3, T.t * 0.03 + i * 2, 1, 0, 1); rib(ctx, 6 - i * 1.6, 0.85, 0.2, i === 1 ? EL.moon : C, F * (1 - i * 0.15), i === 0 ? 1 | 8 : 0);
+      }
+      for (i = 0; i < (low ? 3 : 7); i++) { var tt = 6 + i * 4.5; tongue(ctx, mx + bx * tt + (hh(i, 2) - 0.5) * 6, my + by * tt + (hh(i, 3) - 0.5) * 6, ang + 3.14 + (hh(i, 4) - 0.5) * 0.6, 5 + 3 * hh(i, 5), 1.3, C, F, (hh(i, 6) - 0.5) * 1.5); }
+      for (i = 0; i < (low ? 3 : 8); i++) { var dd = 8 + 30 * hh(i, 7) + ((r * 0.05 + i * 3) % 6); rock14(ctx, mx + bx * dd + (hh(i, 8) - 0.5) * 9, my + by * dd + (hh(i, 9) - 0.5) * 9, 0.7 + 0.8 * hh(i, 10), r * 0.02 + i, T.seed + i, EL.rock, F, i & 1 ? Lv.hi : null); }
+      speed14(ctx, mx, my, 10, 46, low ? 5 : 11, ang + 3.14, 0.5, C.ink, 0.5, T.seed + 3, 0.8);
+      lit(ctx); softDot(ctx, mx, my, 14, C.mid, 0.55); unlit(ctx);
+      rock14(ctx, mx, my, 7.5, r * 0.012, T.seed + 99, EL.rock, 1, Lv.hi);
+      if (!low) { curl14(ctx, mx + bx * 6 - by * 6, my + by * 6 + bx * 6, 2.6, T.t * 0.02, 1.2, 1, C, F, 1); curl14(ctx, mx + bx * 8 + by * 6, my + by * 8 - bx * 6, 2.2, T.t * 0.02 + 2, 1.2, 0.9, EL.moon, F, -1); }
+    }
+    if (ia >= 0) {
+      flash14(ctx, tx, GROUND - 5, 18, seg(ia, 0, 120), Lv, T.seed);
+      if (ia < 120) speed14(ctx, tx, GROUND - 5, 10, 46, low ? 8 : 18, -1.57, 3.6, C.ink, 0.6 * (1 - seg(ia, 30, 120)), T.seed + 7, 1);
+      var fk = env14(ia, 0, 40, 160, 300);
+      for (i = 0; i < (low ? 4 : 8); i++) { var fa = -1.57 + (i / ((low ? 4 : 8) - 1) - 0.5) * 2; tongue(ctx, tx + (i - 3.5) * 2.6, GROUND, fa, (9 + 11 * hh(i, 12)) * fk, 1.15 * fk + 0.15, i & 1 ? Lv : C, F * fk, (hh(i, 13) - 0.5) * 1.6); }
+      inkRing(ctx, tx, GROUND, 6 + 28 * EASE.out(seg(ia, 0, 170)), 2 + 10 * EASE.out(seg(ia, 0, 170)), 0, 2.2 * (1 - seg(ia, 0, 170)) + 0.3, Lv, F * (1 - seg(ia, 60, 200)));
+      fling14(ctx, tx, GROUND - 3, 14, ia, 480, T.seed + 2, -2.8, -0.35, 50, 130, 280, 1.5, EL.rock, F, 2);
+      embers14(ctx, tx, GROUND - 4, 22, ia, 420, T.seed + 4, Lv, F, 34, 34, 1);
+    }
+  }
+  var CQ15 = [-5, -7, 3, -20, 10, -8, 18, -16];
+  function chainAt15(T, d) {   // along the dash path, d in legs (0..4) -> PT
+    var leg = Math.min(3, Math.floor(d)), f = d - leg, x0 = leg ? T.ox + CQ15[leg * 2 - 2] : T.chx, y0 = leg ? CQ15[leg * 2 - 1] : T.chy, x1 = T.ox + CQ15[leg * 2], y1 = CQ15[leg * 2 + 1];
+    PT.x = x0 + (x1 - x0) * f; PT.y = y0 + (y1 - y0) * f; PT.a = Math.atan2(y1 - y0, x1 - x0); return PT;
+  }
+  function s15Chain(ctx, L, T) {
+    var r = T.r, C = EL.shadow, B = EL.blood, F = T.fin, low = S14.low, i, front = L === 'front', LEG = 34, d = clamp01(r / (LEG * 4)) * 4, snap = seg(r, 210, 230);
+    if (!front) {
+      if (r > 0 && !low) { var d0 = Math.max(0, d - 1.2), n = 24, j; for (j = 0; j < n; j++) { chainAt15(T, d0 + (d - d0) * j / (n - 1)); SX[j] = PT.x; SY[j] = PT.y; } SN = n; if (d - d0 > 0.02) rib(ctx, 1.8, 0.9, 0.3, C, F * (1 - snap) * 0.8, 16); }
+      if (r > 180) splat14(ctx, T.ox + 6, GROUND, 10 * EASE.out(seg(r, 180, 260)), T.seed, C.ink, 0.5 * F);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 9); for (i = 0; i < 4; i++) sigil14(ctx, T.ox + CQ15[i * 2], CQ15[i * 2 + 1], 2.6, 1, T.t * 0.01, B, clamp01(T.A * 4 - i) * 0.8, 3); }
+    if (r >= 0) {
+      if (snap < 1) {   // chain links paid out along the path
+        var total = d * 9, nl = Math.min(low ? 18 : 40, total | 0);
+        for (i = 0; i < nl; i++) { chainAt15(T, d - i / 9); link14(ctx, PT.x, PT.y, PT.a, 1.15, (i & 1) === 0, F * (1 - snap) * (1 - i / (nl + 4) * 0.5)); }
+      } else {
+        for (i = 0; i < (low ? 10 : 26); i++) {   // snapped links fall
+          chainAt15(T, 4 - i / 6.5); var st = (r - 230) / 1000, lx = PT.x + (hh(i, 1) - 0.5) * 40 * st, ly = PT.y + (hh(i, 2) - 0.8) * 30 * st + 0.5 * 220 * st * st;
+          link14(ctx, lx, Math.min(GROUND - 0.5, ly), PT.a + r * 0.01 * (hh(i, 3) - 0.5), 1.15, i & 1, F * (1 - seg(r, 380, 560)));
+        }
+      }
+      for (i = 0; i < 4; i++) {
+        var at = r - (i + 1) * LEG, px = T.ox + CQ15[i * 2], py = CQ15[i * 2 + 1]; if (at < 0) continue;
+        var g1 = EASE.out(seg(at, 0, 30)), fd = EASE.in(seg(at, 120, 260));
+        inkStroke(ctx, px, py, -0.8 + i * 0.3, 12, 1, 1.6, EL.inkS, F, g1, fd, 16); inkStroke(ctx, px, py, 0.9 - i * 0.2, 12, -1, 1.6, EL.inkS, F, g1, fd, 2 | 16);
+        if (!low) inkStroke(ctx, px + 0.6, py - 0.6, -0.8 + i * 0.3, 10, 1, 0.5, B, F, g1, fd, 16);
+        flash14(ctx, px, py, 5, seg(at, 0, 80), B, T.seed + i);
+        fling14(ctx, px, py, 5, at, 260, T.seed + i * 4, -3.1, 0, 30, 70, 120, 0.6, EL.steel, F, 0);
+      }
+      if (r > 175) {   // finishing slash
+        var x0 = T.ox + CQ15[0] - 8, y0 = CQ15[1] + 4, x1 = T.ox + CQ15[6] + 10, y1 = CQ15[7] - 4, g = EASE.out(seg(r, 175, 215)), fd2 = EASE.in(seg(r, 300, 470));
+        if (!low) { lit(ctx); softDot(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 22 * g, B.mid, 0.4 * F * (1 - fd2)); unlit(ctx); }
+        pQuad(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 5, x1, y1, low ? 14 : 30, fd2, Math.max(fd2 + 0.01, g), 0, 0, 0); rib(ctx, 3.6, 0.4, 0.2, EL.inkS, F, 1);
+        if (!low) { pQuad(x0, y0 - 1.5, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 3.5, x1, y1 - 1.5, 24, fd2, Math.max(fd2 + 0.01, g), 0, 0, 0); rib(ctx, 0.9, 0.4, 0, B, F, 16); }
+        flash14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5 + 2, 12, seg(r, 205, 310), B, T.seed);
+        if (r < 300) speed14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 8, 40, low ? 6 : 14, 0, 6.28, C.ink, 0.55 * (1 - seg(r, 210, 300)), T.seed + 5, 0.8);
+        fling14(ctx, (x0 + x1) * 0.5, (y0 + y1) * 0.5, 14, r - 210, 400, T.seed + 6, -3.1, 3.1, 20, 70, 60, 0.9, C, F, 5);
+      }
+    }
+  }
+  function s15Rain(ctx, L, T) {
+    var r = T.r, C = EL.flower, F = T.fin, low = S14.low, i, front = L === 'front', X = T.ox, N = low ? 10 : 24;
+    if (!front) {
+      var mk = r < 0 ? T.A : 1 - seg(r, 220, 420);
+      sigil14(ctx, X, GROUND, 8 + 12 * EASE.out(clamp01(T.t / (T.c + 80))), 0.3, T.t * 0.003, C, F * mk, 8);
+      if (!low) for (i = 0; i < 8; i++) { var pa = i * 0.785 + T.t * 0.003; petal14(ctx, X + Math.cos(pa) * 14, GROUND + Math.sin(pa) * 4, 2.2, pa, C, F * mk * 0.8); }
+      if (r > 60) for (i = 0; i < (low ? 4 : 10); i++) { var lt = 80 + 200 * hh(i, 5); if (r < lt) continue; petal14(ctx, X + (hh(i, 6) - 0.5) * 38, GROUND + (hh(i, 7) - 0.5) * 4, 1.1, hh(i, 8) * 6, C, F * 0.85); }
+      return;
+    }
+    if (r < 0) charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 9, 11);
+    release14(ctx, T.cx, T.cy, r, C, T.seed + 1, -1.5);
+    if (r < 90) {   // skyward shot
+      var sk = clamp01((r + 40) / 110), ay = T.cy - 70 * EASE.in(sk), ax = T.cx + 8 * sk;
+      if (sk > 0) { pLine(T.cx, T.cy, ax, ay, 18, 1.2, 14, T.t * 0.03, 1, 0, 1); rib(ctx, 1.2, 0.9, 0.2, C, F, 8); arrow14(ctx, ax, ay, -1.5, 8, C, F); }
+      fling14(ctx, T.cx, T.cy - 6, 8, r + 40, 300, T.seed + 1, -2.0, -1.1, 20, 70, 60, 1.3, C, F, 3);
+    }
+    for (i = 0; i < N; i++) {
+      var tl = 80 + 200 * hh(i, 5), lx = X + (hh(i, 6) - 0.5) * 38, ly = GROUND + (hh(i, 7) - 0.5) * 4, ft = r - (tl - 90);
+      if (ft < 0) continue;
+      var aa = 1.36 + (hh(i, 9) - 0.5) * 0.25;
+      if (ft < 90) {
+        var k = ft / 90, sx = lx - Math.cos(aa) * 62 * (1 - k), sy = ly - Math.sin(aa) * 62 * (1 - k);
+        if (!low) { ga(ctx, 0.7 * F); ctx.strokeStyle = C.mid; ctx.lineWidth = 0.6; ln14(ctx, sx - Math.cos(aa) * 14, sy - Math.sin(aa) * 14, sx - Math.cos(aa) * 8, sy - Math.sin(aa) * 8); }
+        arrow14(ctx, sx, sy, aa, 8, C, F, 1.25);
+      } else {
+        var st = ft - 90; arrow14(ctx, lx + Math.cos(aa) * 1.5, ly + Math.sin(aa) * 1.5, aa, 5.5, C, F * (1 - seg(r, 400, 560)));
+        if (st < 90) { spikes14(ctx, lx, ly, 3.2 * (1 - st / 90) + 0.6, 6, i, C.ink, F * (1 - st / 90)); spikes14(ctx, lx, ly, 2.2 * (1 - st / 90) + 0.4, 6, i, C.mid, F * (1 - st / 90)); }
+        if (i % (low ? 4 : 2) === 0) fling14(ctx, lx, ly, 2, st, 420, T.seed + i, -2.6, -0.5, 15, 40, 40, 1.1, C, F, 3);
+      }
+    }
+    if (r > 120) embers14(ctx, X, -30, low ? 6 : 14, r - 120, 500, T.seed + 7, C, F, 44, -36, 0.9);
+  }
+  function s15Flurry(ctx, L, T) {
+    var r = T.r, C = EL.inkS, B = EL.blood, F = T.fin, low = S14.low, i, front = L === 'front', cx = Math.max(T.cx, T.bx1 + 8), cy = T.cy - 2, n = low ? 4 : 7;
+    if (!front) {
+      if (r > 40) { splat14(ctx, cx + 2, GROUND, 8 * EASE.out(seg(r, 40, 120)), T.seed, C.ink, 0.6 * F, 0); splat14(ctx, cx + 6, GROUND - 0.4, 3.5 * EASE.out(seg(r, 60, 140)), T.seed + 3, B.dark, 0.6 * F); }
+      if (r < 0) sigil14(ctx, T.chx, GROUND, 6 + 6 * T.A, 0.3, T.t * 0.006, C, T.A, 5);
+      return;
+    }
+    if (r < 0) { charge14(ctx, T.tx, T.ty, T.A, C, T.seed, 8, 10); star14(ctx, T.tx, T.ty, 3 * T.A, T.t * 0.02, B.hi, T.A); }
+    for (i = 0; i < n; i++) {
+      var t0 = -20 + i * 22, gr = EASE.out(seg(r, t0, t0 + 40)), fd = EASE.in(seg(r, t0 + 150, t0 + 300)); if (gr <= 0 || fd >= 1) continue;
+      var an = (i & 1 ? 0.5 : -0.6) + (hh(i, 1) - 0.5) * 1.1 + (i % 3 === 2 ? 1.57 : 0), ox = (hh(i, 2) - 0.5) * 9, oy = (hh(i, 3) - 0.5) * 9;
+      inkStroke(ctx, cx + ox, cy + oy, an, 18 + 5 * hh(i, 4), 3 * (hh(i, 5) - 0.5), 1.7, C, F, gr, fd, 16);
+      if (!low) inkStroke(ctx, cx + ox - Math.sin(an) * 1.6, cy + oy + Math.cos(an) * 1.6, an, 18, 2, 0.7, B, F * 0.9, gr, fd, 16);
+      if (gr >= 1 && !low) fling14(ctx, cx + ox + Math.cos(an) * 11, cy + oy + Math.sin(an) * 11, 4, r - t0 - 40, 260, T.seed + i * 3, an - 0.5, an + 0.5, 20, 60, 120, 0.7, C, F, 5);
+    }
+    if (r > 140) {   // the X
+      var xg = EASE.out(seg(r, 140, 175)), xg2 = EASE.out(seg(r, 160, 195)), xf = EASE.in(seg(r, 300, 450));
+      if (!low) { lit(ctx); softDot(ctx, cx, cy, 20 * xg, B.mid, 0.5 * F * (1 - xf)); unlit(ctx); }
+      inkStroke(ctx, cx, cy, -0.8, 29, -3, 3, C, F, xg, xf, 1);
+      inkStroke(ctx, cx, cy, 0.8, 29, 3, 3, C, F, xg2, xf, 1 | 2);
+      if (!low) { inkStroke(ctx, cx + 1, cy - 1.5, -0.8, 30, -3, 1, B, F, xg, xf, 16); inkStroke(ctx, cx + 1, cy + 1.5, 0.8, 30, 3, 1, B, F, xg2, xf, 16); }
+      flash14(ctx, cx, cy, 13, seg(r, 165, 280), B, T.seed);
+      if (r < 260) speed14(ctx, cx, cy, 8, 30, low ? 8 : 18, 0, 6.28, C.ink, 0.6 * (1 - seg(r, 170, 260)), T.seed + 4, 0.9);
+      fling14(ctx, cx, cy, 18, r - 170, 420, T.seed + 9, -3.1, 3.1, 20, 80, 60, 0.9, C, F, 5);
+      embers14(ctx, cx, cy, 12, r - 200, 380, T.seed + 2, B, F, 30, 20, 0.6);
+    }
+  }
+  // ---------------------------------------------------------------- v15 per-skill set-up, overlays and dispatcher
+  // k ribbon element, rb min ribbon radius round the grip (fx frame units), sw min sweep (rad), ft follow-through (rad), W ribbon
+  // half-width, cu end curl, ti end tightening, gr radius growth, dir sweep sign override, lay ribbon layer, res residue kind,
+  // sb speed-line backdrop (0 = none), it impact time after the cast (ms), gs ground enso, ox / ks fit: scale origin x / size factor
+  var CF15 = {
+    'Warrior:crescent':  { k: 'flame',   rb: 8,  sw: 1.7, ft: 2.0, W: 3.0, cu: 0.8, ti: 0.35, gr: 0.9, res: 'flame',   sb: 1, it: 95 },
+    'Warrior:whirlwind': { k: 'flame',   rb: 9,  sw: 2.4, ft: 3.2, W: 2.6, cu: 0.6, ti: 0.3,  gr: 0.5, res: 'flame',   sb: 0, it: 230, gs: 1 },
+    'Warrior:quake':     { k: 'thunder', rb: 7,  sw: 1.6, ft: 1.3, W: 1.5, cu: 0.3, ti: 0.2,  gr: 0.7, res: 'thunder', sb: 1, it: 0, gs: 1 },
+    'Warrior:uppercut':  { k: 'flame',   rb: 7,  sw: 1.5, ft: 2.2, W: 2.8, cu: 0.9, ti: 0.35, gr: 1.0, dir: -1, res: 'flame', sb: 1, it: 120 },
+    'Warrior:aegis':     { k: 'thunder', rb: 7,  sw: 1.3, ft: 1.5, W: 1.4, cu: 0.4, ti: 0.25, gr: 0.6, res: 'thunder', sb: 1, it: 0 },
+    'Mage:bloom':        { k: 'water',   rb: 7,  sw: 1.5, ft: 2.6, W: 3.0, cu: 1.0, ti: 0.4,  gr: 1.0, res: 'water',   sb: 1, it: 60, gs: 1 },
+    'Mage:meteor':       { k: 'moon',    rb: 7,  sw: 1.4, ft: 2.0, W: 2.6, cu: 0.8, ti: 0.35, gr: 0.9, res: 'flame',   sb: 1, it: 160 },
+    'Mage:spirits':      { k: 'mist',    rb: 7,  sw: 1.4, ft: 2.4, W: 1.0, cu: 1.0, ti: 0.4,  gr: 0.9, res: 'mist',    sb: 0, it: 200 },
+    'Mage:frost':        { k: 'ice',     rb: 7,  sw: 1.4, ft: 2.2, W: 2.6, cu: 0.9, ti: 0.4,  gr: 0.9, res: 'ice',     sb: 1, it: 140, gs: 1 },
+    'Mage:vortex':       { k: 'moon',    rb: 7,  sw: 1.6, ft: 2.8, W: 2.4, cu: 1.2, ti: 0.45, gr: 0.8, res: 'moon',    sb: 1, it: 180 },
+    'Archer:gale':       { k: 'wind',    rb: 6,  sw: 1.4, ft: 1.8, W: 1.9, cu: 0.6, ti: 0.3,  gr: 1.1, res: 'wind',    sb: 0.7, it: 110 },
+    'Archer:rain':       { k: 'flower',  rb: 6,  sw: 1.4, ft: 2.0, W: 2.0, cu: 0.8, ti: 0.35, gr: 1.0, dir: -1, res: 'flower', sb: 0, it: 120, gs: 1 },
+    'Archer:pierce':     { k: 'wind',    rb: 6,  sw: 1.5, ft: 1.8, W: 2.2, cu: 0.6, ti: 0.3,  gr: 1.1, res: 'wind',    sb: 0.7, it: 85 },
+    'Archer:ricochet':   { k: 'wind',    rb: 6,  sw: 1.4, ft: 1.8, W: 1.8, cu: 0.6, ti: 0.3,  gr: 1.0, res: 'wind',    sb: 0, it: 200 },
+    'Archer:thornvines': { k: 'flower',  rb: 6,  sw: 1.4, ft: 2.0, W: 2.0, cu: 0.8, ti: 0.35, gr: 1.0, res: 'flower',  sb: 0, it: 60, gs: 1 },
+    'Thief:flurry':      { k: 'shadow',  rb: 7,  sw: 1.8, ft: 2.4, W: 2.6, cu: 0.7, ti: 0.3,  gr: 0.8, res: 'shadow',  sb: 1, it: 160 },
+    'Thief:shadowstep':  { k: 'shadow',  rb: 7,  sw: 1.6, ft: 2.0, W: 2.4, cu: 0.6, ti: 0.3,  gr: 0.8, res: 'shadow',  sb: 1, it: 40 },
+    'Thief:kunai':       { k: 'insect',  rb: 6,  sw: 1.5, ft: 1.8, W: 2.0, cu: 0.6, ti: 0.3,  gr: 1.0, res: 'insect',  sb: 0, it: 120 },
+    'Thief:smokebomb':   { k: 'venom',   rb: 6,  sw: 1.4, ft: 2.0, W: 2.0, cu: 0.8, ti: 0.35, gr: 1.0, res: 'venom',   sb: 0, it: 110 },
+    'Thief:chaindash':   { k: 'shadow',  rb: 7,  sw: 1.6, ft: 2.0, W: 2.2, cu: 0.6, ti: 0.3,  gr: 0.9, res: 'shadow',  sb: 1, it: 160 }
+  };
+  var FIT15 = /*@FIT15@*/{"Warrior:crescent":{"ox":null,"ks":0.72},"Warrior:whirlwind":{"ox":null,"ks":0.72},"Warrior:quake":{"ox":10,"ks":0.72},"Warrior:uppercut":{"ox":null,"ks":0.92},"Mage:bloom":{"ox":10,"ks":0.85},"Warrior:aegis":{"ox":null,"ks":0.78},"Mage:spirits":{"ox":null,"ks":0.78},"Mage:meteor":{"ox":10,"ks":0.66},"Mage:frost":{"ox":10,"ks":0.78},"Mage:vortex":{"ox":10,"ks":0.72},"Archer:rain":{"ox":40,"ks":0.92},"Archer:gale":{"ox":null,"ks":0.72},"Archer:thornvines":{"ox":40,"ks":1},"Archer:pierce":{"ox":null,"ks":0.66},"Thief:flurry":{"ox":null,"ks":0.72},"Archer:ricochet":{"ox":null,"ks":0.6},"Thief:smokebomb":{"ox":10,"ks":0.85},"Thief:shadowstep":{"ox":24,"ks":0.6},"Thief:kunai":{"ox":null,"ks":0.66},"Thief:chaindash":{"ox":10,"ks":0.66}}/*@FIT15_END@*/;   // per-skill fit layout: { ox: scale origin x (hero units, null = v14), ks: size factor }
+  var IP = { x: 0, y: 0 };
+  function ip15(T, id) {   // impact / residue point of each scene (fx frame units)
+    var x = T.ox, y = GROUND - 6;
+    switch (id) {
+      case 'Warrior:crescent': x = T.chx + 13.5; y = Math.min(GROUND - 3, T.chy + 13.4); break;
+      case 'Warrior:whirlwind': y = T.chy; break;
+      case 'Warrior:quake': y = GROUND - 4; break;
+      case 'Warrior:uppercut': x = Math.max(T.cx, T.bx1 + 5); y = -40; break;
+      case 'Warrior:aegis': x = Math.max(T.ox + 4, T.bx1 + 9); y = T.chy - 3; break;
+      case 'Mage:bloom': y = GROUND - 22; break;
+      case 'Mage:meteor': y = GROUND - 5; break;
+      case 'Mage:spirits': x = T.ox + 16; y = GROUND - 10; break;
+      case 'Mage:frost': x = T.ox + 8; y = GROUND - 8; break;
+      case 'Mage:vortex': y = -18; break;
+      case 'Archer:gale': x = T.cx + 17; y = T.cy; break;
+      case 'Archer:pierce': x = T.cx + 20; y = T.cy; break;
+      case 'Archer:ricochet': x = T.cx + 25; y = GROUND - 14; break;
+      case 'Thief:flurry': x = Math.max(T.cx, T.bx1 + 8); y = T.cy - 2; break;
+      case 'Thief:shadowstep': x = T.ox + 2; y = -9; break;
+      case 'Thief:kunai': x = T.cx + 18; y = GROUND - 3; break;
+      case 'Thief:chaindash': x = T.ox + 18; y = -16; break;
+    }
+    IP.x = x; IP.y = y;
+  }
+  function o15(ctx, L, T, cf, id) {
+    var r = T.r, c = T.c, t = T.t, low = S14.low, F15 = 1 - sseg(t, 530, 600), front = L === 'front', P = trailPal(cf.k), s = T.seed;
+    ip15(T, id); var ix = IP.x, iy = IP.y;
+    if (r < 40) {   // anticipation: brush sigils draw themselves at the tip (and on the ground for the big ones)
+      var ak = ss15(T.A * 1.3) * (1 - sseg(r, 0, 40));
+      if (front) enso15(ctx, T.tx, T.ty, 3.4 + 2.6 * T.A, 1, t * 0.005, T.A, P, ak * 0.9);
+      else if (cf.gs) enso15(ctx, ix, GROUND, 8 + 6 * T.A, 0.3, -t * 0.003, T.A, P, ak * 0.85);
+    }
+    if ((cf.lay === 'front') === front) {   // the signature ribbon on the measured swing
+      var sg = TP15.sg, hd = sg * ss15(seg(t, c - 140, c + 5)) + (1 - sg) * EASE.out(seg(t, c, c + 210)), tl = 0.55 * EASE.io(seg(t, c + 70, c + 420));
+      var dis = sseg(t, c + 190, 585), ta = ss15(seg(t, c - 175, c - 105)) * F15;
+      trail15(ctx, cf.k, tl, Math.max(tl, hd), cf.W, ta, dis, T);
+    }
+    var it = r - cf.it;
+    if (!front && cf.sb && it > -20) speedBack15(ctx, ix, iy, 5, 27 * cf.sb, 22, env14(it, -10, 40, 130, 280) * F15 * 0.85, s + 5, P, 0, 6.28);
+    if (front && it > 0 && !low) {   // impact ring: snaps open with an overshoot and settles
+      var ok = back15(seg(it, 0, 190)), ra = F15 * (1 - sseg(it, 90, 260)); if (ra > 0.03) { pArc(ix, iy, 3 + 10 * ok, 3 + 10 * ok, it * 0.004 - 2.6, it * 0.004 + 2.9, 0.75, 30, 0.5, 9, it * 0.01); rib(ctx, 1.3 * (1 - 0.6 * seg(it, 0, 260)) + 0.3, 0.3, 0.3, P, ra, 1); }
+    }
+    res15(ctx, front, T, cf, F15, ix, iy, it);
+  }
+  // lingering painted residue: it holds through the aftermath and only fades over the last 70 ms of the pose
+  function res15(ctx, front, T, cf, F, ix, iy, it) {
+    if (it < 0) return; var a = F * ss15(it / 140), s = T.seed + 40, life = 520, g = GROUND;
+    switch (cf.res) {
+      case 'water':
+        if (!front) { ripple15(ctx, ix, g, it, 420, 20, EL.water, a, 3, 80); decal14(ctx, ix, g, 12 * ss15(it / 200), '#2a5a9a', 0.25 * a, s); }
+        else { steam15(ctx, ix, g - 3, 6, it, 460, s, EL.mist, a * 0.8, 26, 14); drift15(ctx, 3, ix, iy, 24, 18, 14, it, 460, s, EL.water, a, 0, -6); }
+        break;
+      case 'ice':
+        if (!front) ripple15(ctx, ix, g, it, 420, 18, EL.ice, a, 2, 110);
+        else { drift15(ctx, 3, ix, iy - 6, 30, 20, 16, it, 480, s, EL.ice, a, 0, 10); steam15(ctx, ix, g - 2, 5, it, 460, s, EL.mist, a * 0.7, 24, 10); drift15(ctx, 5, ix, iy - 4, 22, 16, 5, it, 400, s + 3, EL.ice, a); }
+        break;
+      case 'flame':
+        if (!front) steam15(ctx, ix, g - 3, 6, it, 480, s, EL.smoke, a * 0.85, 22, 18);
+        else { drift15(ctx, 0, ix, iy, 24, 12, 16, it, 460, s, EL.ember, a, 3, -26); hang15(ctx, ix, iy - 4, 16, low15() ? 2 : 4, -0.5, it, 470, s + 2, EL.flameD, a * 0.9); }
+        break;
+      case 'thunder':
+        if (!front) steam15(ctx, ix, g - 2, 5, it, 460, s, EL.dust, a * 0.7, 26, 10);
+        else { drift15(ctx, 5, ix, iy - 6, 28, 18, 8, it, 420, s, EL.thunder, a, 0, -10); hang15(ctx, ix, iy - 6, 16, low15() ? 2 : 3, 0.3, it, 440, s + 4, EL.thunder, a * 0.8); }
+        break;
+      case 'wind':
+        if (front) { drift15(ctx, 2, ix - 4, iy, 16, 14, 12, it, 520, s, EL.leaf, a, -10, 8); drift15(ctx, 2, ix - 4, iy, 14, 10, 6, it, 520, s + 9, EL.maple, a, -6, 10); hang15(ctx, ix - 4, iy, 16, low15() ? 2 : 3, 0, it, 460, s + 2, EL.wind, a * 0.8); }
+        break;
+      case 'shadow':
+        if (!front) splat15(ctx, ix, g, 5 * ss15(it / 120), 0, s, EL.inkS.ink, 0.55 * a);
+        else { drift15(ctx, 4, ix, iy, 26, 18, 14, it, 480, s, EL.inkS, a, 4, 10); drift15(ctx, 4, ix, iy, 18, 12, 5, it, 480, s + 5, EL.blood, a, 2, 8); hang15(ctx, ix, iy, 18, low15() ? 2 : 4, -0.6, it, 470, s + 2, EL.inkS, a * 0.9); }
+        break;
+      case 'mist':
+        if (front) { steam15(ctx, ix, iy + 4, 7, it, 480, s, EL.mist, a * 0.85, 30, 12); drift15(ctx, 2, ix, iy, 30, 14, 10, it, 520, s, EL.leaf, a, 0, 6); drift15(ctx, 5, ix, iy - 4, 26, 16, 5, it, 400, s + 2, EL.moon, a * 0.8); }
+        break;
+      case 'moon':
+        if (front) { drift15(ctx, 5, ix, iy, 30, 22, 9, it, 440, s, EL.moon, a); hang15(ctx, ix, iy, 18, low15() ? 2 : 3, 0.8, it, 450, s + 2, EL.moon, a * 0.85); } else steam15(ctx, ix, g - 2, 5, it, 460, s, EL.moonF, a * 0.6, 26, 10);
+        break;
+      case 'flower':
+        if (front) { drift15(ctx, 1, ix, iy - 14, 34, 16, 16, it, 520, s, EL.flower, a, 2, 16); drift15(ctx, 1, ix, iy - 8, 26, 10, 6, it, 520, s + 7, EL.flowerB, a, -2, 12); }
+        else ripple15(ctx, ix, g, it, 420, 16, EL.flower, a * 0.7, 2, 120);
+        break;
+      case 'insect':
+        if (front) { for (var i = 0; i < (low15() ? 2 : 4); i++) { var k = clamp01((it - i * 40) / 420); if (k <= 0 || k >= 1) continue; moth14(ctx, ix + (i - 1.5) * 6 + Math.sin(it * 0.01 + i) * 4, iy - 4 - 22 * EASE.out(k), 2.1, Math.sin(it * 0.008 + i) * 0.4, Math.sin(it * 0.05 + i * 2), EL.insect, F * Math.sin(Math.PI * k)); } drift15(ctx, 4, ix, iy, 24, 10, 8, it, 460, s, EL.insect, a, 0, 6); }
+        break;
+      case 'venom':
+        if (front) { drift15(ctx, 3, ix, iy - 6, 28, 16, 12, it, 460, s, EL.venom, a, 0, -10); steam15(ctx, ix, iy, 6, it, 500, s, EL.smokeV, a * 0.8, 30, 16); }
+        break;
+    }
+  }
+  function low15() { return S14.low; }
+  var WUP = { clip: null, k: 0, off: false, x: 0, y: 0 };
+  function windTip(FM, cls, sid) {   // measured wind-up tip (frame 2 of the skill clip; paper doll: u = 0.1), hero-local world units
+    if (FM) {
+      var cl = frameClipOf(cls, 'skill') || FM.clip;
+      if (WUP.clip !== cl || WUP.k !== FM.k || WUP.off !== FM.off) { var fp = cl ? framePts(cl, Math.min(2, cl.n - 1), FM.k, FM.off) : FM.cast; WUP.clip = cl; WUP.k = FM.k; WUP.off = FM.off; WUP.x = fp.tip[0]; WUP.y = fp.tip[1]; }
+      PT.x = WUP.x; PT.y = WUP.y; return PT;
+    }
+    var q = fz(cls, sid, 0.1), a = cls === 'Archer' ? wMuz(q, CUR.muz) : tipPos(q, cls); PT.x = a[0]; PT.y = a[1]; return PT;
+  }
+  // per-skill viewport fit (same model as the god basic attack fit): extents measured at fxK 1 and 3 (tools/v15_ext.js)
+  var SKILL15_REACH = /*@REACH15@*/98/*@REACH15_END@*/;   // widest one-side reach of any v15 skill at fxK 3, hero scale 1 (hero units)
+  var EXT15F = /*@EXT15F@*/{"Warrior:crescent":[18,30,64,8,56,86,96,46],"Warrior:quake":[22,40,62,14,80,98,128,44],"Warrior:whirlwind":[26,30,62,6,90,90,90,24],"Warrior:uppercut":[16,42,66,6,50,94,186,20],"Warrior:aegis":[8,46,62,4,32,94,90,52],"Mage:meteor":[30,40,72,12,84,98,206,38],"Mage:bloom":[32,36,70,6,76,94,170,18],"Mage:spirits":[28,34,72,0,62,92,110,4],"Mage:frost":[30,40,68,12,50,98,90,38],"Mage:vortex":[30,38,68,18,74,94,114,56],"Archer:gale":[0,48,48,0,24,98,74,22],"Archer:rain":[2,60,100,6,50,98,230,28],"Archer:pierce":[2,48,50,0,26,98,82,24],"Archer:ricochet":[-2,48,46,4,16,96,60,16],"Archer:thornvines":[4,60,52,6,34,98,106,32],"Thief:flurry":[6,36,54,6,30,84,94,30],"Thief:shadowstep":[12,40,46,8,42,74,64,30],"Thief:kunai":[4,44,50,6,10,88,76,16],"Thief:smokebomb":[8,38,48,4,40,96,84,18],"Thief:chaindash":[10,38,46,16,44,96,98,52]}/*@EXT15F_END@*/, EXT15P = /*@EXT15P@*/{"Warrior:crescent":[44,64,66,14,70,96,102,46],"Warrior:whirlwind":[34,44,62,6,96,90,108,20],"Warrior:quake":[22,62,68,20,80,98,128,44],"Warrior:uppercut":[44,48,78,20,58,98,186,50],"Warrior:aegis":[4,54,62,16,32,96,92,50],"Mage:meteor":[22,50,72,12,84,98,208,38],"Mage:bloom":[20,48,70,6,78,98,170,20],"Mage:spirits":[32,36,70,2,38,96,112,6],"Mage:frost":[16,60,68,20,36,98,92,44],"Mage:vortex":[20,48,58,18,76,94,114,56],"Archer:rain":[10,60,100,10,52,98,230,34],"Archer:gale":[2,44,44,0,22,94,72,12],"Archer:pierce":[4,40,46,0,32,90,76,18],"Archer:ricochet":[2,42,44,4,8,92,60,16],"Thief:flurry":[2,46,44,6,30,94,84,40],"Archer:thornvines":[-2,60,38,6,28,98,106,32],"Thief:shadowstep":[14,92,40,8,42,98,64,30],"Thief:kunai":[20,48,38,6,28,94,66,24],"Thief:smokebomb":[20,40,36,6,40,98,92,30],"Thief:chaindash":[10,78,36,16,44,96,98,52]}/*@EXT15P_END@*/, FIT15_PAD = 10;
+  function fit15(id, vp, framed, req) {
+    var E = (framed ? EXT15F : EXT15P)[id]; if (!E || !vp) return req;
+    var lim0 = vp.sx - FIT15_PAD, lim1 = vp.vw - vp.sx - FIT15_PAD, room, fit = Infinity, i;
+    for (i = 0; i < 4; i++) {
+      room = i === 0 ? (vp.f < 0 ? lim1 : lim0) : i === 1 ? (vp.f < 0 ? lim0 : lim1) : i === 2 ? vp.sy - FIT15_PAD : vp.vh - vp.sy - FIT15_PAD;
+      var b = (E[4 + i] - E[i]) / 2, a = E[i] - b; if (b <= 0) continue;
+      var k = (room / vp.s - a) / b; if (k < fit) fit = k;
+    }
+    if (fit === Infinity) return req;
+    var out = Math.min(req, Math.floor(fit * 20) / 20);
+    return out > 0.35 ? out : Math.min(req, 0.35);
+  }
+  var SKILL15_FX = {};
+  for (var sk15 in SKILL14_FX) SKILL15_FX[sk15] = SKILL14_FX[sk15];
+  SKILL15_FX['Mage:spirits'] = s15Spirits; SKILL15_FX['Archer:gale'] = s15Gale; SKILL15_FX['Archer:pierce'] = s15Pierce; SKILL15_FX['Archer:ricochet'] = s15Ricochet; SKILL15_FX['Archer:rain'] = s15Rain;
+  SKILL15_FX['Thief:kunai'] = s15Kunai; SKILL15_FX['Thief:chaindash'] = s15Chain; SKILL15_FX['Thief:flurry'] = s15Flurry; SKILL15_FX['Warrior:aegis'] = s15Aegis; SKILL15_FX['Mage:meteor'] = s15Meteor;
+  var S15_ORG = [0, 0];
+  function drawSkill15(ctx, layer, p, cls, sid, seed, age, FM) {
+    var id = cls + ':' + sid, f = SKILL15_FX[id], cf = CF15[id]; if (!f || !cf || !(age >= 0) || age >= SKILL14_MS) return;
+    var T = T14, U = FRAME_SKILL_U[id] || 0.36, c = Math.max(40, skill14CastMs(cls, sid, FM)), FT = FIT15[id];
+    T.t = age; T.c = c; T.r = age - c; T.A = clamp01(age / c); T.fin = 1 - seg(age, SKILL14_MS - 150, SKILL14_MS); T.seed = (seed | 0) + 17;
+    var fmx0 = FMX; FMX = FM || null;
+    var q = fz(cls, sid, U); q.cls = cls; q.sid = sid;
+    var o = fxOrigin(q), req = p.fxK > 0 ? p.fxK : SKILL_FX_SCALE;
+    if (p.vp) req = fit15(id, p.vp, !!FM, req);
+    var K = req * (FT && FT.ks > 0 ? FT.ks : 1);
+    S15_ORG[0] = FT && FT.ox != null ? FT.ox : o[0]; S15_ORG[1] = o[1];
+    var tn = FM ? FM.cur.tip : (cls === 'Archer' ? wMuz(p, CUR.muz) : tipPos(p, cls));
+    var tc = cls === 'Archer' ? wMuz(q, CUR.muz) : cls === 'Thief' ? (sid === 'kunai' ? wMuz(q, CUR.thr) : thiefCentre(q)) : tipPos(q, cls);
+    var tw = tc;
+    var hd = q.fp ? q.fp.hand : handPos(q); if (!q.fp) hd = bodyPoint(q, hd[0], hd[1], true);
+    var ch = wPivot(q), hdx = FM ? 0 : (p.dx || 0);
+    WK = K; WO = S15_ORG;
+    var a = W2L(tn); T.tx = a[0]; T.ty = a[1]; a = W2L(tc); T.cx = a[0]; T.cy = a[1]; a = W2L(hd); T.hx = a[0]; T.hy = a[1]; a = W2L(ch); T.chx = a[0]; T.chy = a[1];
+    a = W2L([hdx - 11, -58]); T.bx0 = a[0]; T.by0 = a[1]; a = W2L([hdx + 11, 0]); T.bx1 = a[0]; T.by1 = a[1];
+    T.ox = S15_ORG[0]; T.oy = S15_ORG[1]; T.K = K;
+    // the ribbon path: measured wind-up tip -> measured cast tip around the measured grip
+    var ct = W2L(tw), wt = windTip(FM, cls, sid), wx = S15_ORG[0] + (wt.x - S15_ORG[0]) / K, wy = S15_ORG[1] + (wt.y - S15_ORG[1]) / K;
+    var P = TP15, a0 = Math.atan2(wy - T.hy, wx - T.hx), a1 = Math.atan2(ct[1] - T.hy, ct[0] - T.hx), d = a1 - a0;
+    while (d > Math.PI) d -= 6.2832; while (d < -Math.PI) d += 6.2832;
+    var sn = cf.dir || (d < 0 ? -1 : 1); if (cf.dir && (d < 0 ? -1 : 1) !== cf.dir) d = 0;
+    if (Math.abs(d) < cf.sw) d = sn * cf.sw;
+    var cl = Math.sqrt((ct[0] - T.hx) * (ct[0] - T.hx) + (ct[1] - T.hy) * (ct[1] - T.hy));
+    P.hx = T.hx; P.hy = T.hy; P.a0 = a1 - d; P.d = d; P.rb = Math.max(cf.rb, cl * 1.1); P.ft = cf.ft; P.sg = 0.45; P.grow = cf.gr; P.cu = cf.cu; P.tight = cf.ti; P.fy = 1;
+    S14.low = !!p.lowFx; S14.rm = reducedMotion();
+    ctx.save();
+    if (K !== 1) { ctx.translate(S15_ORG[0], S15_ORG[1]); ctx.scale(K, K); ctx.translate(-S15_ORG[0], -S15_ORG[1]); }
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    try { f(ctx, layer, T); o15(ctx, layer, T, cf, id); } finally {
+      ctx.restore(); WK = 1; WO = S14_WO0; FMX = fmx0;
+    }
+  }
+  // ---------------------------------------------------------------- weapon-element hook (sibling module element-fx)
+  // During 'attack' poses drawHeroAnim calls window.ElementFX.drawAttack(ctx, hero, pose, ageMs, info) after the hero is drawn, in the
+  // caller's (world) space. info is one reused object: element (opts.weaponElement, else hero.weaponElement, else the weapon's own
+  // element, else null), cls, ageMs, hitMs (contact frame time), durationMs, facing, scale, x / feetY, tip / hand (world px, this frame),
+  // trail (Float32Array of world x,y pairs of the tip, newest first) + trailN, lowFx, reduce (reduced motion), frameBody, weapon.
+  // A missing or throwing ElementFX never affects the hero.
+  var EFX = { space: 'world', element: null, cls: '', pose: 'attack', poseMs: 0, tier: 1, weaponTier: 1, ageMs: 0, hitMs: 0, durationMs: 0, facing: 1, scale: 1, x: 0, feetY: 0, tip: [0, 0], hand: [0, 0], trail: new Float32Array(24), trailN: 0, lowFx: false, reduce: false, frameBody: false, weapon: null };
+  function efxEl15(hero, opts) { var v = opts && opts.weaponElement != null ? opts.weaponElement : hero && hero.weaponElement != null ? hero.weaponElement : null; return v == null || v === '' || v === 'none' ? null : v; }
+  function efxOn15(hero, opts, poseName, age) {   // true when window.ElementFX will draw this attack (it returns 0 past 530 ms)
+    if (poseName !== 'attack') return false;
+    var G = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null, E = G && G.ElementFX, el;
+    if (!E || typeof E.drawAttack !== 'function' || !((+age || 0) < 530)) return false;
+    try { el = efxEl15(hero, opts); if (el == null) return false; return typeof E.resolveElement === 'function' ? E.resolveElement(el) !== 'none' : true; } catch (e) { return false; }
+  }
+  function elementHook15(ctx, hero, opts, poseName, poseAgeMs, p, FM, cls, W, x, fy, s, f, popts, M) {
+    if (poseName !== 'attack') return;
+    var G = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : null, E = G && G.ElementFX;
+    if (!E || typeof E.drawAttack !== 'function') return;
+    var saved = false;
+    try {
+      var age = Math.max(0, +poseAgeMs || 0), tr = p.wfx || (FM ? frameTrail(FM, W, 12, 12) : weaponTrail(poseName, age, popts, M, cls, W, p)), i, n = 0;
+      var el = efxEl15(hero, opts);   // only weaponElement turns element attacks on (hero.weapon.element stays a tint, as before)
+      EFX.element = el; EFX.cls = cls; EFX.ageMs = age; EFX.facing = f; EFX.scale = s; EFX.x = x; EFX.feetY = fy;
+      EFX.hitMs = FM && FM.clip && FM.clip.mark >= 0 ? FM.clip.mark * FM.clip.ms : (FRAME_HIT_U[cls] || 0.36) * DURATIONS.attack;
+      EFX.durationMs = FM && FRAME_POSE_MS.attack ? FRAME_POSE_MS.attack : DURATIONS.attack;
+      var w0 = tr && tr[0] ? tr[0] : weaponPoints(p, cls, W);
+      EFX.hand[0] = x + f * s * w0[0]; EFX.hand[1] = fy + s * w0[1]; EFX.tip[0] = x + f * s * w0[2]; EFX.tip[1] = fy + s * w0[3];
+      if (tr) for (i = 0; i < tr.length && n < 12; i++) { EFX.trail[n * 2] = x + f * s * tr[i][2]; EFX.trail[n * 2 + 1] = fy + s * tr[i][3]; n++; }
+      EFX.poseMs = EFX.durationMs; EFX.tier = W ? W.tier : 1; EFX.weaponTier = EFX.tier;
+      EFX.trailN = n; EFX.lowFx = !!p.lowFx; EFX.reduce = reducedMotion(); EFX.frameBody = !!FM; EFX.weapon = W ? W.pub : null;
+      var t0 = ctx.getTransform ? ctx.getTransform() : null, ga = ctx.globalAlpha, gc = ctx.globalCompositeOperation;
+      ctx.save(); saved = true; E.drawAttack(ctx, hero, poseName, age, EFX);
+    } catch (e) { /* the sibling module must never break the hero */ }
+    finally {
+      if (saved) { try { ctx.restore(); if (t0) ctx.setTransform(t0.a, t0.b, t0.c, t0.d, t0.e, t0.f); ctx.globalAlpha = ga; ctx.globalCompositeOperation = gc; } catch (e2) {} }   // re-pin state even if the hook left unbalanced save()s
+    }
+  }
+
   function drawHeroAnim(ctx, hero, poseName, poseAgeMs, look, opts) {
     hero = hero || {};
     if (hero.time != null && !isFinite(+hero.time)) { var h0 = hero; hero = {}; for (var hk in h0) hero[hk] = h0[hk]; hero.time = undefined; }   // timeFix14: a non-finite clock fell into NaN gradient alphas (v13 threw)
@@ -4339,7 +5272,7 @@
     p.lowFx = hero.lowFx === true || hero.effectsLow === true || (typeof hero.effects === 'string' && hero.effects.toLowerCase() === 'low');   // skip afterimages and the aura shimmer
     var age14 = Math.max(0, +poseAgeMs || 0), sid14 = resolveSkill(cls, hero.skillId).id, sk14 = poseName === 'skill' && age14 < SKILL14_MS && hero.skillFxLegacy !== true;
     p.sk14 = hero.skillFxLegacy !== true;
-    if (W && W.tier >= 2 && (p.pose === 'attack' || p.pose === 'skill')) p.wfx = FM ? frameTrail(FM, W, W.god ? 10 : W.tier >= 4 ? 9 : W.tier === 3 ? 6 : 4, 12) : weaponTrail(poseName, Math.max(0, +poseAgeMs || 0), popts, M, cls, W, p);
+    if (W && W.tier >= 2 && (p.pose === 'skill' || (p.pose === 'attack' && !efxOn15(hero, opts, poseName, poseAgeMs)))) p.wfx = FM ? frameTrail(FM, W, W.god ? 10 : W.tier >= 4 ? 9 : W.tier === 3 ? 6 : 4, 12) : weaponTrail(poseName, Math.max(0, +poseAgeMs || 0), popts, M, cls, W, p);
     var gk2 = +hero.godAttackFxScale; p.atkK = (hero.godAttackFxScale != null && isFinite(gk2) && gk2 > 0) ? Math.min(gk2, 8) : undefined;
     var fk = +hero.skillFxScale; p.fxK = (hero.skillFxScale != null && isFinite(fk) && fk > 0) ? Math.min(fk, 8) : SKILL_FX_SCALE;
     p.vp = readViewport(hero, opts);   // narrow-screen cap for the god signature basic attack (null = no cap, output unchanged)
@@ -4352,7 +5285,7 @@
       ctx.fillStyle = 'rgba(0,0,0,' + (0.28 * (1 - lift * 0.4) * (p.alpha == null ? 1 : p.alpha)) + ')'; ctx.beginPath(); ctx.ellipse(p.dx * 0.5 - (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 0.5, sw + (p.pose === 'down' ? 16 * M.len * clamp01((-p.lean) / 1.5) : 0), 3, 0, 0, Math.PI * 2); ctx.fill();
     }
     drawEffects(ctx, 'back', p, seed);
-    if (sk14) drawSkill14(ctx, 'back', p, cls, sid14, seed, age14, FM);
+    if (sk14) (hero.skillFx14 === true ? drawSkill14 : drawSkill15)(ctx, 'back', p, cls, sid14, seed, age14, FM);   // v15 (hero.skillFx14 = v14 look)
     FX_TIP = FM ? FM.cur.tip : null;
     if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'back', f);   // one-shot level-up / class-swap (behind the body)
     var tSec = p.ts, bodyFn = hero.drawBody || hero.bodyRenderer || null;
@@ -4403,11 +5336,12 @@
       else renderBody(ctx, p);
     }
     drawEffects(ctx, 'front', p, seed);
-    if (sk14) drawSkill14(ctx, 'front', p, cls, sid14, seed, age14, FM);
+    if (sk14) (hero.skillFx14 === true ? drawSkill14 : drawSkill15)(ctx, 'front', p, cls, sid14, seed, age14, FM);
     FX_TIP = FM ? FM.cur.tip : null;
     if (Array.isArray(hero._fx) && hero._fx.length) drawQueuedFx(ctx, hero, null, 'front', f);   // one-shot level-up / class-swap (in front of the body)
     FX_TIP = null;
     ctx.restore();
+    elementHook15(ctx, hero, opts, poseName, poseAgeMs, p, FM, cls, W, x, fy, s, f, popts, M);   // window.ElementFX.drawAttack (weapon elements)
     if (p.pose === 'skill' && hero.cutIn !== false) drawCutIn(ctx, { x: x, feetY: fy, skillName: hero.skillName || p.skillName, cutY: M.cutY, cutScale: p.cutK }, cls, p.u, s, skillPal(cls, p.sid));
   }
 
@@ -4773,7 +5707,7 @@
     return out;
   }
 
-  const HeroAnimApi = {
+  return {
     drawHeroAnim: drawHeroAnim,
     godAttackFitScale: function (requested, godKind, viewport) { var vp = readViewport(viewport || {}, viewport || {}); if (!vp || !(requested > 0)) return requested; return godFitScale(requested, GOD_FIT_EXT[godKind] ? godKind : 'scythe', vp, !!(viewport && viewport.frameBody === true)); },
     playLevelUp: playLevelUp,
@@ -4805,7 +5739,10 @@
     SKILL_NAMES: SKILL_NAMES,
     SKILLS: SKILLS,
     // v13 painted frames
-    VERSION: 'v14',
+    VERSION: 'v15',
+    SKILL_FX_REACH: SKILL15_REACH,
+    _FIT15: FIT15,
+    skillFitScale: function (requested, cls, sid, viewport) { var vp = readViewport(viewport || {}, viewport || {}); requested = +requested; if (!(requested > 0)) requested = SKILL_FX_SCALE; if (!vp) return requested; cls = normClass(cls); sid = resolveSkill(cls, sid).id; return fit15(cls + ':' + sid, vp, !!(viewport && viewport.frameBody === true), requested); },
     FRAME_SCALE: FRAME_PX,
     FRAME_POSE_MS: FRAME_POSE_MS,
     poseMs: function (kind, framed) { return kind === 'skill' ? SKILL14_MS : framed && FRAME_POSE_MS[kind] ? FRAME_POSE_MS[kind] : DURATIONS[kind] || 0; },
@@ -4823,6 +5760,7 @@
     setFramePoints: setFramePoints,
     hasFramePoints: function (cls) { return !!FRAME_SETS[normClass(cls)]; }
   };
+})();
 
 const godAttackFitScale = HeroAnimApi.godAttackFitScale;
 const CLASS_SWAP_AT_MS = HeroAnimApi.CLASS_SWAP_AT_MS;
@@ -4832,6 +5770,28 @@ function setSkillFxScale(k) {
 }
 
 globalThis.HeroAnim = HeroAnimApi;
+
+const drawHeroAnim = HeroAnimApi.drawHeroAnim;
+const playLevelUp = HeroAnimApi.playLevelUp;
+const playClassSwap = HeroAnimApi.playClassSwap;
+const drawHeroFx = HeroAnimApi.drawHeroFx;
+const LEVEL_UP_MS = HeroAnimApi.LEVEL_UP_MS;
+const CLASS_SWAP_MS = HeroAnimApi.CLASS_SWAP_MS;
+const getHeroPose = HeroAnimApi.getHeroPose;
+const getPose = HeroAnimApi.getPose;
+const applyBodyTransform = HeroAnimApi.applyBodyTransform;
+const drawEffects = HeroAnimApi.drawEffects;
+const drawBuiltinBody = HeroAnimApi.drawBuiltinBody;
+const DURATIONS = HeroAnimApi.DURATIONS;
+const CLASSES = HeroAnimApi.CLASSES;
+const SKILL_NAMES = HeroAnimApi.SKILL_NAMES;
+const SKILLS = HeroAnimApi.SKILLS;
+const BODY_METRICS = HeroAnimApi.BODY_METRICS;
+const resolveBodyMetrics = HeroAnimApi.resolveBodyMetrics;
+const SKILL_FX_SCALE = HeroAnimApi.SKILL_FX_SCALE;
+const getWeaponTip = HeroAnimApi.getWeaponTip;
+const pointsFor = HeroAnimApi.pointsFor;
+const setFramePoints = HeroAnimApi.setFramePoints;
 
 export {
   drawHeroAnim,
@@ -4859,7 +5819,11 @@ export {
   pointsFor,
   setFramePoints,
 };
-const FRAME_SCALE = FRAME_PX;
-const VERSION = 'v14';
-const SKILL_FX_MS = SKILL14_MS;
-export { FRAME_SCALE, FRAME_POSE_MS, VERSION, SKILL_FX_MS };
+const FRAME_SCALE = HeroAnimApi.FRAME_SCALE;
+const FRAME_POSE_MS = HeroAnimApi.FRAME_POSE_MS;
+const VERSION = 'v15';
+const SKILL_FX_MS = HeroAnimApi.SKILL_FX_MS;
+const SKILL_FX_REACH = HeroAnimApi.SKILL_FX_REACH;
+const skillFitScale = HeroAnimApi.skillFitScale;
+export { FRAME_SCALE, FRAME_POSE_MS, VERSION, SKILL_FX_MS, SKILL_FX_REACH, skillFitScale };
+export default HeroAnimApi;
