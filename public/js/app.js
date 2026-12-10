@@ -1,3 +1,4 @@
+import "./element-fx.js";
 import { FRAME_POSE_MS, SKILL_FX_MS, SKILLS } from "./hero-anim.js";
 import { skillIconEl } from "./skill-icons.js";
 import { skillReadyEvent } from "./skill-ready.js";
@@ -746,7 +747,9 @@ function paintSkillButtons() {
 
 function clientWeapon(item) {
   if (!item?.templateId || !item.tier) return null;
-  return { id: item.templateId, tier: item.tier, element: item.element || "none" };
+  const weapon = { id: item.templateId, tier: item.tier, element: item.element || "none" };
+  if (item.weaponElement && item.weaponElement !== "none") weapon.weaponElement = item.weaponElement;
+  return weapon;
 }
 
 let bagFocus = null;
@@ -775,12 +778,72 @@ function previewSellLower(me) {
   return { count, gold };
 }
 
+function paintElementIcons(root) {
+  const fx = window.ElementFX;
+  if (!fx || !root) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  for (const canvas of root.querySelectorAll("canvas.element-icon")) {
+    const size = canvas.classList.contains("element-badge") ? 22 : 36;
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
+    canvas.style.width = `${size}px`;
+    canvas.style.height = `${size}px`;
+    const ctx = canvas.getContext("2d");
+    fx.drawElementIcon(ctx, canvas.dataset.id, canvas.width / 2, canvas.height / 2, size * dpr, {
+      selected: canvas.dataset.selected === "1",
+    });
+  }
+}
+
+function elementBadge(item) {
+  const id = item?.weaponElement;
+  if (!id || id === "none" || !window.ElementFX) return null;
+  return el("canvas", {
+    class: "element-icon element-badge",
+    "data-id": id,
+    "data-selected": "1",
+    "aria-hidden": "true",
+  });
+}
+
+function elementPicker(item) {
+  const fx = window.ElementFX;
+  if (!fx?.ELEMENTS) return null;
+  const current = fx.resolveElement(item?.weaponElement);
+  return el("div", { class: "element-block" },
+    el("h3", { text: "Element" }),
+    el("p", { class: "fine", text: "Slotted on the weapon you have out. Swapping is free." }),
+    el("div", { class: "element-picker", role: "group", "aria-label": "Weapon element" },
+      ...fx.ELEMENTS.map((entry) => {
+        const cost = Math.max(0, Number(entry.cost) || 0);
+        const on = entry.id === current;
+        return el("button", {
+          type: "button",
+          class: `element-pick${on ? " on" : ""}`,
+          title: entry.desc,
+          "aria-label": cost > 0 ? `${entry.title}, ${cost} gleams` : entry.title,
+          "aria-pressed": on ? "true" : "false",
+          onclick: () => send({ t: "element", id: entry.id }),
+        },
+        el("canvas", {
+          class: "element-icon",
+          "data-id": entry.id,
+          "data-selected": on ? "1" : "0",
+        }),
+        el("span", { text: cost > 0 ? `${entry.name} · ${cost}` : entry.name }),
+        );
+      }),
+    ),
+  );
+}
+
 function itemTile(item, slotLabel, onTap) {
   return el("button", {
     type: "button",
     class: `item-tile${item ? ` rarity-${item.rarity}` : ""}${item?.tier ? ` tier-${item.tier}` : ""}${item?.locked ? " locked" : ""}`,
     onclick: onTap,
   },
+  elementBadge(item),
   el("b", { class: item ? `rarity-${item.rarity}` : "", text: item ? `${item.locked ? "🔒 " : ""}${item.name}` : "Empty" }),
   item?.tier ? el("span", { class: `tier-label tier-${item.tier}`, text: item.tier }) : null,
   el("span", { text: slotLabel }),
@@ -817,6 +880,7 @@ function renderBag() {
         el("b", { class: `rarity-${focused.rarity}`, text: focused.name }),
         el("div", { class: "fine", text: `${labels[focused.slot] || focused.slot} · ${focused.rarity}${focused.tier ? ` · ${focused.tier}` : ""}` }),
         el("div", { text: line || "No bonus stats" }),
+        focused.slot === "weapon" && !bagFocus.uid ? elementPicker(focused) : null,
         el("div", { class: "row-actions" },
           bagFocus.uid
             ? el("button", {
@@ -911,6 +975,8 @@ function renderBag() {
       }),
     )),
   ]);
+  paintElementIcons(detail);
+  paintElementIcons(gear);
   window.AcornUI?.onBagRender();
 }
 
@@ -1842,7 +1908,8 @@ function heroView(hero, pose, pos) {
     skillId: pose.skillId,
     skillName: pose.skillName,
     weaponRarity: hero.weaponRarity,
-    weapon: hero.weapon?.id && hero.weapon?.tier ? { id: hero.weapon.id, tier: hero.weapon.tier } : null,
+    weapon: hero.weapon?.id && hero.weapon?.tier ? { id: hero.weapon.id, tier: hero.weapon.tier, weaponElement: hero.weapon.weaponElement } : null,
+    weaponElement: hero.weaponElement || hero.weapon?.weaponElement || hero.equipment?.weapon?.weaponElement || null,
     hp: hero.hp,
     maxHp: hero.maxHp,
     x: pos?.x ?? hero.x ?? 40,

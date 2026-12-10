@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { LOOK_OPTIONS, sanitizeLook } from "../public/js/look.js";
 import { SKILLS } from "../public/js/hero-anim.js";
+import { ELEMENT_IDS, ELEMENTS } from "../public/js/element-fx.js";
 import {
   CLASSES,
   CLASS_SKILLS,
@@ -120,6 +121,8 @@ function classView(player) {
 
 const ok = (extra = {}) => ({ ok: true, ...extra });
 const fail = (error) => ({ ok: false, error });
+const elementPicks = new Map();
+const LEGACY_ELEMENTS = new Set(["flower", "nature", "blossom", "sakura", "petal", "petals"]);
 
 export function freshCombat() {
   return {
@@ -585,11 +588,36 @@ export function heldWeapon(player) {
   const item = player.equipment?.weapon;
   if (!item?.templateId || !WEAPON_TIERS.includes(item.tier)) return null;
   const god = item.tier === "god";
-  return {
+  const slotted = typeof item.weaponElement === "string" ? item.weaponElement : "";
+  const weapon = {
     id: god ? (GOD_WEAPONS[item.classId]?.id || item.templateId) : item.templateId,
     tier: item.tier,
     element: god ? "none" : (item.element || "none"),
   };
+  if (slotted && slotted !== "flower" && ELEMENT_IDS.includes(slotted)) weapon.weaponElement = slotted;
+  return weapon;
+}
+
+/** Slot a breath onto the equipped weapon. Missing or none stays off the item. */
+export function setWeaponElement(player, rawId) {
+  const weapon = player.equipment?.weapon;
+  if (!weapon?.templateId || !weaponOwned(player, weapon)) return fail("Equip a weapon you own first.");
+  const raw = typeof rawId === "string" ? rawId.trim().toLowerCase() : "";
+  let id = null;
+  if (LEGACY_ELEMENTS.has(raw)) id = "none";
+  else if (ELEMENT_IDS.includes(raw)) id = raw;
+  if (!id) return fail("That element isn't known.");
+  const now = Date.now();
+  const last = elementPicks.get(player.nameKey) || 0;
+  if (now - last < 250) return fail("Give the weapon a moment.");
+  const spec = ELEMENTS.find((row) => row.id === id);
+  const cost = Math.max(0, Number(spec?.cost) || 0);
+  if (cost > 0 && (player.gold || 0) < cost) return fail("Not enough gleams.");
+  if (cost > 0) player.gold -= cost;
+  if (id === "none") delete weapon.weaponElement;
+  else weapon.weaponElement = id;
+  elementPicks.set(player.nameKey, now);
+  return ok({ element: id, cost });
 }
 
 export function makeItem(template, rarity, rng, tier) {

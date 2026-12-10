@@ -769,6 +769,29 @@ nav button {
 .tier-label.tier-epic { color: #d2b0f0; }
 .tier-label.tier-god { color: #ff6b78; }
 .item-detail { display: flex; flex-direction: column; gap: 10px; }
+.element-block h3 { margin: 4px 0 0; }
+.element-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.element-pick {
+  min-height: 72px;
+  padding: 6px 2px;
+  border-radius: 14px;
+  border: 3px solid var(--line);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 800;
+}
+.element-pick.on { border-color: var(--gold); }
+.element-pick canvas, .element-badge { display: block; }
+.item-tile .element-badge { align-self: flex-end; margin-bottom: -2px; }
 .menu-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

@@ -26,6 +26,7 @@ import {
   sell,
   sellLowerGrade,
   setAutoSell,
+  setWeaponElement,
   toggleLock,
   travel,
   unequip,
@@ -671,6 +672,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "autosell") return act(ws, (player) => setAutoSell(player, msg.on === true));
     if (msg.t === "lock") return act(ws, (player) => toggleLock(player, cleanId(msg.uid) || ""));
     if (msg.t === "equip") return act(ws, (player) => equip(player, cleanId(msg.uid) || ""));
+    if (msg.t === "element") return act(ws, (player) => setWeaponElement(player, typeof msg.id === "string" ? msg.id : ""));
     if (msg.t === "unequip") return act(ws, (player) => unequip(player, typeof msg.slot === "string" ? msg.slot : ""));
     if (msg.t === "zone") return act(ws, (player) => travel(player, cleanId(msg.id) || ""));
     if (msg.t === "house") return onHouse(ws, msg);

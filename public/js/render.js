@@ -155,6 +155,14 @@ function heldDrawWeapon(hero) {
   return { id: weapon.id, tier: weapon.tier, element: weapon.element || "none" };
 }
 
+function heldWeaponElement(hero) {
+  const raw = hero?.weaponElement ?? hero?.weapon?.weaponElement;
+  const fx = globalThis.ElementFX;
+  if (fx && typeof fx.resolveElement === "function") return fx.resolveElement(raw);
+  if (typeof raw !== "string" || raw === "flower") return "none";
+  return raw || "none";
+}
+
 function applyWeaponMetrics(animHero) {
   const lookApi = globalThis.AcornLook;
   if (!animHero.weapon || !lookApi || typeof lookApi.weaponMetrics !== "function") return;
@@ -206,6 +214,7 @@ function paintHero(ctx, hero, now, effects, space) {
     effects,
     skillFxScale: skillFxScale(effects),
     weapon: heldDrawWeapon(hero),
+    weaponElement: heldWeaponElement(hero),
     worn: hero.worn || null,
   };
   if (space) {
@@ -217,7 +226,26 @@ function paintHero(ctx, hero, now, effects, space) {
   }
   applyWeaponMetrics(animHero);
   animHero.drawBody = heroBody(HeroAnim, animHero.class, pose, hero.poseAge || 0, animHero);
-  HeroAnim.drawHeroAnim(ctx, animHero, pose, hero.poseAge || 0, hero.look);
+  const elementFx = globalThis.ElementFX;
+  const drawnBefore = elementFx?.stats?.().drawn || 0;
+  const poseAge = hero.poseAge || 0;
+  HeroAnim.drawHeroAnim(ctx, animHero, pose, poseAge, hero.look, { weaponElement: animHero.weaponElement });
+  // v14 draws the breath here, after the body. v15 draws it inside drawHeroAnim and bumps ElementFX.stats().drawn, or sets elementFxDrawn.
+  if (pose === "attack" && !animHero.elementFxDrawn && (elementFx?.stats?.().drawn || 0) === drawnBefore) {
+    elementFx?.drawAttack(ctx, animHero, "attack", poseAge, {
+      cls: animHero.class,
+      tier: animHero.weapon?.tier,
+      facing: animHero.facing,
+      scale: animHero.scale,
+      pointsFor: HeroAnim.pointsFor,
+      hitMs: 167,
+      poseMs: HeroAnim.FRAME_POSE_MS?.attack || 500,
+      lowFx: effects === "low",
+      element: animHero.weaponElement,
+      weaponElement: animHero.weaponElement,
+      space: "world",
+    });
+  }
   ctx.restore();
 }
 
@@ -750,6 +778,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     viewW: view.w,
   };
   drawPlatformLayer(ctx, map, zone, now, { ...deck, layer: "world" });
+  globalThis.ElementFX?.beginFrame?.();
   for (const mob of snap.mobs || []) {
     drawMonster(ctx, mob, now);
     plate(ctx, mob.x + mob.w / 2, mob.y - 28, mob.name, mob.elite ? "!" : "", mob.elite);
