@@ -33,6 +33,17 @@ export function isDevAccount(account, ids = devAccountIds()) {
   return false;
 }
 
+export const RESET_WINDOW_MS = 60 * 1000;
+export const RESET_MAX = 10;
+
+/** Ten password resets per minute for one account. `hits` is that account's recent timestamps. */
+export function takeResetSlot(hits, now = Date.now(), windowMs = RESET_WINDOW_MS, max = RESET_MAX) {
+  const recent = (Array.isArray(hits) ? hits : []).filter((at) => now - at < windowMs);
+  if (recent.length >= max) return { ok: false, hits: recent };
+  recent.push(now);
+  return { ok: true, hits: recent };
+}
+
 export function cleanReason(raw) {
   if (typeof raw !== "string") return "";
   return raw.replace(/[\u0000-\u001F]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);

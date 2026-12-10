@@ -10,8 +10,8 @@ import { createStore } from "./store.js";
 import { migrateToNewDatabase } from "./db-migrate.js";
 import { logDbUsing } from "./pg-config.js";
 import { cleanChat, cleanId, cleanName } from "./validate.js";
-import { cleanPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
-import { banText, cleanReason, isDevAccount, parseDuration, spawnItem } from "./dev.js";
+import { cleanPassword, generateTempPassword, hashPassword, hashToken, SESSION_MS, verifyPassword } from "./accounts.js";
+import { banText, cleanReason, isDevAccount, parseDuration, spawnItem, takeResetSlot } from "./dev.js";
 import {
   allocate,
   applyOffline,
@@ -148,6 +148,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
   const fails = new Map();
   const events = new Map();
   const devHits = new Map();
+  const resetHits = new Map();
   let lastTick = Date.now();
 
   const server = createServer((req, res) => {
@@ -552,6 +553,9 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
     const account = store.getAccount(player.nameKey);
     if (!isDevAccount(account)) return send(ws, { t: "err", message: "That action isn't available." });
+    if (msg.t === "dev-resetpw" && account.playerNumber !== 1001) {
+      return send(ws, { t: "err", message: "That action isn't available." });
+    }
     if (devLimited(account.id)) return send(ws, { t: "err", message: "Slow down a moment." });
     if (msg.t === "dev-bans") {
       return send(ws, { t: "dev", bans: store.listBans() });
@@ -593,6 +597,42 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       audit(account, player, "ban", who, reason || (duration.until ? "temporary" : "permanent"));
       kick(key, banText(ban));
       send(ws, { t: "dev", bans: store.listBans(), lookup: devCard(target, targetAccount) });
+      void store.flush();
+      return;
+    }
+    if (msg.t === "dev-resetpw") {
+      const slot = takeResetSlot(resetHits.get(account.id));
+      resetHits.set(account.id, slot.hits);
+      if (!slot.ok) return send(ws, { t: "err", message: "Slow down a moment." });
+      const found = resolveDevTarget(msg);
+      if (found.error) return send(ws, { t: "err", message: found.error });
+      const target = found.player;
+      const targetAccount = found.account;
+      let tempPassword;
+      if (msg.password == null || msg.password === "") {
+        tempPassword = generateTempPassword();
+      } else {
+        tempPassword = cleanPassword(msg.password);
+        if (!tempPassword) return send(ws, { t: "err", message: "Password needs 6–72 characters." });
+      }
+      store.putAccount({
+        username: targetAccount.username,
+        createdAt: targetAccount.createdAt,
+        ...hashPassword(tempPassword),
+      }, target);
+      store.deleteUserSessions(target.nameKey);
+      const who = `#${targetAccount.playerNumber} ${target.name}`;
+      audit(account, player, "resetpw", who, "");
+      send(ws, {
+        t: "dev",
+        resetpw: {
+          name: target.name,
+          playerNumber: targetAccount.playerNumber,
+          tempPassword,
+        },
+      });
+      const live = sockets.get(target.nameKey);
+      if (live && live !== ws) kick(target.nameKey, "Your password was reset. Sign in again.");
       void store.flush();
       return;
     }
@@ -657,7 +697,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       void store.flush();
       return;
     }
-    if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-lookup" || msg.t === "dev-spawn") {
+    if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-lookup" || msg.t === "dev-spawn" || msg.t === "dev-resetpw") {
       return onDev(ws, msg);
     }
     if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-remove" || msg.t === "friend-warp") {

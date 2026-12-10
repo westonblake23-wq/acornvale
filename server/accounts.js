@@ -8,6 +8,18 @@ export function cleanPassword(raw) {
   return raw;
 }
 
+/** Letters and digits, without 0/O/o or 1/I/l, so a temp password can be read aloud. */
+export const TEMP_PASSWORD_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz";
+
+export function generateTempPassword(length = 12, bytes = randomBytes(length)) {
+  const alphabet = TEMP_PASSWORD_ALPHABET;
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[bytes[i] % alphabet.length];
+  }
+  return out;
+}
+
 export function hashPassword(password, salt = randomBytes(16)) {
   const hash = scryptSync(password, salt, 32);
   return { passSalt: salt.toString("hex"), passHash: hash.toString("hex") };

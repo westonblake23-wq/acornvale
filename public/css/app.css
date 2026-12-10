@@ -824,6 +824,13 @@ nav button {
   border-radius: 14px; border: 3px solid var(--line); background: #121820; color: var(--ink); font-size: 16px;
 }
 .dev-form .row-actions button, .dev-form .primary { min-height: 48px; }
+.resetpw-secret {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  margin: 8px 0;
+}
 .spawn-filters { display: flex; flex-direction: column; gap: 8px; }
 .spawn-filter-label { display: block; font-size: 12px; font-weight: 800; color: var(--muted); }
 .spawn-chiprow { display: flex; flex-wrap: wrap; gap: 6px; }

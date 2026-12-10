@@ -4,10 +4,26 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { hashPassword } from "./accounts.js";
-import { banText, isDevAccount, liveBan, parseDuration, spawnItem } from "./dev.js";
+import { banText, isDevAccount, liveBan, parseDuration, spawnItem, takeResetSlot } from "./dev.js";
 import { assignMissingPlayerNumbers } from "./numbers.js";
 import { choosePath, createPlayer } from "./sim.js";
 import { SAVE_NAME, createStore } from "./store.js";
+
+test("password resets stop at 10 per minute and resume when the window moves", () => {
+  let hits = [];
+  const start = 1_700_000_000_000;
+  for (let i = 0; i < 10; i += 1) {
+    const slot = takeResetSlot(hits, start + i * 1000);
+    assert.equal(slot.ok, true);
+    hits = slot.hits;
+  }
+  const blocked = takeResetSlot(hits, start + 10_000);
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.hits.length, 10);
+  const later = takeResetSlot(blocked.hits, start + 60_999);
+  assert.equal(later.ok, true);
+  assert.equal(later.hits.length, 10);
+});
 
 test("dev is an account id or a stored role, never a display name", () => {
   assert.equal(isDevAccount({ id: "id-1", username: "Lakai", role: "" }, new Set()), false);

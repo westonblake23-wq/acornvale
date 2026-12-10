@@ -1414,6 +1414,12 @@ function syncDev(player) {
   if (!button) return;
   const dev = player?.dev === true;
   button.classList.toggle("hidden", !dev);
+  const reset = $("resetpw-block");
+  if (reset) {
+    const allowed = dev && player?.playerNumber === 1001;
+    reset.classList.toggle("hidden", !allowed);
+    if (!allowed) $("resetpw-result")?.replaceChildren();
+  }
   if (!dev && $("panel-dev")?.classList.contains("active")) closeSheet();
 }
 
@@ -1424,14 +1430,47 @@ function banLine(ban) {
   return `${ban.name}${number} · ${when}${why}`;
 }
 
-function copyPlayerNumber(number) {
-  const text = `#${number}`;
-  const done = () => toast(`Copied ${text}`);
+function copyText(text, label) {
+  const done = () => toast(label);
+  const fallback = () => {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.left = "-9999px";
+    document.body.append(area);
+    area.select();
+    try { document.execCommand("copy"); } catch { /* the password stays on screen */ }
+    area.remove();
+    done();
+  };
   if (navigator.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).then(done).catch(done);
+    navigator.clipboard.writeText(text).then(done).catch(fallback);
     return;
   }
-  done();
+  fallback();
+}
+
+function copyPlayerNumber(number) {
+  copyText(`#${number}`, `Copied #${number}`);
+}
+
+function showResetPassword(info) {
+  const root = $("resetpw-result");
+  if (!root || !info?.tempPassword) return;
+  fill(root, [
+    el("article", { class: "card lookup-card" },
+      el("b", { text: `${info.name} · #${info.playerNumber}` }),
+      el("div", { class: "fine", text: "New password — shown once" }),
+      el("div", { class: "resetpw-secret", text: info.tempPassword }),
+      el("button", {
+        type: "button",
+        class: "primary slim",
+        text: "Copy",
+        onclick: () => copyText(info.tempPassword, "Copied the new password"),
+      }),
+    ),
+  ]);
 }
 
 function renderDev() {
@@ -1695,6 +1734,10 @@ function onMessage(msg) {
     if (msg.lookup) S.lookup = msg.lookup;
     if (msg.player) applyFull(msg.player);
     renderDev();
+    if (msg.resetpw && S.me?.playerNumber === 1001) {
+      showResetPassword(msg.resetpw);
+      toast(`Password reset for ${msg.resetpw.name}.`);
+    }
   } else if (msg.t === "notice") {
     if (msg.message) toast(msg.message);
     S.friendPing = true;
@@ -1741,6 +1784,7 @@ function sheetButtons() {
 }
 
 function closeSheet() {
+  $("resetpw-result")?.replaceChildren();
   for (const button of sheetButtons()) button.classList.remove("active");
   if (window.AcornUI) {
     window.AcornUI.onSheetClose();
@@ -2250,6 +2294,21 @@ $("ban-form")?.addEventListener("submit", (event) => {
     reason: $("ban-reason").value,
     minutes: minutes === "" ? "" : Number(minutes),
   });
+});
+$("resetpw-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (S.me?.playerNumber !== 1001) return;
+  const typed = $("resetpw-target").value.trim();
+  const query = typed || (S.lookup?.playerNumber ? `#${S.lookup.playerNumber}` : "");
+  if (!query) {
+    toast("Enter a name or player number.");
+    return;
+  }
+  const password = $("resetpw-password").value;
+  const payload = { t: "dev-resetpw", query };
+  if (password) payload.password = password;
+  $("resetpw-password").value = "";
+  send(payload);
 });
 $("ban-unban")?.addEventListener("click", () => {
   if (!S.lookup?.playerNumber) {

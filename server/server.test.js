@@ -667,3 +667,209 @@ test("dev lookup, ban, and spawn target a player number, and a name is not a dev
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("only player 1001 can reset a password, and the new secret replaces the old one", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  let pipNumber = 0;
+  let pipGold = 0;
+  let pipLevel = 0;
+  let pipClass = "";
+  let pipInv = "";
+  let pipToken = "";
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const named = await lakai.next((m) => m.t === "welcome");
+    assert.equal(named.player.playerNumber, 1001);
+    assert.equal(named.player.dev, false);
+    lakai.send({ t: "class", id: "warrior" });
+    await lakai.next((m) => m.t === "full" && m.player.classId === "warrior");
+    lakai.send({ t: "zone", id: "guild" });
+    await lakai.next((m) => m.t === "full" && m.player.zoneId === "guild");
+
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
+    const pipWelcome = await pip.next((m) => m.t === "welcome");
+    pipNumber = pipWelcome.player.playerNumber;
+    pipToken = pipWelcome.token;
+    assert.equal(pipNumber, 1002);
+    pip.send({ t: "class", id: "thief" });
+    await pip.next((m) => m.t === "full" && m.player.classId === "thief");
+    pip.send({ t: "zone", id: "guild" });
+    const resting = await pip.next((m) => m.t === "full" && m.player.zoneId === "guild");
+    pipGold = resting.player.gold;
+    pipLevel = resting.player.classLevel;
+    pipClass = resting.player.classId;
+    pipInv = JSON.stringify(resting.player.inventory);
+
+    pip.send({ t: "dev-resetpw", name: "Lakai", password: "stolen-1" });
+    const denied = await pip.next((m) => m.t === "err");
+    assert.match(denied.message, /isn't available/);
+    assert.equal(JSON.stringify(denied).includes("stolen-1"), false);
+
+    lakai.send({ t: "dev-resetpw", query: "Pip" });
+    const alsoDenied = await lakai.next((m) => m.t === "err");
+    assert.match(alsoDenied.message, /isn't available/);
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const saved = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const lakaiRow = saved.accounts.find((row) => row.username === "Lakai");
+  const pipRow = saved.accounts.find((row) => row.username === "Pip");
+  const pipHash = pipRow.passHash;
+  const pipSalt = pipRow.passSalt;
+  const lakaiHash = lakaiRow.passHash;
+  const lakaiSalt = lakaiRow.passSalt;
+  assert.equal(pipRow.player.gold, pipGold);
+  assert.equal(pipRow.player.level, pipLevel);
+  assert.equal(JSON.stringify(pipRow.player.inventory), pipInv);
+  lakaiRow.role = "dev";
+  pipRow.role = "dev";
+  await writeFile(path.join(dir, SAVE_NAME), JSON.stringify(saved));
+
+  let restarted;
+  let tempPassword = "";
+  try {
+    restarted = await start({ port: 0, dataDir: dir });
+    const lakai = await connect(restarted.port);
+    const pip = await connect(restarted.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const welcome = await lakai.next((m) => m.t === "welcome");
+    assert.equal(welcome.player.dev, true);
+    assert.equal(welcome.player.playerNumber, 1001);
+
+    pip.send({ t: "login", name: "Pip", password: "orchard1" });
+    const pipBack = await pip.next((m) => m.t === "welcome");
+    pipToken = pipBack.token;
+    assert.equal(pipBack.player.dev, true);
+    assert.equal(pipBack.player.playerNumber, 1002);
+    assert.equal(pipBack.player.gold, pipGold);
+    assert.equal(JSON.stringify(pipBack.player.inventory), pipInv);
+
+    pip.send({ t: "dev-resetpw", number: 1001, password: "not-the-one" });
+    const deniedDev = await pip.next((m) => m.t === "err");
+    assert.match(deniedDev.message, /isn't available/);
+    assert.equal(JSON.stringify(deniedDev).includes("not-the-one"), false);
+
+    lakai.send({ t: "dev-resetpw", query: "Nobody" });
+    const missing = await lakai.next((m) => m.t === "err");
+    assert.match(missing.message, /No hero/);
+
+    lakai.send({ t: "dev-resetpw", name: "Pip", password: "short" });
+    const tooShort = await lakai.next((m) => m.t === "err");
+    assert.match(tooShort.message, /6/);
+    assert.equal(tooShort.message.includes("short"), false);
+
+    lakai.send({ t: "dev-resetpw", number: pipNumber });
+    const reset = await lakai.next((m) => m.t === "dev" && m.resetpw);
+    tempPassword = reset.resetpw.tempPassword;
+    assert.equal(reset.resetpw.name, "Pip");
+    assert.equal(reset.resetpw.playerNumber, pipNumber);
+    assert.equal(tempPassword.length, 12);
+    assert.match(tempPassword, /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]{12}$/);
+    assert.equal(JSON.stringify(reset.bans || "").includes(tempPassword), false);
+
+    const kicked = await pip.next((m) => m.t === "kicked");
+    assert.match(kicked.message, /password was reset/i);
+    assert.equal(kicked.message.includes(tempPassword), false);
+
+    const resumed = await connect(restarted.port);
+    resumed.send({ t: "resume", token: pipToken });
+    const faded = await resumed.next((m) => m.t === "err");
+    assert.match(faded.message, /session faded/i);
+    resumed.ws.close();
+
+    const oldLogin = await connect(restarted.port);
+    oldLogin.send({ t: "login", name: "Pip", password: "orchard1" });
+    const wrong = await oldLogin.next((m) => m.t === "err");
+    assert.match(wrong.message, /Wrong password/);
+    oldLogin.ws.close();
+
+    const fresh = await connect(restarted.port);
+    fresh.send({ t: "login", name: "Pip", password: tempPassword });
+    const back = await fresh.next((m) => m.t === "welcome");
+    assert.equal(back.player.name, "Pip");
+    assert.equal(back.player.classId, pipClass);
+    assert.equal(back.player.classLevel, pipLevel);
+    assert.equal(back.player.gold, pipGold);
+    assert.equal(JSON.stringify(back.player.inventory), pipInv);
+    fresh.ws.close();
+
+    lakai.send({ t: "dev-resetpw", query: "Pip", password: "vale-999" });
+    const custom = await lakai.next((m) => m.t === "dev" && m.resetpw?.tempPassword === "vale-999");
+    assert.equal(custom.resetpw.name, "Pip");
+    assert.equal(custom.resetpw.playerNumber, pipNumber);
+
+    const stale = await connect(restarted.port);
+    stale.send({ t: "login", name: "Pip", password: tempPassword });
+    const staleErr = await stale.next((m) => m.t === "err");
+    assert.match(staleErr.message, /Wrong password/);
+    stale.ws.close();
+
+    const customLogin = await connect(restarted.port);
+    customLogin.send({ t: "login", name: "Pip", password: "vale-999" });
+    const customWelcome = await customLogin.next((m) => m.t === "welcome");
+    assert.equal(customWelcome.player.gold, pipGold);
+    assert.equal(customWelcome.player.classLevel, pipLevel);
+    assert.equal(JSON.stringify(customWelcome.player.inventory), pipInv);
+    customLogin.ws.close();
+
+    let slowed = false;
+    for (let i = 0; i < 12 && !slowed; i += 1) {
+      lakai.send({ t: "dev-resetpw", name: "Pip", password: "vale-999" });
+      const msg = await lakai.next((m) => m.t === "dev" || m.t === "err");
+      if (msg.t === "err") {
+        assert.match(msg.message, /Slow down/);
+        assert.equal(msg.message.includes("vale-999"), false);
+        slowed = true;
+      } else {
+        assert.equal(msg.resetpw.tempPassword, "vale-999");
+      }
+    }
+    assert.equal(slowed, true);
+    lakai.ws.close();
+  } finally {
+    await restarted?.close();
+  }
+
+  try {
+  const after = JSON.parse(await readFile(path.join(dir, SAVE_NAME), "utf8"));
+  const pipAfter = after.accounts.find((row) => row.username === "Pip");
+  const lakaiAfter = after.accounts.find((row) => row.username === "Lakai");
+  assert.notEqual(pipAfter.passHash, pipHash);
+  assert.notEqual(pipAfter.passSalt, pipSalt);
+  assert.equal(lakaiAfter.passHash, lakaiHash);
+  assert.equal(lakaiAfter.passSalt, lakaiSalt);
+  assert.equal(pipAfter.player.gold, pipGold);
+  assert.equal(pipAfter.player.level, pipLevel);
+  assert.equal(pipAfter.player.classId, pipClass);
+  assert.equal(JSON.stringify(pipAfter.player.inventory), pipInv);
+  assert.equal(pipAfter.playerNumber, pipNumber);
+  assert.equal(pipAfter.id, pipRow.id);
+  assert.equal(pipAfter.role, "dev");
+  assert.equal(lakaiAfter.playerNumber, 1001);
+  assert.equal(lakaiAfter.role, "dev");
+  const blob = JSON.stringify(after);
+  assert.equal(blob.includes("vale-999"), false);
+  assert.equal(blob.includes("orchard1"), false);
+  assert.equal(blob.includes(tempPassword), false);
+  assert.equal(blob.includes("stolen-1"), false);
+  const audits = after.audit.filter((entry) => entry.action === "resetpw");
+  assert.ok(audits.length >= 1);
+  for (const entry of audits) {
+    assert.equal(entry.detail, "");
+    assert.equal(entry.name, "Lakai");
+    assert.equal(entry.target, "#1002 Pip");
+    assert.equal(entry.accountId, lakaiRow.id);
+    assert.equal(JSON.stringify(entry).includes("vale-999"), false);
+    assert.equal(JSON.stringify(entry).includes(tempPassword), false);
+  }
+  assert.equal(after.sessions.some((row) => row.hash === createHash("sha256").update(pipToken).digest("hex")), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

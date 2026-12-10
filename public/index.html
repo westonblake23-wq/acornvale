@@ -202,6 +202,18 @@
                 <button type="submit" class="primary slim">Look up</button>
               </form>
               <div id="lookup-card"></div>
+              <div id="resetpw-block" class="hidden">
+                <h3>Password</h3>
+                <form id="resetpw-form" class="dev-form">
+                  <input id="resetpw-target" maxlength="16" placeholder="Name or #1002" autocomplete="off">
+                  <label>New password (empty generates one)
+                    <input id="resetpw-password" maxlength="72" placeholder="Leave blank to generate" autocomplete="off">
+                  </label>
+                  <button type="submit" class="primary slim">Reset password</button>
+                </form>
+                <div id="resetpw-result"></div>
+                <p class="fine">Shown once, to you. Their other sessions are signed out.</p>
+              </div>
               <h3>Bans</h3>
               <form id="ban-form" class="dev-form">
                 <input id="ban-reason" maxlength="140" placeholder="Reason (optional)" autocomplete="off">
