@@ -1,5 +1,5 @@
 /*!
- * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.3.0)
+ * Acornvale title screen  -  window.AcornTitle   (title-screen.js v1.4.0)
  * Pairs with title-screen.css. Classic script, no dependencies, no external images.
  *
  *   AcornTitle.show({ onStart, version, ...art/behaviour options })   -> handle { hide, ready, element }
@@ -19,7 +19,7 @@
 (function (root) {
   "use strict";
   var doc = root.document;
-  var VERSION = "1.3.0";
+  var VERSION = "1.4.0";
   var TAU = Math.PI * 2;
 
   var DEFAULTS = {
@@ -32,7 +32,7 @@
     autoArt: true,            // false = never probe artBase for title-logo.png / title-bg.png
     artBase: "/img/",         // where Art's drop-in files live (title-logo.png, title-bg.png)
     logoAlt: "Acornvale",
-    backgroundSrc: "",        // custom backdrop (URL or { portrait, landscape }). "" = auto: /img/title-bg.png if it exists, else world-bg / drawn scene
+    backgroundSrc: { portrait: "/img/title-bg.jpg", landscape: "/img/title-bg-wide.jpg" },
     backgroundHorizon: 0,     // 0 = auto
     scene: "auto",            // "auto" (image > world-bg > drawn) | "drawn" (always the built-in drawn sunset scene)
     world: "orchard",         // world-bg id: clover | orchard | hollow | glass | spire | guild
@@ -284,6 +284,28 @@
     rootEl.setAttribute("aria-label", "Acornvale. " + promptText);
     var canvas = el("canvas", "at-canvas");
     canvas.setAttribute("aria-hidden", "true");
+    var bg = el("div", "at-bg");
+    bg.setAttribute("aria-hidden", "true");
+    var bleed = el("img", "at-bg-bleed");
+    bleed.alt = "";
+    bleed.decoding = "async";
+    var still = el("img", "at-bg-still");
+    still.alt = "";
+    still.decoding = "async";
+    var vid = el("video", "at-bg-vid");
+    vid.autoplay = true;
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.preload = "auto";
+    vid.setAttribute("muted", "");
+    vid.setAttribute("playsinline", "");
+    vid.setAttribute("webkit-playsinline", "");
+    vid.setAttribute("autoplay", "");
+    vid.setAttribute("loop", "");
+    bg.appendChild(bleed);
+    bg.appendChild(still);
+    bg.appendChild(vid);
     var vig = el("div", "at-vignette");
     var ui = el("div", "at-ui");
     var top = el("div", "at-top");
@@ -302,9 +324,9 @@
     bottom.appendChild(prompt); bottom.appendChild(ver);
     ui.appendChild(glow); ui.appendChild(top); ui.appendChild(bottom);
     var flash = el("div", "at-flash");
-    rootEl.appendChild(canvas); rootEl.appendChild(vig); rootEl.appendChild(ui); rootEl.appendChild(flash);
+    rootEl.appendChild(bg); rootEl.appendChild(canvas); rootEl.appendChild(vig); rootEl.appendChild(ui); rootEl.appendChild(flash);
     parent.appendChild(rootEl);
-    return { root: rootEl, canvas: canvas, version: ver, prompt: prompt, parent: parent };
+    return { root: rootEl, canvas: canvas, version: ver, prompt: prompt, parent: parent, bg: bg, bleed: bleed, still: still, vid: vid };
   }
 
   /* ------------------------------------------------------------------ layout */
@@ -317,15 +339,17 @@
     S.W = W; S.H = H; S.dpr = dpr;
     S.canvas.width = Math.round(W * dpr); S.canvas.height = Math.round(H * dpr);
     var portrait = H >= W * 0.95, tall = H < 520;
-    var hor = S.opts.backgroundHorizon || (tall ? 0.8 : portrait ? 0.745 : 0.8);
+    var keyArt = !!(S.opts.backgroundSrc && typeof S.opts.backgroundSrc === "object" && S.opts.backgroundSrc.portrait && S.opts.backgroundSrc.landscape);
+    if (S.root) S.root.classList.toggle("at-keyart", keyArt);
+    var hor = S.opts.backgroundHorizon || (keyArt ? (portrait ? 0.805 : 0.785) : (tall ? 0.8 : portrait ? 0.745 : 0.8));
     S.horizon = hor; S.horizonY = Math.round(H * hor);
     var u = clamp(Math.min(W / 390, H / 700), 0.5, 2.4);
     S.u = u;
     placeHeroes();
-    S.dragonSheet = null;
-    S.dragonKey = "";
+    initStars();
     // static layers
     S.fallback = null; S.bgImg = pickBackgroundImage();
+    syncKeyArt();
     S.rays = S.opts.rays ? buildRays() : null;
     S.dirty = true;
     if (S.reducedStatic) renderOnce();
@@ -338,7 +362,8 @@
     var W = S.W, H = S.H;
     var portrait = H >= W * 0.95;
     var narrow = W < 860;
-    var logoClear = H * (portrait ? 0.33 : 0.38);
+    var keyArt = !!(S.opts.backgroundSrc && typeof S.opts.backgroundSrc === "object");
+    var logoClear = keyArt ? H * (portrait ? 0.66 : 0.64) : H * (portrait ? 0.33 : 0.38);
     var room = Math.max(64, S.horizonY - logoClear);
     var kWant = narrow ? clamp(W / 430, 0.78, 1.2) : clamp(Math.min(W / 980, H / 560), 1.15, 1.95);
     var k = Math.max(0.7, Math.min(kWant, room / 92));
@@ -394,7 +419,7 @@
     S.bgImgSpec = !!spec;
     if (!spec) return null;
     if (typeof spec === "string") src = spec;
-    else src = (S.W > S.H * 1.1 ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape)) || "";
+    else src = (S.W >= S.H ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape)) || "";
     if (!src) return null;
     if (S.bgImgCache && S.bgImgCache.src === src) return S.bgImgCache.img;
     var img = new root.Image(); img.decoding = "async"; img.onload = function () { S.dirty = true; if (S.reducedStatic) renderOnce(); }; img.onerror = function () { warn("backgroundSrc failed to load: " + src); S.bgImgFailed = true; S.dirty = true; };
@@ -455,458 +480,6 @@
     ctx.globalAlpha = 1;
   }
 
-  /* ------------------------------------------------------------------ anime ryū (behind the lineup) */
-  function dragonPose(t) {
-    var still = !!(S.reduced || S.low);
-    var breath = 0.28;
-    if (!still) {
-      var p = (t % 6200) / 6200;
-      breath = (p > 0.7 && p < 0.92) ? Math.sin((p - 0.7) / 0.22 * Math.PI) : 0.16;
-    }
-    return {
-      still: still,
-      phase: still ? 1.1 : t / 2600,
-      mane: still ? 0.6 : t / 1500,
-      whisk: still ? 0.4 : t / 1900,
-      glint: still ? 0.72 : 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t / 680)),
-      breath: breath
-    };
-  }
-  function ryuInk(ctx, width, color) {
-    ctx.strokeStyle = color || "#14080c";
-    ctx.lineWidth = width;
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.stroke();
-  }
-  function ryuBox(pose) {
-    var W = S.W, H = S.H, portrait = H >= W * 0.95;
-    var unit = clamp(portrait ? Math.min(W / 390, H / 780) : Math.min(W / 1200, H / 820), 0.72, 1.85);
-    return {
-      W: W, H: H, portrait: portrait, unit: unit,
-      yLogo: H * (portrait ? 0.355 : 0.43),
-      headX: W * (portrait ? 0.66 : 0.62),
-      headY: H * (portrait ? 0.46 : 0.55),
-      cx: W * (portrait ? 0.46 : 0.48),
-      cy: H * (portrait ? 0.55 : 0.60),
-      rx: Math.min(W * (portrait ? 0.38 : 0.24), portrait ? 170 : 360),
-      ry: Math.min(H * (portrait ? 0.105 : 0.095), portrait ? 96 : 88),
-      drop: H * (portrait ? 0.02 : 0.015),
-      wave: (pose.still ? 0 : 6.5 * unit)
-    };
-  }
-  function ryuSpine(pose, box) {
-    var n = 46, pts = [], i, u, ang, wave, x, y, a, b, dx, dy, len;
-    for (i = 0; i < n; i++) {
-      u = i / (n - 1);
-      ang = 0.55 + (1 - u) * Math.PI * 1.55;
-      wave = pose.still ? 0 : Math.sin(u * Math.PI * 3.2 - pose.phase * 6.283) * box.wave;
-      x = box.cx + Math.cos(ang) * box.rx * (0.42 + 0.58 * (1 - u * 0.85));
-      y = box.cy + Math.sin(ang) * box.ry + (1 - u) * box.drop + wave;
-      pts.push({ x: x, y: y, u: u });
-    }
-    for (i = 0; i < n; i++) {
-      a = pts[Math.max(0, i - 1)];
-      b = pts[Math.min(n - 1, i + 1)];
-      dx = b.x - a.x; dy = b.y - a.y; len = Math.hypot(dx, dy) || 1;
-      pts[i].nx = -dy / len; pts[i].ny = dx / len;
-      pts[i].tx = dx / len; pts[i].ty = dy / len;
-    }
-    if (!pose.still) {
-      for (i = 0; i < n; i++) {
-        wave = Math.sin(pts[i].u * Math.PI * 4.2 - pose.phase * 5.2) * box.wave * 0.85;
-        pts[i].x += pts[i].nx * wave;
-        pts[i].y += pts[i].ny * wave;
-      }
-      for (i = 0; i < n; i++) {
-        a = pts[Math.max(0, i - 1)];
-        b = pts[Math.min(n - 1, i + 1)];
-        dx = b.x - a.x; dy = b.y - a.y; len = Math.hypot(dx, dy) || 1;
-        pts[i].nx = -dy / len; pts[i].ny = dx / len;
-        pts[i].tx = dx / len; pts[i].ty = dy / len;
-      }
-    }
-    var head = pts[n - 1];
-    dx = box.headX - head.x; dy = box.headY - head.y;
-    for (i = 0; i < n; i++) { pts[i].x += dx; pts[i].y += dy; }
-    var minY = 1e9, rad;
-    for (i = 0; i < n; i++) {
-      rad = ryuRadius(pts[i].u, box.unit);
-      if (pts[i].y - rad < minY) minY = pts[i].y - rad;
-    }
-    if (minY < box.yLogo + 8) {
-      dy = box.yLogo + 8 - minY;
-      for (i = 0; i < n; i++) pts[i].y += dy;
-    }
-    return pts;
-  }
-  function ryuRadius(u, unit) {
-    var belly = Math.sin(Math.min(1, u * 1.15) * Math.PI);
-    var r = (7 + belly * 15) * unit;
-    if (u > 0.78) r = (12 + (u - 0.78) * 18) * unit;
-    if (u > 0.94) r = (16 + (1 - u) * 30) * unit;
-    return Math.max(5 * unit, r);
-  }
-  function ryuRibbon(ctx, pts, radiusAt, side) {
-    var i, p, r;
-    ctx.beginPath();
-    for (i = 0; i < pts.length; i++) {
-      p = pts[i]; r = radiusAt(p.u) * side;
-      if (i === 0) ctx.moveTo(p.x + p.nx * r, p.y + p.ny * r);
-      else ctx.lineTo(p.x + p.nx * r, p.y + p.ny * r);
-    }
-    for (i = pts.length - 1; i >= 0; i--) {
-      p = pts[i]; r = radiusAt(p.u) * side;
-      ctx.lineTo(p.x - p.nx * r, p.y - p.ny * r);
-    }
-    ctx.closePath();
-  }
-  function drawKumo(ctx, x, y, s, rot) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.scale(s, s);
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
-    ctx.fillStyle = "#fff7ea";
-    ctx.strokeStyle = "#3a2418";
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(-22, 8);
-    ctx.bezierCurveTo(-34, -2, -18, -18, -4, -10);
-    ctx.bezierCurveTo(-2, -24, 18, -22, 20, -8);
-    ctx.bezierCurveTo(36, -12, 42, 6, 28, 12);
-    ctx.bezierCurveTo(30, 22, 10, 20, 6, 12);
-    ctx.bezierCurveTo(-6, 24, -26, 18, -22, 8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.fillStyle = "#fff";
-    ctx.arc(-6, -2, 7, 0, TAU);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.strokeStyle = "#e2b15a";
-    ctx.lineWidth = 1.8;
-    ctx.arc(-5, -1, 3.2, 0.4, 4.4);
-    ctx.stroke();
-    ctx.restore();
-  }
-  function drawRyuClouds(ctx, pts, box, pose, front) {
-    var spots = front ? [0.18, 0.46] : [0.08, 0.28, 0.62, 0.74];
-    for (var i = 0; i < spots.length; i++) {
-      var idx = Math.round(spots[i] * (pts.length - 1));
-      var p = pts[idx];
-      var drift = pose.still ? 0 : Math.sin(pose.phase * 2 + i) * 4;
-      var lift = (front ? 1 : -1) * (10 + i * 6) * box.unit;
-      var y = p.y + p.ny * lift + drift;
-      if (y < box.yLogo - 8) continue;
-      drawKumo(ctx, p.x + p.nx * lift * 0.4, y, (front ? 0.85 : 1.05) * box.unit * (0.85 + (i % 3) * 0.12), (i - 1) * 0.35 + (pose.still ? 0 : pose.phase * 0.05), front ? 0.92 : 0.88);
-    }
-  }
-  function drawRyuBody(ctx, pts, box) {
-    var unit = box.unit;
-    function rad(u) { return ryuRadius(u, unit); }
-    ryuRibbon(ctx, pts, function (u) { return rad(u) * 1.05; }, 1);
-    ctx.fillStyle = "#0c090e";
-    ctx.fill();
-    ryuInk(ctx, Math.max(2.4, 3.1 * unit), "#12080c");
-    ryuRibbon(ctx, pts, function (u) { return rad(u) * 0.72; }, 1);
-    ctx.fillStyle = "#1c1622";
-    ctx.fill();
-    ryuRibbon(ctx, pts, function (u) { return rad(u) * 0.38; }, 1);
-    ctx.fillStyle = "#2a2433";
-    ctx.fill();
-    ctx.beginPath();
-    for (var i = 0; i < pts.length; i++) {
-      var p = pts[i], r = rad(p.u);
-      var hx = p.x - p.ny * r * 0.55, hy = p.y + Math.abs(p.nx) * r * 0.15 - r * 0.72;
-      if (i === 0) ctx.moveTo(hx, hy); else ctx.lineTo(hx, hy);
-    }
-    ctx.strokeStyle = "rgba(255, 236, 200, 0.55)";
-    ctx.lineWidth = Math.max(1.4, 1.8 * unit);
-    ctx.stroke();
-    var step = 1;
-    for (i = 1; i < pts.length - 1; i += step) {
-      p = pts[i]; r = rad(p.u);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(Math.atan2(p.ty, p.tx));
-      for (var row = -1; row <= 1; row++) {
-        var sy = row * r * 0.42;
-        ctx.fillStyle = row === 0 ? "#221c2a" : "#16121c";
-        ctx.beginPath();
-        ctx.arc(-r * 0.15, sy, r * 0.46, Math.PI * 0.15, Math.PI * 0.85);
-        ctx.quadraticCurveTo(-r * 0.05, sy, -r * 0.15, sy - r * 0.08);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(-r * 0.15, sy, r * 0.46, Math.PI * 0.15, Math.PI * 0.85);
-        ctx.strokeStyle = "rgba(255, 228, 180, 0.55)";
-        ctx.lineWidth = Math.max(1.05, 1.25 * unit);
-        ctx.stroke();
-      }
-      ctx.restore();
-      if (i % 2 === 0) {
-        ctx.save();
-        ctx.translate(p.x + p.ny * r * 0.42, p.y + r * 0.28);
-        ctx.rotate(Math.atan2(p.ty, p.tx));
-        ctx.fillStyle = i % 6 === 0 ? "#6e1420" : "#a82838";
-        ctx.beginPath();
-        ctx.ellipse(0, 0, r * 0.72, r * 0.34, 0, 0, TAU);
-        ctx.fill();
-        ryuInk(ctx, Math.max(1, 1.15 * unit), "#3a100f");
-        ctx.strokeStyle = "#e2b14a";
-        ctx.lineWidth = Math.max(0.8, unit);
-        ctx.beginPath();
-        ctx.ellipse(0, -r * 0.06, r * 0.48, r * 0.12, 0, Math.PI, TAU);
-        ctx.stroke();
-        ctx.restore();
-        var fx = p.x - p.ny * r * 0.95, fy = p.y - r * 0.85;
-        ctx.fillStyle = "#f0c14a";
-        ctx.beginPath();
-        ctx.moveTo(p.x - p.ny * r * 0.15, p.y - r * 0.2);
-        ctx.lineTo(fx - p.tx * r * 0.28, fy);
-        ctx.lineTo(p.x + p.tx * r * 0.22 - p.ny * r * 0.2, p.y - r * 0.05);
-        ctx.closePath();
-        ctx.fill();
-        ryuInk(ctx, Math.max(0.9, unit), "#6a4a16");
-      }
-    }
-  }
-  function drawRyuClaw(ctx, p, unit, pose, flip) {
-    ctx.save();
-    ctx.translate(p.x + p.nx * ryuRadius(p.u, unit) * 0.2, p.y + ryuRadius(p.u, unit) * 0.15);
-    ctx.rotate(Math.atan2(p.ty, p.tx) + (flip ? 0.8 : -0.5));
-    ctx.scale(unit * (flip ? -1 : 1), unit);
-    ctx.fillStyle = "#1a1218";
-    ctx.beginPath();
-    ctx.ellipse(0, 6, 7, 5, 0, 0, TAU);
-    ctx.fill();
-    ryuInk(ctx, 1.6);
-    for (var t = -1; t <= 1; t++) {
-      ctx.fillStyle = t === 0 ? "#fff1c2" : "#e2b14a";
-      ctx.beginPath();
-      ctx.moveTo(t * 4.2, 4);
-      ctx.quadraticCurveTo(t * 6 + 2, -8, t * 5 + 8, -16);
-      ctx.quadraticCurveTo(t * 4 + 4, -6, t * 3.2 + 3, 5);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, 1.15, "#5a3d10");
-    }
-    ctx.restore();
-  }
-  function drawRyuHead(ctx, pose, box, neck) {
-    ctx.save();
-    ctx.translate(neck.x, neck.y);
-    ctx.rotate(-0.2);
-    ctx.scale(-box.unit * (box.portrait ? 1.85 : 2.45), box.unit * (box.portrait ? 1.85 : 2.45));
-    var flow = pose.still ? 0 : Math.sin(pose.mane);
-    for (var s = 0; s < 8; s++) {
-      var sway = Math.sin(pose.mane + s * 0.7) * (pose.still ? 2 : 7);
-      ctx.fillStyle = s % 2 ? "#8e1828" : "#c43242";
-      ctx.beginPath();
-      ctx.moveTo(-6, -4 + s);
-      ctx.quadraticCurveTo(-28 - s * 3, -16 + sway + s * 2, -46 - s * 4, 6 + sway * 0.6 + s * 1.4);
-      ctx.quadraticCurveTo(-24 - s * 2, 8 + sway * 0.3, -4, 4 + s * 0.4);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, s % 3 === 0 ? 1.8 : 1.15, "#3a0c12");
-    }
-    ctx.fillStyle = "#100c12";
-    ctx.beginPath();
-    ctx.moveTo(-6, 8);
-    ctx.quadraticCurveTo(6, -26, 22, -20);
-    ctx.quadraticCurveTo(46, -16, 54, 0);
-    ctx.quadraticCurveTo(40, 12, 12, 10);
-    ctx.quadraticCurveTo(2, 12, -6, 8);
-    ctx.closePath();
-    ctx.fill();
-    ryuInk(ctx, 3.2);
-    ctx.fillStyle = "#241c2c";
-    ctx.beginPath();
-    ctx.moveTo(4, -6);
-    ctx.quadraticCurveTo(18, -18, 36, -12);
-    ctx.quadraticCurveTo(48, -6, 40, 2);
-    ctx.quadraticCurveTo(22, -2, 6, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#3a2430";
-    ctx.beginPath();
-    ctx.ellipse(28, -8, 10, 5, -0.4, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#14080e";
-    ctx.beginPath();
-    ctx.moveTo(10, 8);
-    ctx.quadraticCurveTo(30, 22 + flow, 48, 12);
-    ctx.quadraticCurveTo(34, 26, 12, 16);
-    ctx.closePath();
-    ctx.fill();
-    ryuInk(ctx, 2.4);
-    var glowA = 0.35 + pose.breath * 0.6;
-    var mouth = ctx.createRadialGradient(30, 12, 2, 30, 12, 16);
-    mouth.addColorStop(0, "rgba(255,220,140," + (0.45 + pose.breath * 0.5) + ")");
-    mouth.addColorStop(0.55, "rgba(255,70,36," + glowA + ")");
-    mouth.addColorStop(1, "rgba(90,10,16,0)");
-    ctx.fillStyle = mouth;
-    ctx.beginPath();
-    ctx.ellipse(30, 13, 14, 7, 0.2, 0, TAU);
-    ctx.fill();
-    function fang(x, y, dx, dy) {
-      ctx.fillStyle = "#fff8ea";
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + dx * 0.35, y + dy);
-      ctx.lineTo(x + dx, y + dy * 0.15);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, 1, "#5a4030");
-    }
-    fang(20, 7, 3, 9);
-    fang(30, 8, 2, 11);
-    fang(40, 7, 1, 8);
-    fang(24, 16, 2, -7);
-    fang(34, 15, 1, -8);
-    function antler(ox, oy, lean) {
-      ctx.save();
-      ctx.translate(ox, oy);
-      ctx.rotate(lean);
-      ctx.fillStyle = "#f0c14a";
-      ctx.beginPath();
-      ctx.moveTo(0, 2);
-      ctx.quadraticCurveTo(-6, -16, -2, -34);
-      ctx.quadraticCurveTo(4, -18, 7, 1);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, 1.5, "#6a4a14");
-      ctx.fillStyle = "#fff1c4";
-      ctx.beginPath();
-      ctx.moveTo(-4, -18);
-      ctx.quadraticCurveTo(-16, -22, -18, -32);
-      ctx.quadraticCurveTo(-8, -22, -1, -16);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, 1.2, "#6a4a14");
-      ctx.fillStyle = "#e2b14a";
-      ctx.beginPath();
-      ctx.moveTo(2, -24);
-      ctx.quadraticCurveTo(12, -28, 14, -38);
-      ctx.quadraticCurveTo(6, -26, 1, -20);
-      ctx.closePath();
-      ctx.fill();
-      ryuInk(ctx, 1.1, "#6a4a14");
-      ctx.restore();
-    }
-    antler(8, -16, -0.35);
-    antler(22, -16, 0.25);
-    ctx.save();
-    ctx.translate(30, -7);
-    ctx.rotate(-0.35);
-    if (pose.breath > 0.2 || !pose.still) {
-      ctx.save();
-      ctx.globalAlpha = 0.28 + pose.glint * 0.25;
-      ctx.fillStyle = "#ffd56a";
-      ctx.beginPath();
-      ctx.ellipse(1, 0, 14, 8, 0, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
-    ctx.fillStyle = "#fff8df";
-    ctx.beginPath();
-    ctx.moveTo(-13, 1);
-    ctx.quadraticCurveTo(-1, -10, 14, -1);
-    ctx.quadraticCurveTo(2, 7, -13, 1);
-    ctx.closePath();
-    ctx.fill();
-    ryuInk(ctx, 2.5);
-    ctx.fillStyle = "#ffd56a";
-    ctx.beginPath();
-    ctx.ellipse(1, 0, 5.4, 6.4, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = "#2a1008";
-    ctx.fillRect(-0.2, -4.6, 1.7, 9.2);
-    ctx.globalAlpha = 0.45 + pose.glint * 0.55;
-    ctx.fillStyle = "#fff";
-    ctx.beginPath();
-    ctx.arc(-2.2 + pose.glint * 1.6, -2.4, 1.45, 0, TAU);
-    ctx.fill();
-    ctx.globalAlpha = 0.8;
-    ctx.beginPath();
-    ctx.arc(2.1, 1.6, 0.7, 0, TAU);
-    ctx.fill();
-    ctx.restore();
-    ctx.globalAlpha = 1;
-    function whisker(y0, phase, len) {
-      var wiggle = Math.sin(pose.whisk + phase) * (pose.still ? 1.5 : 6);
-      ctx.strokeStyle = "#fff1c9";
-      ctx.lineWidth = 1.7;
-      ctx.beginPath();
-      ctx.moveTo(46, y0);
-      ctx.quadraticCurveTo(62, y0 + 8 + wiggle, 78 + len, y0 + 18 + wiggle * 1.4);
-      ctx.stroke();
-      ctx.strokeStyle = "#e2b14a";
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-    }
-    whisker(-2, 0, 8);
-    whisker(4, 1.4, 16);
-    ctx.restore();
-  }
-  function drawRyuEmbers(ctx, pose, head, box) {
-    var n = pose.still ? 5 : 8;
-    for (var i = 0; i < n; i++) {
-      var life = pose.still ? 0.25 + (i % 5) * 0.12 : ((pose.phase * 1.6 + i * 0.21) % 1);
-      if (!pose.still && pose.breath < 0.2 && i > 3) continue;
-      var x = head.x + Math.sin(i * 2.2 + pose.phase) * 16 * (1 - life) + 18 * box.unit;
-      var y = head.y - life * (pose.still ? 18 : 46) * box.unit + 6;
-      if (y < box.yLogo) continue;
-      ctx.globalAlpha = (1 - life) * (0.28 + pose.breath * 0.7);
-      ctx.fillStyle = i % 2 ? "#ffd56a" : "#ff4a32";
-      ctx.beginPath();
-      ctx.arc(x, y, (2.2 + pose.breath * 1.6) * (1 - life * 0.4) * box.unit, 0, TAU);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
-  function paintRyu(ctx, pose) {
-    var box = ryuBox(pose);
-    var pts = ryuSpine(pose, box);
-    var head = pts[pts.length - 1];
-    var aura = ctx.createRadialGradient(head.x, head.y, 8, head.x, head.y, 90 * box.unit);
-    aura.addColorStop(0, "rgba(160, 24, 32, 0.28)");
-    aura.addColorStop(1, "rgba(80, 8, 16, 0)");
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, 90 * box.unit, 0, TAU);
-    ctx.fill();
-    drawRyuClouds(ctx, pts, box, pose, false);
-    drawRyuBody(ctx, pts.slice(0, pts.length - 4), box);
-    drawRyuClaw(ctx, pts[Math.round(pts.length * 0.42)], box.unit, pose, false);
-    drawRyuClaw(ctx, pts[Math.round(pts.length * 0.62)], box.unit, pose, true);
-    drawRyuClouds(ctx, pts, box, pose, true);
-    drawRyuHead(ctx, pose, box, head);
-    drawRyuEmbers(ctx, pose, head, box);
-  }
-  function drawDragon(ctx, t) {
-    if (!S || S.W < 2) return;
-    var pose = dragonPose(t);
-    if (pose.still) {
-      var key = S.W + "x" + S.H + "@" + S.dpr;
-      if (!S.dragonSheet || S.dragonKey !== key) {
-        var cv = makeCanvas(Math.max(1, S.W * S.dpr), Math.max(1, S.H * S.dpr));
-        var g = cv.getContext("2d");
-        g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
-        paintRyu(g, pose);
-        S.dragonSheet = cv;
-        S.dragonKey = key;
-      }
-      ctx.drawImage(S.dragonSheet, 0, 0, S.W, S.H);
-      return;
-    }
-    paintRyu(ctx, pose);
-  }
-
-  /* ------------------------------------------------------------------ heroes */
   function setupHeroes() {
     var M = S.mods, list = [];
     if (!S.opts.heroes || !M.HeroAnim || !M.AcornLook || !M.HeroAnim.drawHeroAnim) { S.heroes = []; return; }
@@ -975,15 +548,217 @@
     fx.idx++; fx.n++; fx.next = t + 2900;
   }
 
+  /* ------------------------------------------------------------------ key-art sky + looping video */
+  function initStars() {
+    var rnd = rng(91);
+    var sparks = (S.low || S.reduced) ? 7 : 14;
+    var dots = (S.low || S.reduced) ? 12 : 26;
+    S.stars = [];
+    for (var i = 0; i < sparks + dots; i++) {
+      S.stars.push({
+        x: rnd(),
+        y: Math.pow(rnd(), 0.72) * 0.4,
+        spark: i < sparks,
+        r: i < sparks ? 1.7 + rnd() * 2.1 : 0.45 + rnd() * 0.85,
+        ph: rnd() * TAU,
+        sp: 0.4 + rnd() * 1.7
+      });
+    }
+    if (!S.shoot) S.shoot = { next: 8000 + rnd() * 4000, active: null };
+  }
+  function drawStars(ctx, t) {
+    if (!S.stars) return;
+    var W = S.W, H = S.H, i, s, tw, fade, x, y, r;
+    for (i = 0; i < S.stars.length; i++) {
+      s = S.stars[i];
+      tw = S.reduced ? 0.7 : (0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(t / 1000 * s.sp + s.ph), 2));
+      fade = 1 - clamp(s.y / 0.46, 0, 1);
+      fade *= fade;
+      if (fade < 0.02 || tw < 0.04) continue;
+      x = s.x * W; y = s.y * H; r = s.r * Math.max(0.85, S.u);
+      ctx.globalAlpha = tw * fade;
+      if (s.spark) {
+        ctx.fillStyle = "rgba(220, 206, 255, 0.45)";
+        ctx.beginPath(); ctx.arc(x, y, r * 3.4, 0, TAU); ctx.fill();
+        ctx.fillStyle = "#fff8ec";
+        ctx.beginPath();
+        ctx.moveTo(x, y - r * 3.3);
+        ctx.quadraticCurveTo(x, y, x + r * 1.15, y);
+        ctx.quadraticCurveTo(x, y, x, y + r * 3.3);
+        ctx.quadraticCurveTo(x, y, x - r * 1.15, y);
+        ctx.quadraticCurveTo(x, y, x, y - r * 3.3);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = "#fff4dc";
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      }
+    }
+    if (!S.reduced && !S.low && S.shoot) {
+      if (!S.shoot.active && t > S.shoot.next) {
+        S.shoot.active = { t0: t, x: 0.04 + Math.random() * 0.25, y: 0.02 + Math.random() * 0.12, life: 880 };
+        S.shoot.next = t + 8000 + Math.random() * 4000;
+      }
+      if (S.shoot.active) {
+        var a = S.shoot.active, u = (t - a.t0) / a.life;
+        if (u >= 1) S.shoot.active = null;
+        else {
+          var xh = (a.x + u * 0.55) * W, yh = (a.y + u * 0.16) * H;
+          ctx.globalAlpha = Math.sin(u * Math.PI) * 0.85;
+          ctx.strokeStyle = "#fff6e2";
+          ctx.lineWidth = 2;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(xh - 48, yh - 14);
+          ctx.lineTo(xh, yh);
+          ctx.stroke();
+          ctx.fillStyle = "#fff";
+          ctx.beginPath(); ctx.arc(xh, yh, 2.2, 0, TAU); ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+  function keyArtUrls() {
+    var spec = S.opts.backgroundSrc;
+    if (!spec || typeof spec !== "object" || !spec.portrait) return null;
+    var wide = S.W >= S.H;
+    var still = wide ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape);
+    if (!still) return null;
+    return { still: still, video: String(still).replace(/\.jpe?g(\?.*)?$/i, ".mp4") };
+  }
+  function armVideoAttrs(vid) {
+    vid.muted = true;
+    vid.defaultMuted = true;
+    vid.loop = true;
+    vid.autoplay = true;
+    vid.playsInline = true;
+    vid.preload = "auto";
+    vid.setAttribute("muted", "");
+    vid.setAttribute("loop", "");
+    vid.setAttribute("autoplay", "");
+    vid.setAttribute("playsinline", "");
+    vid.setAttribute("webkit-playsinline", "");
+    vid.setAttribute("preload", "auto");
+  }
+  function stopKeyVideo() {
+    var v = S.bgEls && S.bgEls.vid;
+    S.videoOn = false;
+    S.videoArmed = false;
+    if (!v) return;
+    v.onerror = null;
+    v.onplaying = null;
+    try { v.pause(); } catch (e) { /* ignore */ }
+    while (v.firstChild) v.removeChild(v.firstChild);
+    v.removeAttribute("src");
+    try { v.load(); } catch (e2) { /* ignore */ }
+    v.classList.remove("at-on");
+    if (S.bgEls.still) S.bgEls.still.classList.remove("at-off");
+  }
+  function placeKeyArtBox() {
+    if (!S.bgEls) return;
+    var still = S.bgEls.still;
+    var wide = S.W >= S.H;
+    var iw = still.naturalWidth || (wide ? 1280 : 720);
+    var ih = still.naturalHeight || (wide ? 720 : 1280);
+    if (!iw || !ih) return;
+    var cover = Math.max(S.W / iw, S.H / ih);
+    var dw = iw * cover, dh = ih * cover;
+    if (dh - S.H > dh * 0.16) { dw = iw * (S.H / ih); dh = S.H; }
+    var left = (S.W - dw) / 2, top = Math.min(0, S.H - dh);
+    [still, S.bgEls.vid].forEach(function (node) {
+      node.style.width = dw + "px";
+      node.style.height = dh + "px";
+      node.style.left = left + "px";
+      node.style.top = top + "px";
+    });
+  }
+  function breatheKeyArt() {
+    if (!S.bgEls || S.reduced || S.low) return;
+    var z = 1 + 0.016 * (0.5 + 0.5 * Math.sin(S.t / 7000));
+    var drift = Math.sin(S.t / 9000) * 7;
+    var transform = "translateX(" + drift.toFixed(1) + "px) scale(" + z.toFixed(4) + ")";
+    S.bgEls.still.style.transform = transform;
+    S.bgEls.vid.style.transform = transform;
+  }
+  function syncKeyArt() {
+    if (!S.bgEls) return;
+    var urls = keyArtUrls();
+    if (!urls) {
+      S.bgEls.wrap.hidden = true;
+      stopKeyVideo();
+      return;
+    }
+    S.bgEls.wrap.hidden = false;
+    if (S.bgEls.still.getAttribute("src") !== urls.still) {
+      S.bgEls.still.onload = function () { if (S) placeKeyArtBox(); };
+      S.bgEls.still.src = urls.still;
+      S.bgEls.bleed.src = urls.still;
+    }
+    if (!S.videoOn) S.bgEls.still.classList.remove("at-off");
+    placeKeyArtBox();
+    if (S.reduced || S.low) { stopKeyVideo(); return; }
+    if (S.videoSrc === urls.video && (S.videoOn || S.videoArmed)) return;
+    stopKeyVideo();
+    S.videoSrc = urls.video;
+    S.videoArmed = true;
+    var v = S.bgEls.vid;
+    armVideoAttrs(v);
+    v.poster = urls.still;
+    v.onerror = function () { if (S) stopKeyVideo(); };
+    v.onplaying = function () {
+      if (!S || !S.bgEls) return;
+      S.videoOn = true;
+      v.classList.add("at-on");
+      S.bgEls.still.classList.add("at-off");
+    };
+    var source = doc.createElement("source");
+    source.type = "video/mp4";
+    source.src = urls.video;
+    v.appendChild(source);
+    v.load();
+    var play = v.play();
+    if (play && play.catch) play.catch(function () { if (S) stopKeyVideo(); });
+  }
+
   /* ------------------------------------------------------------------ backdrop */
   function drawImageCover(ctx, img, t) {
     var W = S.W, H = S.H, iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
     if (!iw || !ih) return false;
-    var zoom = 1.04 + (S.reduced ? 0 : 0.025 * (0.5 + 0.5 * Math.sin(t / 7000)));
-    var sc = Math.max(W / iw, H / ih) * zoom, dw = iw * sc, dh = ih * sc;
-    var px = S.reduced ? 0 : Math.sin(t / 9000) * Math.max(0, dw - W) * 0.35;
-    ctx.drawImage(img, (W - dw) / 2 + px, (H - dh) * (S.horizon > 0.5 ? 0.8 : 0.5), dw, dh);
+    var zoom = 1.03 + (S.reduced ? 0 : 0.018 * (0.5 + 0.5 * Math.sin(t / 7000)));
+    var cover = Math.max(W / iw, H / ih);
+    var sc = cover * zoom;
+    var dw = iw * sc, dh = ih * sc;
+    // A tall crop would cut the dragon's head. Fit the height instead and
+    // let a soft cover fill the side gaps so the grass still runs edge to edge.
+    if (dh - H > dh * 0.16) {
+      sc = (H / ih) * zoom;
+      dw = iw * sc;
+      dh = ih * sc;
+    }
+    var drift = S.reduced ? 0 : Math.sin(t / 9000) * Math.min(14, Math.max(0, dw - W) * 0.18);
+    var x = (W - dw) / 2 + drift;
+    var y = Math.min(0, H - dh);
+    if (x > 1) {
+      var bleed = keyArtBleed(img);
+      if (bleed) ctx.drawImage(bleed, 0, 0, W, H);
+    }
+    ctx.drawImage(img, x, y, dw, dh);
     return true;
+  }
+  function keyArtBleed(img) {
+    var key = S.W + "x" + S.H + "@" + S.dpr + (img.src || "");
+    if (S.bgBleed && S.bgBleed.key === key) return S.bgBleed.canvas;
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    var cv = makeCanvas(Math.max(1, S.W * S.dpr), Math.max(1, S.H * S.dpr));
+    var g = cv.getContext("2d");
+    g.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
+    var sc = Math.max(S.W / iw, S.H / ih);
+    var dw = iw * sc, dh = ih * sc;
+    g.filter = "blur(16px)";
+    g.drawImage(img, (S.W - dw) / 2 - 24, Math.min(0, S.H - dh), dw + 48, dh);
+    g.filter = "none";
+    S.bgBleed = { key: key, canvas: cv };
+    return cv;
   }
   function drawBackdrop(ctx, t) {
     var M = S.mods;
@@ -1015,16 +790,19 @@
     var ctx = S.ctx, dpr = S.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
-    drawBackdrop(ctx, t);
+    var keyArt = S.root && S.root.classList.contains("at-keyart") && S.bgEls && !S.bgEls.wrap.hidden;
+    if (keyArt) {
+      ctx.clearRect(0, 0, S.W, S.H);
+      drawStars(ctx, t);
+    } else drawBackdrop(ctx, t);
     // world dip-cycle
     if (S.dip) renderDip(ctx, t);
-    if (S.rays) {
+    if (!keyArt && S.rays && !(S.bgImg && !S.bgImgFailed)) {
       var sw = S.reduced ? 0 : Math.sin(t / 5200) * 0.035, a = S.reduced ? 0.75 : 0.62 + 0.25 * Math.sin(t / 3100);
       ctx.save(); ctx.globalAlpha = a; ctx.translate(S.rays.__ox, S.rays.__oy); ctx.rotate(sw); ctx.translate(-S.rays.__ox, -S.rays.__oy);
       ctx.drawImage(S.rays, 0, 0, S.W, S.H); ctx.restore();
     }
     if (S.opts.particles) { drawLeaves(ctx, true); }
-    drawDragon(ctx, t);
     if (S.heroes.length) {
       scheduleFx(t);
       var order = S.heroes.slice().sort(function (a, b) { return a.y - b.y; });
@@ -1060,6 +838,7 @@
     S.t += dt;
     var tt0 = root.performance.now();
     stepParticles(dt / 1000);
+    breatheKeyArt();
     maybeCycleWorld(S.t);
     render(S.t, dt);
     // adaptive quality: drop to the cheap mode if the frame cost stays high
@@ -1136,7 +915,8 @@
     var parts = buildDOM(o, reduced);
     var ready; var readyP = new Promise(function (r) { ready = r; });
     S = {
-      opts: o, root: parts.root, canvas: parts.canvas, ctx: parts.canvas.getContext("2d", { alpha: false }), versionEl: parts.version,
+      opts: o, root: parts.root, canvas: parts.canvas, ctx: parts.canvas.getContext("2d", { alpha: true }), versionEl: parts.version,
+      bgEls: { wrap: parts.bg, bleed: parts.bleed, still: parts.still, vid: parts.vid },
       mods: { WorldBG: null, HeroAnim: null, AcornLook: null }, heroes: [], reduced: reduced, reducedStatic: reduced,
       low: o.effects === "low", world: (o.worlds && o.worlds[0]) || o.world, t: 0, goT: 0, last: 0, frames: 0, started: false, running: false,
       fx: { active: null, next: 0, idx: 0, n: 0 }, shownAt: root.performance.now(), hiding: null, dirty: true

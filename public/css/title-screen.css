@@ -316,3 +316,74 @@
 .at-root.at-reduced.at-out { transition: opacity 250ms linear; transform: none; }
 .at-root.at-reduced.at-out.at-wipe { transform: none; opacity: 0; }
 .at-root.at-reduced.at-out .at-flash { animation: none; }
+
+/* ---------------------------------------------------------------- illustrated key art */
+.at-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  z-index: 0;
+  background: #24140e;
+  pointer-events: none;
+}
+.at-canvas { z-index: 1; background: transparent; }
+.at-bg-bleed {
+  position: absolute;
+  inset: -8%;
+  width: 116%;
+  height: 116%;
+  object-fit: cover;
+  object-position: center bottom;
+  filter: blur(18px);
+  transform: scale(1.04);
+}
+.at-bg-still, .at-bg-vid {
+  position: absolute;
+  display: block;
+  max-width: none;
+  object-fit: cover;
+  object-position: center bottom;
+  transform-origin: center bottom;
+}
+.at-bg-vid { opacity: 0; }
+.at-bg-vid.at-on { opacity: 1; }
+.at-bg-still { opacity: 1; transition: opacity 280ms linear; }
+.at-bg-still.at-off { opacity: 0; }
+.at-root.at-keyart .at-ui { padding-top: 0; }
+.at-root.at-keyart .at-top {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 57%;
+  transform: translateY(-50%);
+  z-index: 2;
+}
+.at-root.at-keyart .at-glow {
+  top: 57%;
+  width: min(150vw, 860px);
+  height: min(46vw, 260px);
+  margin-left: calc(min(150vw, 860px) / -2);
+  background: radial-gradient(closest-side, rgba(16, 6, 12, 0.72), rgba(16, 6, 12, 0.28) 58%, rgba(16, 6, 12, 0) 78%);
+  transform: translateY(-48%);
+  opacity: 1;
+}
+.at-root.at-keyart.at-go .at-glow {
+  animation: at-fade-glow 800ms ease-out both;
+  transform: translateY(-48%);
+}
+.at-root.at-keyart .at-logo { width: min(78vw, 440px); }
+.at-root.at-keyart .at-emblem { width: clamp(32px, 5dvh, 48px); }
+.at-root.at-keyart .at-tag {
+  text-shadow: 0 2px 0 #2a120c, 0 0 14px rgba(8, 3, 6, 0.9);
+}
+@media (min-width: 900px) and (min-height: 600px) {
+  .at-root.at-keyart .at-top, .at-root.at-keyart .at-glow { top: 60%; }
+  .at-root.at-keyart .at-logo { width: min(40vw, 500px); }
+}
+@media (min-aspect-ratio: 2/1) {
+  .at-root.at-keyart .at-top, .at-root.at-keyart .at-glow { top: 66%; }
+  .at-root.at-keyart .at-emblem, .at-root.at-keyart .at-tag { display: none; }
+  .at-root.at-keyart .at-logo { width: min(34vw, 460px); }
+}
+.at-root.at-reduced.at-keyart .at-bg-still,
+.at-root.at-reduced.at-keyart .at-bg-vid { transform: none; }

@@ -62,6 +62,10 @@ const TYPES = {
   ".webmanifest": "application/manifest+json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".mp4": "video/mp4",
   ".json": "application/json; charset=utf-8",
   ".woff2": "font/woff2",
 };
@@ -128,7 +132,7 @@ async function serveStatic(req, res) {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy":
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-Eb5IkN+3hho+LPxtrtUiGJqcVv6Rxg02Lu5GGLb8KtM='; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'",
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-zZzBH/Sv6gUu+tmgUWBdBES5ucRStAPO3StcetSpNLQ='; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'; media-src 'self'",
   });
   createReadStream(file).pipe(res);
 }
