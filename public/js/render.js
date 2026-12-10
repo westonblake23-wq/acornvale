@@ -53,7 +53,7 @@ import { heroBody } from "./look.js";
 const FONT = "Fredoka, Inter, sans-serif";
 const LOOK_SCALE = 0.9;
 // In-world heroes only. Title, builder, monsters and NPCs keep their own sizes.
-const HERO_DRAW = 1.5;
+const HERO_DRAW = 2;
 const WORLD_HERO_SCALE = LOOK_SCALE * HERO_DRAW;
 
 const LOOK = {
@@ -784,13 +784,19 @@ function draw(ctx, snap, now, view, cam, dt) {
     bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
   }
   const space = { w: view.w, h: view.h, camX: shot.x, camY: shot.y - drop };
+  // Keep the name stack on screen when the hero stands on a high shelf.
+  const fitTag = (worldY, above = 0) => {
+    const screen = worldY - above - shot.y + drop;
+    return screen < 8 ? worldY + (8 - screen) : worldY;
+  };
   for (const hero of snap.others || []) {
     paintHero(ctx, hero, now, snap.effects, space);
-    plate(ctx, hero.x + 13, heroTagY(hero), hero.name, rankLabel(hero), false);
+    const tag = fitTag(heroTagY(hero), hero.bubble ? 24 : 0);
+    plate(ctx, hero.x + 13, tag, hero.name, rankLabel(hero), false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
       ctx.textAlign = "center";
-      const bubbleY = heroTagY(hero) - 22;
+      const bubbleY = tag - 22;
       roundRect(ctx, hero.x - 20, bubbleY, 70, 18, 8);
       ctx.fillStyle = "#fff";
       ctx.fill();
@@ -811,8 +817,20 @@ function draw(ctx, snap, now, view, cam, dt) {
     ctx.stroke();
     ctx.restore();
   }
-  plate(ctx, self.x + 13, heroTagY(self), self.name, rankLabel(self), false);
-  bar(ctx, self.x, heroTagY(self) + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
+  const selfTag = fitTag(heroTagY(self), self.bubble ? 24 : 0);
+  plate(ctx, self.x + 13, selfTag, self.name, rankLabel(self), false);
+  bar(ctx, self.x, selfTag + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
+  if (self.bubble) {
+    ctx.font = `700 11px ${FONT}`;
+    ctx.textAlign = "center";
+    const bubbleY = selfTag - 22;
+    roundRect(ctx, self.x - 20, bubbleY, 70, 18, 8);
+    ctx.fillStyle = "#fff";
+    ctx.fill();
+    ink(ctx, 2);
+    ctx.fillStyle = "#241824";
+    ctx.fillText(self.bubble.slice(0, 16), self.x + 15, bubbleY + 9);
+  }
   for (const hit of snap.bursts || []) burst(ctx, hit.x, hit.y, (hit.until - now) / 280);
   drawFloaters(ctx, snap.floaters || [], now);
   ctx.restore();
