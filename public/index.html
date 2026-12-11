@@ -81,6 +81,14 @@
     <section id="screen-game" class="screen hidden">
       <div id="stage-wrap">
         <canvas id="stage" width="400" height="480"></canvas>
+        <div id="place-bar" class="place-bar hidden">
+          <p id="place-label">Drag to a spot</p>
+          <div class="place-actions">
+            <button id="place-ok" class="primary slim" type="button">Place</button>
+            <button id="place-flip" class="ghost slim" type="button">Flip</button>
+            <button id="place-cancel" class="ghost slim" type="button">Cancel</button>
+          </div>
+        </div>
         <div id="world-retry" class="world-retry hidden" role="alert">
           <div class="world-retry-card">
             <p id="world-retry-text">This grove didn't finish loading.</p>

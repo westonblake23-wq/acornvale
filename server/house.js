@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { FURNITURE_BY_ID, MAX_INV, ZONE_BY_ID } from "./content.js";
+import { furnitureSpot } from "../public/js/house-place.js";
 import { HOUSE_LAYOUT } from "./maps.js";
 import { ensureBody } from "./sim.js";
 
@@ -110,51 +111,20 @@ export function buyFurniture(player, house, id) {
   return ok({ bought: { id, price: piece.price } });
 }
 
-function footprint(piece, x, y) {
-  return { x, y, w: piece.w, h: piece.h };
-}
-
-function inside(piece, x, y) {
-  const zone = piece.place === "wall" ? HOUSE_LAYOUT.wall : HOUSE_LAYOUT.floor;
-  return x >= zone.x0 && y >= zone.y0 && x + piece.w <= zone.x1 && y + piece.h <= zone.y1;
-}
-
-function overlaps(a, b) {
-  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-}
-
-function blocked(spot, placed, ignoreId) {
-  const reserved = [HOUSE_LAYOUT.door, HOUSE_LAYOUT.chest];
-  for (const box of reserved) {
-    if (overlaps(spot, box)) return true;
-  }
-  for (const piece of placed) {
-    if (piece.pieceId === ignoreId) continue;
-    const spec = FURNITURE_BY_ID.get(piece.id);
-    if (!spec) continue;
-    if (overlaps(spot, footprint(spec, piece.x, piece.y))) return true;
-  }
-  return false;
-}
-
-function snapPoint(x, y) {
-  const g = HOUSE_LAYOUT.grid;
-  const n = (value) => Math.round(Number(value) / g) * g;
-  return { x: n(x), y: n(y) };
+function specFor(id) {
+  return FURNITURE_BY_ID.get(id) || null;
 }
 
 export function placeFurniture(player, house, id, x, y, flip) {
   if (!isOwnHouse(player)) return fail("Only the owner can furnish this house.");
-  const piece = FURNITURE_BY_ID.get(id);
+  const piece = specFor(id);
   if (!piece) return fail("Unknown furniture.");
   if (!house.bag[id]) return fail("You haven't bought that yet.");
-  const spot = snapPoint(x, y);
-  const box = footprint(piece, spot.x, spot.y);
-  if (!inside(piece, box.x, box.y)) return fail(piece.place === "wall" ? "That has to sit on the wall." : "That has to sit on the floor.");
-  if (blocked(box, house.placed)) return fail("Something is already there.");
+  const spot = furnitureSpot(piece, x, y, house.placed, HOUSE_LAYOUT, { specFor });
+  if (!spot.ok) return fail(spot.error);
   house.bag[id] -= 1;
   if (house.bag[id] <= 0) delete house.bag[id];
-  const placed = { pieceId: uid(), id, x: box.x, y: box.y, flip: !!flip };
+  const placed = { pieceId: uid(), id, x: spot.x, y: spot.y, flip: !!flip };
   house.placed.push(placed);
   return ok({ placed: { id, x: placed.x, y: placed.y } });
 }
@@ -163,14 +133,12 @@ export function moveFurniture(player, house, pieceId, x, y, flip) {
   if (!isOwnHouse(player)) return fail("Only the owner can furnish this house.");
   const current = house.placed.find((piece) => piece.pieceId === pieceId);
   if (!current) return fail("That piece isn't in the room.");
-  const spec = FURNITURE_BY_ID.get(current.id);
+  const spec = specFor(current.id);
   if (!spec) return fail("Unknown furniture.");
-  const spot = snapPoint(x, y);
-  const box = footprint(spec, spot.x, spot.y);
-  if (!inside(spec, box.x, box.y)) return fail(spec.place === "wall" ? "That has to sit on the wall." : "That has to sit on the floor.");
-  if (blocked(box, house.placed, pieceId)) return fail("Something is already there.");
-  current.x = box.x;
-  current.y = box.y;
+  const spot = furnitureSpot(spec, x, y, house.placed, HOUSE_LAYOUT, { ignoreId: pieceId, specFor });
+  if (!spot.ok) return fail(spot.error);
+  current.x = spot.x;
+  current.y = spot.y;
   current.flip = !!flip;
   return ok({ placed: { id: current.id, x: current.x, y: current.y } });
 }

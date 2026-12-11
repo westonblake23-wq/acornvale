@@ -1,6 +1,7 @@
 import * as HeroAnim from "./hero-anim.js";
 import * as WorldBG from "./world-bg.js";
 import { drawFurniture } from "./furniture.js";
+import { paintPlacementGuide } from "./house-place.js";
 import { drawPlatformLayer } from "./platforms.js";
 
 export function stagePixelRatio() {
@@ -519,6 +520,7 @@ function drawScenery(ctx, zone, map, now, low, layout) {
   if (zone?.id === "house") {
     drawBareHouse(ctx, map, now);
     const catalog = new Map((layout?.catalog || []).map((item) => [item.id, item]));
+    drawHouseGuide(ctx, layout, catalog);
     for (const piece of layout?.placed || []) {
       const spec = catalog.get(piece.id);
       ctx.save();
@@ -533,7 +535,50 @@ function drawScenery(ctx, zone, map, now, low, layout) {
       });
       ctx.restore();
     }
+    drawHouseGhost(ctx, layout, catalog);
   }
+}
+
+const houseGuideCache = { key: "", canvas: null };
+
+function drawHouseGuide(ctx, layout, catalog) {
+  const decor = layout?.decor;
+  const plan = decor?.layout;
+  if (!decor?.editing || !plan || typeof document === "undefined") return;
+  const placed = layout.placed || [];
+  const key = `${decor.pieceId || ""}|${placed.map((piece) => `${piece.pieceId}:${piece.id}:${piece.x}:${piece.y}`).join(",")}`;
+  if (houseGuideCache.key !== key || !houseGuideCache.canvas) {
+    const canvas = document.createElement("canvas");
+    canvas.width = plan.w || 720;
+    canvas.height = plan.h || 560;
+    const guide = canvas.getContext("2d");
+    const piece = decor.pieceId ? catalog.get(decor.pieceId) : null;
+    paintPlacementGuide(guide, plan, piece, placed, { specFor: (id) => catalog.get(id) });
+    houseGuideCache.key = key;
+    houseGuideCache.canvas = canvas;
+  }
+  ctx.drawImage(houseGuideCache.canvas, 0, 0);
+}
+
+function drawHouseGhost(ctx, layout, catalog) {
+  const ghost = layout?.decor?.ghost;
+  const piece = layout?.decor?.pieceId ? catalog.get(layout.decor.pieceId) : null;
+  if (!ghost || !piece) return;
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  drawFurniture(ctx, {
+    id: piece.id,
+    x: ghost.x,
+    y: ghost.y,
+    w: piece.w,
+    h: piece.h,
+    flip: !!layout.decor.flip,
+  });
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = ghost.ok ? "#7dffb0" : "#ff6d6d";
+  ctx.lineWidth = 3;
+  ctx.strokeRect(ghost.x + 1.5, ghost.y + 1.5, piece.w - 3, piece.h - 3);
+  ctx.restore();
 }
 
 function drawSky(ctx, zone, view) {

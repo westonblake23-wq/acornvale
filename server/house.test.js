@@ -13,6 +13,7 @@ import {
   removeGuest,
   withdrawItem,
 } from "./house.js";
+import { furnitureSpot } from "../public/js/house-place.js";
 import { HOUSE_LAYOUT } from "./maps.js";
 import { choosePath, createPlayer, makeItem, travel } from "./sim.js";
 import { ITEM_BY_ID } from "./content.js";
@@ -113,4 +114,36 @@ test("furniture is bought into a bag, then placed without overlaps", () => {
   assert.equal(house.placed.length, 0);
   assert.equal(house.bag["tatami-rug"], 2);
   assert.equal(FURNITURE.length >= 12, true);
+});
+
+test("owned count drops only for a valid place and comes back on pickup", () => {
+  const owner = hero("Lakai");
+  enterHouse(owner, owner.nameKey, { isOwner: true });
+  const house = blankHouse();
+  owner.gold = 500;
+  assert.equal(buyFurniture(owner, house, "pine-plant").ok, true);
+  assert.equal(buyFurniture(owner, house, "pine-plant").ok, true);
+  assert.equal(house.bag["pine-plant"], 2);
+  const spec = FURNITURE_BY_ID.get("pine-plant");
+  const badSpot = furnitureSpot(spec, 0, 0, house.placed, HOUSE_LAYOUT, { specFor: (id) => FURNITURE_BY_ID.get(id) });
+  assert.equal(badSpot.ok, false);
+  assert.equal(placeFurniture(owner, house, "pine-plant", 0, 0, false).ok, false);
+  assert.equal(house.bag["pine-plant"], 2);
+  assert.equal(house.placed.length, 0);
+  const guest = hero("Pip");
+  enterHouse(guest, owner.nameKey, { isOwner: false, isGuest: true });
+  assert.equal(placeFurniture(guest, house, "pine-plant", 200, 360, false).ok, false);
+  assert.equal(house.bag["pine-plant"], 2);
+  const placed = placeFurniture(owner, house, "pine-plant", 200, 360, false);
+  assert.equal(placed.ok, true);
+  assert.equal(house.bag["pine-plant"], 1);
+  assert.equal(placeFurniture(owner, house, "hearth", 280, 360, false).error, "You haven't bought that yet.");
+  assert.equal(house.placed.length, 1);
+  assert.equal(pickupFurniture(owner, house, house.placed[0].pieceId).ok, true);
+  assert.equal(house.placed.length, 0);
+  assert.equal(house.bag["pine-plant"], 2);
+  const overlap = placeFurniture(owner, house, "pine-plant", placed.placed.x, placed.placed.y, false);
+  assert.equal(overlap.ok, true);
+  assert.equal(placeFurniture(owner, house, "pine-plant", placed.placed.x, placed.placed.y, false).ok, false);
+  assert.equal(house.bag["pine-plant"], 1);
 });

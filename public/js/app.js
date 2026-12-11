@@ -7,6 +7,7 @@ import { DEFAULT_LOOK, LOOK_OPTIONS, drawChibiLook, outfitsFor, randomLook, sani
 import { classLabel, devRows, filterDevRows } from "./dev-list.js";
 import { createStage, noteClassSwap, noteLevelUp, renderState, stagePixelRatio } from "./render.js";
 import * as WorldBG from "./world-bg.js";
+import { furnitureSpot } from "./house-place.js";
 import { stepBody } from "./physics.js";
 
 const TOKEN_KEY = "acornvale-token";
@@ -39,6 +40,9 @@ const S = {
   spawnFilters: { classId: "all", grade: "all", slot: "all" },
   houseEdit: false,
   placeId: null,
+  placeFlip: false,
+  placeGhost: null,
+  furnOwnedOnly: localStorage.getItem("acornFurnOwned") !== "all",
   body: null,
   auto: true,
   bursts: [],
@@ -1007,6 +1011,73 @@ function renderBag() {
   window.AcornUI?.onBagRender();
 }
 
+function ownHouse(me = S.me) {
+  return me?.zoneId === "house" && (!me.houseOwner || me.houseOwner === me.id);
+}
+
+function houseDecor(me) {
+  if (!S.houseEdit || !ownHouse(me)) return null;
+  return {
+    editing: true,
+    layout: S.catalog?.house || null,
+    pieceId: S.placeId || "",
+    flip: !!S.placeFlip,
+    ghost: S.placeGhost,
+  };
+}
+
+function furnitureById() {
+  return new Map((S.catalog?.furniture || []).map((item) => [item.id, item]));
+}
+
+function aimGhost(spec, x, y) {
+  const layout = S.catalog?.house;
+  if (!spec || !layout) return null;
+  const spot = furnitureSpot(spec, x, y, S.me?.house?.placed || [], layout, {
+    specFor: (id) => furnitureById().get(id),
+  });
+  return { x: spot.x, y: spot.y, ok: spot.ok, error: spot.error };
+}
+
+function selectFurniture(id) {
+  const spec = furnitureById().get(id);
+  const qty = S.me?.house?.bag?.[id] || 0;
+  if (!spec || qty < 1) {
+    const price = spec?.price;
+    toast(spec ? `Buy ${spec.name} in the furniture shop for ${fmt(price)} gleams.` : "That piece isn't in the shop.");
+    return;
+  }
+  S.placeId = id;
+  const layout = S.catalog?.house;
+  const zone = spec.place === "wall" ? layout?.wall : layout?.floor;
+  const seed = aimGhost(spec, zone ? (zone.x0 + zone.x1) / 2 : 0, zone ? (zone.y0 + zone.y1) / 2 : 0);
+  S.placeGhost = seed;
+  syncPlaceBar();
+  renderHouse();
+}
+
+function syncPlaceBar() {
+  const bar = $("place-bar");
+  if (!bar) return;
+  const show = !!(S.houseEdit && S.placeId && ownHouse());
+  bar.classList.toggle("hidden", !show);
+  const name = furnitureById().get(S.placeId)?.name || "Piece";
+  const label = $("place-label");
+  if (label) {
+    label.textContent = S.placeGhost?.ok ? `${name} fits here` : `${name} doesn't fit there`;
+  }
+  const ok = $("place-ok");
+  if (ok) ok.disabled = !S.placeGhost?.ok;
+}
+
+function worldFromStage(event) {
+  const rect = $("stage").getBoundingClientRect();
+  return {
+    x: ((event.clientX - rect.left) / rect.width) * (renderState.viewW || rect.width) + (renderState.camX || 0),
+    y: ((event.clientY - rect.top) / rect.height) * (renderState.viewH || rect.height) + (renderState.camY || 0) - (renderState.drop || 0),
+  };
+}
+
 function renderHouse() {
   const node = $("house-body");
   const me = S.me;
@@ -1019,7 +1090,15 @@ function renderHouse() {
     el("div", { class: "house-row" },
       el("button", { type: "button", class: "primary", text: "Enter my house", onclick: () => send({ t: "house", op: "enter" }) }),
       own && me.zoneId === "house"
-        ? el("button", { type: "button", class: S.houseEdit ? "primary" : "ghost", text: S.houseEdit ? "Done editing" : "Edit room", onclick: () => { S.houseEdit = !S.houseEdit; renderHouse(); } })
+        ? el("button", { type: "button", class: S.houseEdit ? "primary" : "ghost", text: S.houseEdit ? "Done editing" : "Edit room", onclick: () => {
+          S.houseEdit = !S.houseEdit;
+          if (!S.houseEdit) {
+            S.placeId = null;
+            S.placeGhost = null;
+          }
+          syncPlaceBar();
+          renderHouse();
+        } })
         : null,
     ),
     el("h3", { text: "Guests" }),
@@ -1057,19 +1136,7 @@ function renderHouse() {
         onclick: () => send({ t: "house", op: "buy", id: item.id }),
       }),
     )),
-    S.houseEdit ? el("h3", { text: "Place from your pile" }) : null,
-    S.houseEdit ? el("div", { class: "spawn-chiprow" },
-      ...Object.entries(house.bag || {}).filter(([, qty]) => qty > 0).map(([id, qty]) => {
-        const spec = byId.get(id);
-        return el("button", {
-          type: "button",
-          class: S.placeId === id ? "on" : "",
-          text: `${spec?.name || id} ×${qty}`,
-          onclick: () => { S.placeId = id; renderHouse(); },
-        });
-      }),
-    ) : null,
-    S.houseEdit ? el("p", { class: "fine", text: "Tap the floor or the wall to place the selected piece. It snaps to the grid." }) : null,
+    ...furniturePicker(house, byId),
     S.houseEdit ? el("h3", { text: "In the room" }) : null,
     ...(S.houseEdit ? (house.placed || []).map((piece) => el("article", { class: "card" },
       el("b", { text: byId.get(piece.id)?.name || piece.id }),
@@ -1080,6 +1147,7 @@ function renderHouse() {
       ),
     )) : []),
   ]);
+  syncPlaceBar();
   $("guest-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const name = $("guest-name")?.value || "";
@@ -1087,6 +1155,49 @@ function renderHouse() {
     send({ t: "house", op: "guest-add", name });
     $("guest-name").value = "";
   });
+}
+
+function furniturePicker(house, byId) {
+  if (!S.houseEdit) return [];
+  const rows = [...byId.values()].map((item) => ({ item, qty: house.bag?.[item.id] || 0 }));
+  rows.sort((a, b) => {
+    const owned = (row) => (row.qty > 0 ? 0 : 1);
+    if (owned(a) !== owned(b)) return owned(a) - owned(b);
+    if (b.qty !== a.qty) return b.qty - a.qty;
+    return a.item.name.localeCompare(b.item.name);
+  });
+  const shown = S.furnOwnedOnly ? rows.filter((row) => row.qty > 0) : rows;
+  const empty = !shown.length
+    ? el("p", { class: "fine", text: "Nothing to place yet. Buy a piece in the furniture shop, then pick it from this list." })
+    : null;
+  return [
+    el("h3", { text: "Place furniture" }),
+    el("label", { class: "furn-toggle" },
+      el("input", {
+        type: "checkbox",
+        checked: S.furnOwnedOnly ? "checked" : null,
+        onchange: (event) => {
+          S.furnOwnedOnly = event.target.checked;
+          localStorage.setItem("acornFurnOwned", S.furnOwnedOnly ? "owned" : "all");
+          renderHouse();
+        },
+      }),
+      "Owned only",
+    ),
+    empty,
+    ...shown.map(({ item, qty }) => el("button", {
+      type: "button",
+      class: `furn-pick${qty < 1 ? " locked" : ""}${S.placeId === item.id ? " on" : ""}`,
+      onclick: () => selectFurniture(item.id),
+    },
+      el("span", { class: "furn-name", text: item.name }),
+      el("span", { class: "furn-meta", text: item.place === "wall" ? "Wall" : "Floor" }),
+      el("span", { class: qty > 0 ? "furn-badge" : "furn-badge empty", text: qty > 0 ? `x${qty}` : "0" }),
+    )),
+    S.placeId
+      ? el("p", { class: "fine", text: "Drag on the floor or wall. Green fits, red does not. Place confirms it." })
+      : el("p", { class: "fine", text: "The floor and wall light up while you edit. Pick a piece you own." }),
+  ];
 }
 
 function renderStorage() {
@@ -1629,6 +1740,11 @@ function renderSpawnList() {
 
 function applyFull(player) {
   S.me = player;
+  if (S.placeId && !(player.house?.bag?.[S.placeId] > 0)) {
+    S.placeId = null;
+    S.placeGhost = null;
+  }
+  syncPlaceBar();
   warmBackdrop(player?.zoneId);
   syncDev(player);
   if (player?.zoneId) S.map = takeMap(player.zoneId);
@@ -2040,6 +2156,7 @@ function snapshot() {
     house: {
       placed: me?.house?.placed || [],
       catalog: S.catalog?.furniture || [],
+      decor: houseDecor(me),
     },
     self: me && job ? heroView(me, poseInfo(me.name, me.hp, me.classId), S.body) : null,
     mobs: mobs.map((mob) => {
@@ -2390,13 +2507,44 @@ $("world-retry-btn")?.addEventListener("click", () => {
 });
 createStage($("stage"), snapshot);
 $("btn-chest")?.addEventListener("click", () => activate("storage"));
+function trackPlacement(event) {
+  if (!S.houseEdit || !S.placeId || !ownHouse()) return;
+  const spec = furnitureById().get(S.placeId);
+  const point = worldFromStage(event);
+  S.placeGhost = aimGhost(spec, point.x, point.y);
+  syncPlaceBar();
+}
 $("stage")?.addEventListener("pointerdown", (event) => {
-  if (!S.houseEdit || !S.placeId || S.me?.zoneId !== "house") return;
-  if (S.me.houseOwner && S.me.houseOwner !== S.me.id) return;
-  const rect = $("stage").getBoundingClientRect();
-  const x = ((event.clientX - rect.left) / rect.width) * (renderState.viewW || rect.width) + (renderState.camX || 0);
-  const y = ((event.clientY - rect.top) / rect.height) * (renderState.viewH || rect.height) + (renderState.camY || 0) - (renderState.drop || 0);
-  send({ t: "house", op: "place", id: S.placeId, x, y, flip: false });
+  if (!S.houseEdit || !S.placeId || !ownHouse()) return;
+  trackPlacement(event);
+});
+$("stage")?.addEventListener("pointermove", (event) => {
+  if (!S.houseEdit || !S.placeId || !ownHouse()) return;
+  if (event.buttons === 0 && event.pointerType === "mouse") return;
+  trackPlacement(event);
+});
+$("place-ok")?.addEventListener("click", () => {
+  if (!S.placeId || !S.placeGhost?.ok) {
+    toast(S.placeGhost?.error || "That spot doesn't fit.");
+    return;
+  }
+  send({
+    t: "house",
+    op: "place",
+    id: S.placeId,
+    x: S.placeGhost.x,
+    y: S.placeGhost.y,
+    flip: !!S.placeFlip,
+  });
+});
+$("place-flip")?.addEventListener("click", () => {
+  S.placeFlip = !S.placeFlip;
+});
+$("place-cancel")?.addEventListener("click", () => {
+  S.placeId = null;
+  S.placeGhost = null;
+  syncPlaceBar();
+  renderHouse();
 });
 window.AcornFurnFX?.configure({ catalog: () => S.catalog?.furniture || [] });
 connect();
