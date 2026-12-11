@@ -15,6 +15,7 @@ import {
   grantXp,
   requestFriend,
   finishAnswer,
+  cancelRequest,
   removeFriend,
   friendTeleport,
   heldWeapon,
@@ -515,6 +516,35 @@ test("friends can be requested, accepted, and visited when the grove allows it",
   assert.equal(finishAnswer(briar, cedar, false).declined, true);
   assert.equal(briar.social.incoming.length, 0);
   assert.equal(cedar.social.outgoing.length, 0);
+});
+
+test("mutual requests accept, a sent request can be cancelled, and pending stops at 50", () => {
+  const ash = hero("warrior", "Ash");
+  const briar = hero("mage", "Briar");
+  assert.equal(requestFriend(ash, briar).requested, true);
+  const mutual = requestFriend(briar, ash);
+  assert.equal(mutual.accepted, true);
+  assert.equal(ash.social.outgoing.length, 0);
+  assert.equal(briar.social.incoming.length, 0);
+  assert.equal(ash.social.friends.some((row) => row.nameKey === "briar"), true);
+  assert.equal(requestFriend(ash, ash).ok, false);
+
+  const cedar = hero("archer", "Cedar");
+  assert.equal(requestFriend(cedar, ash).requested, true);
+  cedar.social.lastRequestAt = 0;
+  assert.match(requestFriend(cedar, ash).error, /already out/);
+  assert.equal(cancelRequest(cedar, ash).cancelled, true);
+  assert.equal(ash.social.incoming.length, 0);
+  assert.equal(cedar.social.outgoing.length, 0);
+  assert.equal(cancelRequest(cedar, ash).ok, false);
+
+  for (let i = 0; i < 50; i += 1) {
+    cedar.social.outgoing.push({ nameKey: `n${i}`, name: `N${i}`, at: 1 });
+  }
+  cedar.social.lastRequestAt = 0;
+  const pip = hero("thief", "Pip");
+  assert.equal(requestFriend(cedar, pip).ok, false);
+  assert.match(requestFriend(cedar, pip).error, /Too many requests/);
 });
 
 test("lower grade gear sells for its price and keeps the rest of the save", () => {

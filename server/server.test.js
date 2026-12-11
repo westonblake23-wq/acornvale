@@ -35,7 +35,7 @@ function connect(port, headers) {
               if (settled) return;
               settled = true;
               waiter = null;
-              rejectNext(new Error(`timeout; saw ${messages.map((m) => m.t).join(",")}`));
+              rejectNext(new Error(`timeout; saw ${messages.map((m) => `${m.t}${m.message ? ":" + m.message : ""}`).join(",")}`));
             }, timeout);
             const pump = () => {
               if (settled) return;
@@ -870,6 +870,76 @@ test("only player 1001 can reset a password, and the new secret replaces the old
   }
   assert.equal(after.sessions.some((row) => row.hash === createHash("sha256").update(pipToken).digest("hex")), false);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a friend request by player number survives a restart", async () => {
+  const dir = await tempDir();
+  const app = await start({ port: 0, dataDir: dir });
+  let pipNumber = 0;
+  try {
+    const lakai = await connect(app.port);
+    const pip = await connect(app.port);
+    lakai.send({ t: "register", name: "Lakai", password: "grove-123" });
+    const welcomed = await lakai.next((m) => m.t === "welcome" || m.t === "err");
+    if (welcomed.t === "err") throw new Error(`register ${welcomed.message}`);
+    lakai.send({ t: "class", id: "warrior" });
+    const lakaiClass = await lakai.next((m) => m.t === "err" || (m.t === "full" && m.player.classId === "warrior"));
+    if (lakaiClass.t === "err") throw new Error(`lakai class ${lakaiClass.message}`);
+    pip.send({ t: "register", name: "Pip", password: "orchard1" });
+    const named = await pip.next((m) => m.t === "welcome");
+    pipNumber = named.player.playerNumber;
+    pip.send({ t: "class", id: "thief" });
+    const pipClass = await pip.next((m) => m.t === "err" || (m.t === "full" && m.player.classId === "thief"));
+    if (pipClass.t === "err") throw new Error(`class ${pipClass.message}`);
+    lakai.send({ t: "friend-ask", name: `#${pipNumber}` });
+    const asked = await lakai.next((m) => m.t === "err" || (m.t === "full" && m.player.social?.outgoing?.length));
+    if (asked.t === "err") throw new Error(asked.message);
+    assert.equal(asked.player.social.outgoing[0].name, "Pip");
+    const note = await pip.next((m) => m.t === "notice" || m.t === "err");
+    if (note.t === "err") throw new Error(`pip ${note.message}`);
+    assert.match(note.message, /friend request/);
+    assert.equal(note.social.incoming[0].name, "Lakai");
+    lakai.send({ t: "friend-ask", name: "Pip" });
+    const duplicate = await lakai.next((m) => m.t === "err");
+    assert.match(duplicate.message, /already|Wait/);
+    lakai.send({ t: "friend-ask", name: "Lakai" });
+    const self = await lakai.next((m) => m.t === "err");
+    assert.match(self.message, /yourself/);
+    lakai.ws.close();
+    pip.ws.close();
+  } finally {
+    await app.close();
+  }
+
+  const restarted = await start({ port: 0, dataDir: dir });
+  try {
+    const pip = await connect(restarted.port);
+    pip.send({ t: "login", name: "Pip", password: "orchard1" });
+    const back = await pip.next((m) => m.t === "welcome");
+    assert.equal(back.player.social.incoming.some((row) => row.name === "Lakai"), true);
+    pip.send({ t: "friend-answer", name: "Lakai", accept: true });
+    const accepted = await pip.next((m) => m.t === "full" && m.player.social.friends.length);
+    assert.equal(accepted.player.social.friends[0].name, "Lakai");
+    assert.equal(accepted.player.social.incoming.length, 0);
+    pip.ws.close();
+  } finally {
+    await restarted.close();
+  }
+
+  const again = await start({ port: 0, dataDir: dir });
+  try {
+    const lakai = await connect(again.port);
+    lakai.send({ t: "login", name: "Lakai", password: "grove-123" });
+    const back = await lakai.next((m) => m.t === "welcome");
+    assert.equal(back.player.social.friends.some((row) => row.name === "Pip"), true);
+    lakai.send({ t: "friend-remove", name: `#${pipNumber}` });
+    const removed = await lakai.next((m) => m.t === "full");
+    assert.equal(removed.player.social.friends.length, 0);
+    lakai.ws.close();
+  } finally {
+    await again.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

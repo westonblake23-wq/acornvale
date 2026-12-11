@@ -43,6 +43,7 @@ const S = {
   placeFlip: false,
   placeGhost: null,
   furnOwnedOnly: localStorage.getItem("acornFurnOwned") !== "all",
+  confirmFriend: "",
   body: null,
   auto: true,
   bursts: [],
@@ -560,7 +561,9 @@ function updateDots() {
   $("dot-skills").classList.toggle("hidden", !(S.me?.skillPoints > 0));
   $("dot-town").classList.toggle("hidden", S.unread <= 0);
   $("dot-town").textContent = S.unread > 0 ? String(Math.min(9, S.unread)) : "";
-  $("dot-friends")?.classList.toggle("hidden", !S.friendPing);
+  const incoming = S.me?.social?.incoming?.length || 0;
+  $("dot-friends")?.classList.toggle("hidden", incoming < 1);
+  if ($("dot-friends")) $("dot-friends").textContent = incoming > 0 ? String(Math.min(9, incoming)) : "";
   const alert = ["dot-hero", "dot-skills", "dot-town", "dot-friends"].some((id) => {
     const dot = $(id);
     return dot && !dot.classList.contains("hidden");
@@ -1281,37 +1284,75 @@ function renderWorld() {
   ]);
 }
 
+function friendLabel(row) {
+  return row?.playerNumber ? `${row.name} · #${row.playerNumber}` : (row?.name || "Hero");
+}
+
 function renderFriends() {
   const root = $("friend-list");
   if (!root || !$("panel-friends")?.classList.contains("active")) return;
-  const social = S.me?.social || { incoming: [], friends: [] };
-  const incoming = (social.incoming || []).map((ask) => el("article", { class: "card friend-card" },
-    el("div", { class: "card-top" },
-      el("b", { text: ask.playerNumber ? `${ask.name} · #${ask.playerNumber}` : ask.name }),
-      el("span", { text: "Request" }),
-    ),
-    el("div", { class: "row-actions" },
-      el("button", { type: "button", class: "primary slim", text: "Accept", onclick: () => send({ t: "friend-answer", name: ask.name, accept: true }) }),
-      el("button", { type: "button", class: "ghost slim", text: "Decline", onclick: () => send({ t: "friend-answer", name: ask.name, accept: false }) }),
-    ),
-  ));
-  const friends = (social.friends || []).map((friend) => el("article", { class: "card friend-card" },
-    el("div", { class: "card-top" },
-      el("b", { text: friend.playerNumber ? `${friend.name} · #${friend.playerNumber}` : friend.name }),
-      el("span", { text: friend.online ? "Online" : "Offline" }),
-    ),
-    el("div", { text: `Lv ${friend.level} · ${friend.className || "Hero"} ${friend.classLevel}` }),
-    el("div", { class: "fine", text: friend.zoneName || "Away" }),
-    el("div", { class: "row-actions" },
-      friend.online
-        ? el("button", { type: "button", class: "primary slim", text: "Teleport", onclick: () => send({ t: "friend-warp", name: friend.name }) })
-        : null,
-      el("button", { type: "button", class: "ghost slim", text: "Remove", onclick: () => send({ t: "friend-remove", name: friend.name }) }),
-    ),
-  ));
-  fill(root, incoming.length || friends.length
-    ? [...incoming, ...friends]
-    : [el("p", { class: "fine", text: "No friends yet. Add a hero by name." })]);
+  const social = S.me?.social || { incoming: [], outgoing: [], friends: [] };
+  const incoming = social.incoming || [];
+  const outgoing = social.outgoing || [];
+  const friends = social.friends || [];
+  const blocks = [
+    el("h3", { text: "Incoming" }),
+    ...incoming.map((ask) => el("article", { class: "card friend-card" },
+      el("div", { class: "card-top" },
+        el("b", { text: friendLabel(ask) }),
+        el("span", { text: "Request" }),
+      ),
+      el("div", { class: "row-actions" },
+        el("button", { type: "button", class: "primary slim", text: "Accept", onclick: () => send({ t: "friend-answer", name: ask.name, accept: true }) }),
+        el("button", { type: "button", class: "ghost slim", text: "Decline", onclick: () => send({ t: "friend-answer", name: ask.name, accept: false }) }),
+      ),
+    )),
+    incoming.length ? null : el("p", { class: "fine", text: "No requests waiting." }),
+    el("h3", { text: "Outgoing" }),
+    ...outgoing.map((ask) => el("article", { class: "card friend-card" },
+      el("div", { class: "card-top" },
+        el("b", { text: friendLabel(ask) }),
+        el("span", { text: "Waiting" }),
+      ),
+      el("div", { class: "row-actions" },
+        el("button", { type: "button", class: "ghost slim", text: "Cancel", onclick: () => send({ t: "friend-cancel", name: ask.name }) }),
+      ),
+    )),
+    outgoing.length ? null : el("p", { class: "fine", text: "No requests sent." }),
+    el("h3", { text: "Friends" }),
+    ...friends.map((friend) => {
+      const confirming = S.confirmFriend === friend.nameKey;
+      return el("article", { class: "card friend-card" },
+        el("div", { class: "card-top" },
+          el("b", { text: friendLabel(friend) }),
+          el("span", { text: friend.online ? "Online" : "Offline" }),
+        ),
+        el("div", { text: `Lv ${friend.level}` }),
+        el("div", { class: "fine", text: friend.online ? (friend.zoneName || "Online") : "Offline" }),
+        el("div", { class: "row-actions" },
+          friend.online
+            ? el("button", { type: "button", class: "primary slim", text: "Teleport", onclick: () => send({ t: "friend-warp", name: friend.name }) })
+            : null,
+          el("button", {
+            type: "button",
+            class: "ghost slim",
+            text: confirming ? "Confirm remove" : "Remove",
+            onclick: () => {
+              if (!confirming) {
+                S.confirmFriend = friend.nameKey;
+                renderFriends();
+                return;
+              }
+              S.confirmFriend = "";
+              send({ t: "friend-remove", name: friend.name });
+            },
+          }),
+        ),
+      );
+    }),
+    friends.length ? null : el("p", { class: "fine", text: "No friends yet. Add a hero by name or player number." }),
+  ];
+  fill(root, blocks);
 }
 
 function renderBoard(board) {
@@ -1798,6 +1839,7 @@ function applyTick(msg) {
   if (msg.social) {
     S.me.social = msg.social;
     renderFriends();
+    updateDots();
   }
   S.online = msg.online || 1;
   S.auto = self.auto !== false;

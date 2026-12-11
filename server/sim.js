@@ -1121,10 +1121,11 @@ export function retrain(player) {
 }
 
 const FRIEND_CAP = 100;
+const PENDING_CAP = 50;
 const REQUEST_GAP_MS = 8000;
 const TELEPORT_COOLDOWN_MS = 30000;
 
-function socialList(rows) {
+function socialList(rows, cap = FRIEND_CAP) {
   if (!Array.isArray(rows)) return [];
   const seen = new Set();
   const out = [];
@@ -1137,7 +1138,7 @@ function socialList(rows) {
       at: Math.max(0, Math.floor(row.at || row.since || 0)),
       since: Math.max(0, Math.floor(row.since || row.at || 0)),
     });
-    if (out.length >= FRIEND_CAP) break;
+    if (out.length >= cap) break;
   }
   return out;
 }
@@ -1145,9 +1146,9 @@ function socialList(rows) {
 function ensureSocial(player) {
   const social = player.social && typeof player.social === "object" ? player.social : {};
   player.social = {
-    friends: socialList(social.friends),
-    incoming: socialList(social.incoming),
-    outgoing: socialList(social.outgoing),
+    friends: socialList(social.friends, FRIEND_CAP),
+    incoming: socialList(social.incoming, PENDING_CAP),
+    outgoing: socialList(social.outgoing, PENDING_CAP),
     lastRequestAt: Math.max(0, Math.floor(social.lastRequestAt || 0)),
     teleportAt: Math.max(0, Math.floor(social.teleportAt || 0)),
   };
@@ -1189,8 +1190,8 @@ export function requestFriend(player, target) {
   if (now - player.social.lastRequestAt < REQUEST_GAP_MS) return fail("Wait a moment before another request.");
   if (player.social.outgoing.some((row) => row.nameKey === target.nameKey)) return fail("That request is already out.");
   if (player.social.friends.length >= FRIEND_CAP) return fail("Your friend list is full.");
-  if (player.social.outgoing.length >= FRIEND_CAP) return fail("Too many requests are waiting.");
-  if (target.social.friends.length >= FRIEND_CAP || target.social.incoming.length >= FRIEND_CAP) {
+  if (player.social.outgoing.length >= PENDING_CAP) return fail("Too many requests are waiting.");
+  if (target.social.friends.length >= FRIEND_CAP || target.social.incoming.length >= PENDING_CAP) {
     return fail("Their friend list is full.");
   }
   player.social.lastRequestAt = now;
@@ -1213,6 +1214,16 @@ export function finishAnswer(player, target, accept) {
   }
   linkFriends(player, target);
   return ok({ accepted: true, name: target.name, nameKey: target.nameKey });
+}
+
+export function cancelRequest(player, target) {
+  ensureSocial(player);
+  if (!target?.nameKey) return fail("No hero by that name.");
+  ensureSocial(target);
+  if (!player.social.outgoing.some((row) => row.nameKey === target.nameKey)) return fail("That request isn't out.");
+  player.social.outgoing = dropLink(player.social.outgoing, target.nameKey);
+  target.social.incoming = dropLink(target.social.incoming, player.nameKey);
+  return ok({ cancelled: true, name: target.name, nameKey: target.nameKey });
 }
 
 export function removeFriend(player, target) {
@@ -1272,7 +1283,11 @@ export function socialView(player, presence = null) {
       nameKey: entry.nameKey,
       playerNumber: typeof presence?.number === "function" ? presence.number(entry.nameKey) : null,
     })),
-    outgoing: player.social.outgoing.map((entry) => entry.name),
+    outgoing: player.social.outgoing.map((entry) => ({
+      name: entry.name,
+      nameKey: entry.nameKey,
+      playerNumber: typeof presence?.number === "function" ? presence.number(entry.nameKey) : null,
+    })),
     friends: player.social.friends.map(rowFor),
   };
 }

@@ -37,6 +37,7 @@ import {
   socialView,
   requestFriend,
   finishAnswer,
+  cancelRequest,
   removeFriend,
   friendTeleport,
 } from "./sim.js";
@@ -519,33 +520,47 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     for (const socket of sockets.values()) send(socket, { t: "chat", msg: message });
   }
 
+  function findHero(raw) {
+    const text = raw == null ? "" : String(raw).trim();
+    if (!text) return { error: "Use a name or a player number." };
+    if (/^#?\d+$/.test(text)) {
+      const found = store.findByNumber(text.replace(/^#/, ""));
+      const player = found ? store.get(found.usernameKey) : null;
+      if (!player) return { error: "No hero with that player number." };
+      return { player };
+    }
+    const name = cleanName(text);
+    if (!name) return { error: "Use a name or a player number." };
+    const player = store.get(name.toLowerCase());
+    if (!player) return { error: "No hero by that name." };
+    return { player };
+  }
+
   function onFriend(ws, msg) {
     const player = must(ws);
     if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
     if (!player.classId) return send(ws, { t: "err", message: "Pick a path first." });
-    const name = cleanName(msg.name || "");
-    if (!name) return send(ws, { t: "err", message: "Use a character name." });
-    const target = store.get(name.toLowerCase());
+    const found = findHero(msg.query ?? msg.name ?? msg.number);
+    if (found.error) return send(ws, { t: "err", message: found.error });
+    const target = found.player;
     let result;
-    if (msg.t === "friend-ask") {
-      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
-      result = requestFriend(player, target);
-    } else if (msg.t === "friend-answer") {
-      if (!target) return send(ws, { t: "err", message: "That hero is gone." });
-      result = finishAnswer(player, target, msg.accept !== false);
-    } else if (msg.t === "friend-remove") {
-      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
-      result = removeFriend(player, target);
-    } else {
-      if (!target) return send(ws, { t: "err", message: "No hero by that name." });
-      result = friendTeleport(player, target, sockets.has(target.nameKey));
-    }
+    if (msg.t === "friend-ask") result = requestFriend(player, target);
+    else if (msg.t === "friend-answer") result = finishAnswer(player, target, msg.accept !== false);
+    else if (msg.t === "friend-cancel") result = cancelRequest(player, target);
+    else if (msg.t === "friend-remove") result = removeFriend(player, target);
+    else result = friendTeleport(player, target, sockets.has(target.nameKey));
     if (!result.ok) return send(ws, { t: "err", message: result.error });
     player._dirty = true;
     if (target && target !== player) target._dirty = true;
     send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });
-    if (result.requested) notify(target.nameKey, `${player.name} sent a friend request.`);
-    if (result.accepted) notify(target.nameKey, `${player.name} accepted your friend request.`);
+    if (target && target !== player) {
+      const note = result.requested
+        ? `${player.name} sent a friend request.`
+        : result.accepted
+          ? `${player.name} accepted your friend request.`
+          : "";
+      notify(target.nameKey, note);
+    }
     if (result.zoneName) send(ws, { t: "fx", kind: "warp", zoneName: result.zoneName });
     store.markDirty();
     void store.flush();
@@ -714,7 +729,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "dev-ban" || msg.t === "dev-unban" || msg.t === "dev-bans" || msg.t === "dev-lookup" || msg.t === "dev-spawn" || msg.t === "dev-resetpw") {
       return onDev(ws, msg);
     }
-    if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-remove" || msg.t === "friend-warp") {
+    if (msg.t === "friend-ask" || msg.t === "friend-answer" || msg.t === "friend-cancel" || msg.t === "friend-remove" || msg.t === "friend-warp") {
       return onFriend(ws, msg);
     }
     if (msg.t === "stat") return act(ws, (player) => allocate(player, msg.stat, Number(msg.n)));
