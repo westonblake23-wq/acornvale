@@ -127,7 +127,11 @@ async function serveStatic(req, res) {
     return;
   }
   const ext = path.extname(file);
-  const cache = ext === ".html" || ext === ".js" || ext === ".css" ? "no-cache" : "public, max-age=86400";
+  const urlPath = (req.url || "/").split("?")[0];
+  // Hero packs change in place. A day-long cache kept yesterday's manifest and atlas
+  // after hero-anim.js (no-cache) had already moved on, so the new walk never appeared.
+  const revalidate = ext === ".html" || ext === ".js" || ext === ".css" || urlPath.startsWith("/heroes/");
+  const cache = revalidate ? "no-cache" : "public, max-age=86400";
   res.writeHead(200, {
     "Content-Type": TYPES[ext] || "application/octet-stream",
     "Cache-Control": cache,
