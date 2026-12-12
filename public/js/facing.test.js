@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { walkFacing } from "./render.js";
 import { createPlayer } from "../../server/sim.js";
-import { resetWorlds, stepZones } from "../../server/world.js";
+import { resetWorlds, stepZones, testingSetMobs } from "../../server/world.js";
 
 test("a hero faces the way it walks even when the server facing is stale", () => {
   const hero = { id: "stale-walker", facing: 1, vx: 188, onGround: true, onLadder: false };
@@ -60,5 +60,60 @@ test("the server faces a walking hero the way it moves in the Guild Hall", () =>
   step({}, 4);
   assert.equal(player.body.facing, -1, "standing still keeps facing left");
   step({ right: true }, 12);
+  assert.equal(player.body.facing, 1, "walking right faces right");
+});
+
+test("the client turns a hero from its position change even when the server vx and facing are stale", () => {
+  const hero = { id: "drift", facing: 1, vx: 0, x: 400, onGround: true, onLadder: false };
+  let t = 1000;
+  assert.equal(walkFacing(hero, "idle", t), 1);
+  for (let i = 0; i < 6; i += 1) { t += 16; hero.x -= 3; walkFacing(hero, "idle", t); }
+  assert.equal(walkFacing(hero, "idle", (t += 16)), -1, "moving left on screen faces left");
+  for (let i = 0; i < 6; i += 1) { t += 16; walkFacing(hero, "idle", t); }
+  assert.equal(walkFacing(hero, "idle", t + 16), -1, "standing still holds it");
+  for (let i = 0; i < 6; i += 1) { t += 16; hero.x += 3; walkFacing(hero, "idle", t); }
+  assert.equal(walkFacing(hero, "idle", (t += 16)), 1, "moving right faces right");
+  hero.x += 300; // a warp is not a walk
+  assert.equal(walkFacing(hero, "idle", (t += 16)), 1);
+});
+
+test("a swing made in another zone never freezes the facing in the Guild Hall", () => {
+  resetWorlds();
+  const player = createPlayer("lockface" + Math.floor(Math.random() * 10000), "Lockface");
+  player.classId = "warrior";
+  player.zoneId = "clover";
+  player.autoHunt = true;
+  player.body = null;
+  const mob = {
+    id: "dummy", name: "Dummy", kind: "puffhopper", role: "walk", elite: false, hp: 1e9, maxHp: 1e9, atk: 0, def: 0, xp: 1, gold: 1,
+    interval: 99999, alive: true, respawn: 0, homeX: 0, homeFeet: 0, cool: 99999, hop: 99999, x: 0, y: 0, w: 32, h: 34,
+    vx: 0, vy: 0, facing: 1, onGround: true, onLadder: false, dropUntil: 0, phase: 0,
+  };
+  const clover = new Map([["clover", [player]]]);
+  stepZones(clover, 32, () => {});
+  Object.assign(player.body, { x: 90, y: 400, vx: 0, vy: 0, facing: 1, onGround: true });
+  Object.assign(mob, { x: 150, y: 400, homeX: 150, homeFeet: 434 });
+  player.cool = { swing: 0, skill: 0 };
+  testingSetMobs("clover", [mob]);
+  let swung = 0;
+  for (let i = 0; i < 160; i += 1) {
+    player.input = {};
+    Object.assign(player.body, { x: 90, y: 400, vx: 0, vy: 0, onGround: true });   // keep it in reach so it swings to the very end
+    stepZones(clover, 32, (who, event) => { if (event.type === "hit" && event.who === "foe") swung += 1; });
+  }
+  assert.ok(swung > 0, "the hero swung in clover");
+  // Walk into the Guild Hall, whose world clock is far behind clover's.
+  player.zoneId = "guild";
+  player.body = null;
+  const guild = new Map([["guild", [player]]]);
+  const step = (input, n) => {
+    for (let i = 0; i < n; i += 1) { player.input = { ...input }; stepZones(guild, 32, () => {}); }
+  };
+  step({ right: true }, 8);
+  assert.equal(player.body.facing, 1);
+  step({ left: true }, 8);
+  assert.ok(player.body.vx < 0);
+  assert.equal(player.body.facing, -1, "walking left in the guild faces left");
+  step({ right: true }, 8);
   assert.equal(player.body.facing, 1, "walking right faces right");
 });

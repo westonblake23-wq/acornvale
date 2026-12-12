@@ -181,21 +181,30 @@ function applyWeaponMetrics(animHero) {
   animHero.bodyMetrics = { ...existing, tip };
 }
 
-// Facing fix: the live server can leave "facing" stale (it stays at the last value while the hero
-// walks the other way), so the painted hero never turns. While a hero walks on the ground, face the
-// way it moves. If the server's facing disagreed with the movement, keep that movement facing while
-// idle, attacking, jumping or climbing; otherwise trust the server (attack aim, etc.).
+// Facing fix: the server's facing (and pose) can be stale while a hero walks the other way, so the painted hero
+// never turned. While a hero walks on the ground, face the way it moves: the server's vx when it is moving, or
+// the hero's actual position change between frames (a stale vx / pose must not matter). If the server facing
+// disagreed with the movement, keep the movement facing while idle, attacking, jumping or climbing; otherwise
+// trust the server (attack aim, etc.).
 const facingMemo = new Map();
-export function walkFacing(hero, pose) {
+export function walkFacing(hero, pose, now = performance.now()) {
   const server = hero.facing < 0 ? -1 : 1;
   const key = hero.id || hero.name || "hero";
-  const memo = facingMemo.get(key) || { face: server, stale: false, seen: 0 };
-  memo.seen = Date.now();
-  const moving = Math.abs(hero.vx || 0) > 8;
+  const memo = facingMemo.get(key) || { face: server, stale: false, seen: 0, x: hero.x, t: now };
+  const dt = now - memo.t;
+  let drift = 0;
+  if (Number.isFinite(hero.x) && Number.isFinite(memo.x) && dt > 4 && dt < 400) {
+    const dx = hero.x - memo.x;
+    if (Math.abs(dx) < 120 && Math.abs(dx / dt) * 1000 > 60) drift = dx < 0 ? -1 : 1;
+  }
+  memo.x = hero.x;
+  memo.t = now;
+  memo.seen = now;
+  const vx = hero.vx || 0;
+  const dir = Math.abs(vx) > 8 ? (vx < 0 ? -1 : 1) : drift;
   const grounded = hero.onGround !== false && !hero.onLadder;
   const busy = pose === "attack" || pose === "skill" || pose === "down";
-  if (moving && grounded && !busy) {
-    const dir = hero.vx < 0 ? -1 : 1;
+  if (dir && grounded && !busy) {
     memo.face = dir;
     memo.stale = server !== dir;
   } else if (!memo.stale) {
@@ -203,8 +212,7 @@ export function walkFacing(hero, pose) {
   }
   facingMemo.set(key, memo);
   if (facingMemo.size > 200) {
-    const cutoff = Date.now() - 60000;
-    for (const [k, v] of facingMemo) if (v.seen < cutoff) facingMemo.delete(k);
+    for (const [k, v] of facingMemo) if (now - v.seen > 60000) facingMemo.delete(k);
   }
   return memo.face;
 }
@@ -228,7 +236,7 @@ function paintHero(ctx, hero, now, effects, space, zoneId) {
   const animHero = {
     x: feetX,
     feetY,
-    facing: walkFacing(hero, pose),
+    facing: walkFacing(hero, pose, now),
     class: animClass,
     frameBody: framed,
     vx: hero.vx || 0,

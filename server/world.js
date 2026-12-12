@@ -733,8 +733,11 @@ function stepWorld(world, players, dt, emit) {
       input.up = manual.up || input.up;
     }
     stepBody(player.body, map, dt, input);
+    // A swing holds its facing for 240 ms of THIS world's clock. world.time is per zone, so a lock made in
+    // another zone (or an older world) must never apply here: on a long-running server it outlasted the swing
+    // by hours and froze the facing, so heroes never turned around.
     const locked = swingFace.get(player);
-    if (locked && world.time < locked.until) player.body.facing = locked.facing;
+    if (locked && locked.world === world && world.time >= locked.at && world.time < locked.until) player.body.facing = locked.facing;
     // Walking on the ground faces the way the hero moves. stepBody already does this; this keeps
     // facing in step with movement if anything left it stale, and leaves a swing's facing lock alone.
     else if (player.body.onGround && !player.body.onLadder && Math.abs(player.body.vx) > 8) {
@@ -757,7 +760,7 @@ function stepWorld(world, players, dt, emit) {
         if (player.autoHunt !== false && manual.skillSlot == null && manual.skill !== true) aimAt(player.body, world.mobs, shape);
         player.cool.slots ||= {};
         player.cool.slots[flourish.id] = skill.cd;
-        swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
+        swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + 240 });
         markSwing(player, skill.name, flourish.id);
         for (const hit of skill.hits) swing(player, world.mobs, shape, hit, Math.random, emit, skill.name);
       }
@@ -765,7 +768,7 @@ function stepWorld(world, players, dt, emit) {
       const shape = attackShape(player.classId, false);
       if (player.autoHunt !== false && !manual.attack) aimAt(player.body, world.mobs, shape);
       player.cool.swing = player.classId === "thief" ? Math.max(220, derived.interval * 0.72) : derived.interval;
-      swingFace.set(player, { facing: player.body.facing, until: world.time + 240 });
+      swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + 240 });
       markSwing(player, null);
       const specs = player.classId === "thief" ? [{ mult: 0.62 }, { mult: 0.62 }] : [{ mult: 1 }];
       for (const spec of specs) swing(player, world.mobs, shape, spec, Math.random, emit, null);
