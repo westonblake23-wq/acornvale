@@ -141,21 +141,6 @@ h3 { margin: 12px 0 8px; font-size: 15px; }
   position: absolute; left: 42%; bottom: 18px; width: 84px; height: 112px;
   animation: bob 1.6s ease-in-out infinite;
 }
-.head {
-  position: absolute; left: 8px; top: 6px; width: 28px; height: 28px; border-radius: 50%;
-  background: #ffe1c4; border: 3px solid #1d2733;
-}
-.ear { position: absolute; top: -6px; width: 10px; height: 18px; background: #7dcc6a; border: 3px solid #1d2733; border-radius: 8px; }
-.ear.left { left: 6px; }
-.ear.right { right: 6px; }
-.tunic {
-  position: absolute; left: 8px; top: 36px; width: 28px; height: 26px; border-radius: 8px;
-  background: #e25b45; border: 3px solid #1d2733;
-}
-.blade {
-  position: absolute; right: -6px; top: 8px; width: 8px; height: 34px; border-radius: 4px;
-  background: #e7eef6; border: 2px solid #1d2733; transform: rotate(18deg);
-}
 .puff {
   position: absolute; right: 54px; bottom: 30px; width: 34px; height: 26px; border-radius: 50%;
   background: #7dcc6a; border: 3px solid #1d2733;

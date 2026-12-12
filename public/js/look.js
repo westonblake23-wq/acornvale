@@ -1,7 +1,6 @@
-import { paintDoll } from "./hero-doll.js";
 import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from "./hero-frames.js";
 // Acornvale character look: data + renderer. Plain JS, no deps.
-// v5: layered illustrated paper doll (hero-doll.js). Same look fields as v3, plus optional uniform.
+// v5 look fields. The body is the painted atlas. A missing pack draws a loading shimmer, not a second character.
 // look = { body, skin, hair, hairStyle, eyes, eyeStyle, outfit, outfitColor, uniform }
   const OUTFITS_BY_BODY = { male: ['tunic', 'vest', 'cloak'], female: ['dress', 'robe', 'blouse'] };
   const LOOK_OPTIONS = {
@@ -175,7 +174,20 @@ import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from
   const WEAPON_LOOKS = { tiers: WEAPON_TIERS, aliases: TIER_ALIASES, items: WEAPON_ITEMS, godItems: GOD_ITEMS, godKind: GOD_KIND, elements: WEAPON_ELEMENTS, classes: {} };
   Object.keys(GEAR_REST).forEach(C => { WEAPON_LOOKS.classes[C] = {}; WEAPON_TIERS.forEach((t, i) => { WEAPON_LOOKS.classes[C][t] = { tip: [0, WEAPON_TIPS[C][i]], glow: TIER_GLOW[i], glowA: TIER_GLOW_A[i], colors: TIER_COL[i] }; }); });
 
-  // Illustrated paper doll. Feet at (x, y). Layers bake once per look in hero-doll.js.
+  function paintLoadingShimmer(ctx) {
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 280);
+    ctx.save();
+    ctx.globalAlpha = 0.35 + 0.4 * pulse;
+    ctx.strokeStyle = "#ffe08a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -36, 8 + pulse * 3, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Painted hero. Feet at (x, y). If the atlas is not ready yet, a shimmer stands in.
   function drawChibiLook(ctx, x, y, lookIn, scale = 1, t = 0, pose) {
     const L = sanitizeLook(lookIn);
     ctx.save();
@@ -231,8 +243,9 @@ import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from
       frameT: num(P.frameT, NaN),
     };
     if (!paintFrames(ctx, L, dollPose)) {
-      // While the current atlas is loading, don't cover it with the code-drawn doll.
-      if (framesStatus(dollPose.cls) !== "loading") paintDoll(ctx, L, dollPose);
+      const status = framesStatus(dollPose.cls);
+      if (status === "failed") preloadFrames(dollPose.cls);
+      if (status !== "ready") paintLoadingShimmer(ctx);
     }
     ctx.restore();
     if (realCtx) {
