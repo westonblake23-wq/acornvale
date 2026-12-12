@@ -377,7 +377,9 @@ function setConn(live) {
 function send(obj) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   else {
-    pending = obj;
+    // Held-key input packets go out every ~70 ms. Letting one replace a real tap (class switch,
+    // equip, buy) while the socket is down drops the tap, so only deliberate messages wait.
+    if (obj.t !== "input") pending = obj;
     connect();
   }
 }
@@ -389,13 +391,15 @@ function connect() {
   ws.addEventListener("open", () => {
     retry = 400;
     setConn(true);
+    // A dropped socket comes back unsigned. Resume the saved session first, then send the
+    // waiting tap, so the server knows who is asking. Sign-in messages carry their own auth.
+    const token = localStorage.getItem(TOKEN_KEY);
+    const selfAuth = pending && (pending.t === "login" || pending.t === "register" || pending.t === "resume" || pending.t === "logout");
+    if (token && !selfAuth) ws.send(JSON.stringify({ t: "resume", token }));
     if (pending) {
       ws.send(JSON.stringify(pending));
       pending = null;
-      return;
     }
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (token) ws.send(JSON.stringify({ t: "resume", token }));
   });
   ws.addEventListener("message", (event) => {
     let msg;
