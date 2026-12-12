@@ -1543,19 +1543,41 @@ function signOut() {
   loginBtn.disabled = false;
 }
 
+function classRowText(path) {
+  return path.maxed ? `Lv ${path.level} · MAX` : `Lv ${path.level} · ${fmt(path.xp)} / ${fmt(path.xpNext)} XP`;
+}
+
+function classRowPct(path) {
+  return path.maxed ? 100 : path.xpNext ? Math.max(0, Math.min(100, (path.xp / path.xpNext) * 100)) : 0;
+}
+
+// The hud refreshes on every server tick (~10 per second). Rebuilding the buttons each time
+// swapped them out from under a finger mid-tap, so the click never landed and "Switch" did
+// nothing. Only rebuild when the set of rows or which one is active changes; otherwise just
+// update the numbers in place and leave the buttons alone.
 function renderClassPanel() {
   const panel = $("class-panel");
   const list = $("class-list");
   if (!panel || !list || panel.classList.contains("hidden")) return;
-  const me = S.me;
-  const rows = me?.paths || [];
+  const rows = S.me?.paths || [];
+  const shape = rows.map((path) => `${path.id}:${path.active ? 1 : 0}`).join("|");
+  if (list.dataset.shape === shape && list.children.length === rows.length) {
+    rows.forEach((path, index) => {
+      const row = list.children[index];
+      const label = row.querySelector("[data-class-xp-text]");
+      const bar = row.querySelector(".class-xp > span");
+      if (label) label.textContent = classRowText(path);
+      if (bar) bar.style.width = `${classRowPct(path)}%`;
+    });
+    return;
+  }
+  list.dataset.shape = shape;
   fill(list, rows.map((path) => {
-    const pct = path.maxed ? 100 : path.xpNext ? Math.max(0, Math.min(100, (path.xp / path.xpNext) * 100)) : 0;
     return el("div", { class: `class-row${path.active ? " on" : ""}` },
       el("div", {},
         el("b", { text: path.name }),
-        el("div", { class: "fine", text: path.maxed ? `Lv ${path.level} · MAX` : `Lv ${path.level} · ${fmt(path.xp)} / ${fmt(path.xpNext)} XP` }),
-        el("div", { class: "class-xp" }, el("span", { style: `width:${pct}%` })),
+        el("div", { class: "fine", "data-class-xp-text": "1", text: classRowText(path) }),
+        el("div", { class: "class-xp" }, el("span", { style: `width:${classRowPct(path)}%` })),
       ),
       path.active
         ? el("button", { type: "button", class: "ghost", disabled: true, text: "Active" })
