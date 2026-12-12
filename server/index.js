@@ -1,7 +1,6 @@
 import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { serveAsset } from "./static-assets.js";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,21 +56,6 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
-const TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".webmanifest": "application/manifest+json",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".mp4": "video/mp4",
-  ".json": "application/json; charset=utf-8",
-  ".woff2": "font/woff2",
-};
-
 const LIMITS = { players: 500, sockets: 200, fails: 12, lockMs: 10 * 60 * 1000 };
 
 function clientIp(req) {
@@ -80,19 +64,6 @@ function clientIp(req) {
     if (typeof forwarded === "string" && forwarded.length) return forwarded.split(",")[0].trim();
   }
   return req.socket.remoteAddress || "local";
-}
-
-function resolvePublic(urlPath) {
-  let decoded;
-  try {
-    decoded = decodeURIComponent(urlPath.split("?")[0]);
-  } catch {
-    return null;
-  }
-  const rel = decoded === "/" ? "/index.html" : decoded;
-  const full = path.resolve(PUBLIC_DIR, `.${rel}`);
-  if (full !== PUBLIC_DIR && !full.startsWith(PUBLIC_DIR + path.sep)) return null;
-  return full;
 }
 
 function sendJson(res, status, body) {
@@ -106,41 +77,8 @@ function sendJson(res, status, body) {
 }
 
 async function serveStatic(req, res) {
-  if (req.url === "/health") return sendJson(res, 200, { ok: true });
-  const file = resolvePublic(req.url || "/");
-  if (!file) {
-    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Bad path");
-    return;
-  }
-  let info;
-  try {
-    info = await stat(file);
-  } catch {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not found");
-    return;
-  }
-  if (!info.isFile()) {
-    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end("Not found");
-    return;
-  }
-  const ext = path.extname(file);
-  const urlPath = (req.url || "/").split("?")[0];
-  // Hero packs change in place. A day-long cache kept yesterday's manifest and atlas
-  // after hero-anim.js (no-cache) had already moved on, so the new walk never appeared.
-  const revalidate = ext === ".html" || ext === ".js" || ext === ".css" || urlPath.startsWith("/heroes/");
-  const cache = revalidate ? "no-cache" : "public, max-age=86400";
-  res.writeHead(200, {
-    "Content-Type": TYPES[ext] || "application/octet-stream",
-    "Cache-Control": cache,
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy":
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-zZzBH/Sv6gUu+tmgUWBdBES5ucRStAPO3StcetSpNLQ='; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'; manifest-src 'self'; media-src 'self'",
-  });
-  createReadStream(file).pipe(res);
+  if (req.url === "/health" || req.url.startsWith("/health?")) return sendJson(res, 200, { ok: true });
+  await serveAsset(req, res, PUBLIC_DIR);
 }
 
 function send(ws, message) {

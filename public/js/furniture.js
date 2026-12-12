@@ -1,5 +1,7 @@
 /** Placeholder furniture. A sprite at /img/furniture/<id>.png wins; otherwise draw(ctx, x, y, flip). */
 
+import { assetUrl } from "./asset-url.js";
+
 const images = new Map();
 
 function sprite(id) {
@@ -8,7 +10,7 @@ function sprite(id) {
   row = { image: new Image(), ready: false };
   row.image.onload = () => { row.ready = row.image.naturalWidth > 0; };
   row.image.onerror = () => { row.ready = false; };
-  row.image.src = `/img/furniture/${id}.png`;
+  row.image.src = assetUrl(`/img/furniture/${id}.png`);
   images.set(id, row);
   return null;
 }

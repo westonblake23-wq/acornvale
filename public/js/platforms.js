@@ -1,5 +1,7 @@
 // Painted platforms and plants. Collision stays on the server slabs; this only draws.
 
+import { assetUrl } from "./asset-url.js";
+
 const ZONE_ART = {
   clover: "clover",
   orchard: "orchard",
@@ -189,20 +191,20 @@ function loadImage(url) {
 
 function loadKit(kit) {
   const art = kit.art;
-  fetch(`/platforms/${art}/manifest.json`)
+  fetch(assetUrl(`/platforms/${art}/manifest.json`))
     .then((res) => (res.ok ? res.json() : Promise.reject(new Error("manifest"))))
     .then(async (manifest) => {
       kit.manifest = manifest;
       const jobs = [];
       for (const [name, piece] of Object.entries(manifest.pieces || {})) {
-        jobs.push(loadImage(`/platforms/${art}/${piece.file}`).then((img) => {
+        jobs.push(loadImage(assetUrl(`/platforms/${art}/${piece.file}`)).then((img) => {
           if (!img) kit.broken = true;
           else kit.images[name] = img;
         }));
       }
       for (const kind of manifest.foliage?.kinds || []) {
         for (const size of Object.values(kind.sizes || {})) {
-          jobs.push(loadImage(`/platforms/${art}/${size.file}`).then((img) => {
+          jobs.push(loadImage(assetUrl(`/platforms/${art}/${size.file}`)).then((img) => {
             if (img) kit.images[size.file] = img;
           }));
         }

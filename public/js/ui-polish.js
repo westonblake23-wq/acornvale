@@ -1029,7 +1029,9 @@
   }
   function skillIconUrl(id) {
     var o = skillIcons.opts;
-    return o.base + id + o.ext + (o.version ? "?v=" + encodeURIComponent(o.version) : "");
+    var path = o.base + id + o.ext;
+    if (typeof root.assetUrl === "function") return root.assetUrl(path);
+    return path + (o.version ? "?v=" + encodeURIComponent(o.version) : "");
   }
   function skillGlow(id) { return SKILL_GLOW[id] || DEFAULT_GLOW; }
 

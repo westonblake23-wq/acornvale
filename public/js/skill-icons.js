@@ -2,6 +2,7 @@
  * Skill slot icons. Each flourish and class skill tries public/img/skills/<id>.png
  * (128×128 transparent PNG from Art) and draws a class-colored fallback until that file exists.
  */
+import { assetUrl } from "./asset-url.js";
 import { SKILLS } from "./hero-anim.js";
 
 const PAL = {
@@ -350,7 +351,7 @@ export function drawSkillIcon(ctx, id, size) {
 }
 
 export function skillIconUrl(id) {
-  return `/img/skills/${encodeURIComponent(id)}.png`;
+  return assetUrl(`/img/skills/${encodeURIComponent(id)}.png`);
 }
 
 function listedSkillArt(id) {

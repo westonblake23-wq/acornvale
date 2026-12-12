@@ -2,10 +2,9 @@
 // Feet land on (0, 0). Facing right; the caller mirrors. If a sheet is missing, paintFrames
 // returns false and the paper doll draws instead.
 
+import { assetUrl } from "./asset-url.js";
+
 const CLASS_IDS = { warrior: "warrior", mage: "mage", archer: "archer", thief: "thief" };
-// Bump with the service worker. Manifests and atlases are cached for a day, so a new walk
-// only shows up when this query changes. The unversioned URL can keep serving yesterday's pack.
-const PACK_REV = "64";
 const GOD_IDS = new Set(["god-scythe", "god-staff", "heavenly-bow", "god-daggers"]);
 const TRAINING_CLIPS = { idle: "training/idle", attack: "training/attack", hurt: "training/hurt" };
 const PX = 50 / 420;
@@ -116,7 +115,7 @@ export function preload(cls) {
   const pack = { status: "loading", promise: null };
   packs[id] = pack;
   const root = `/heroes/${id}`;
-  const packFile = (file) => `${root}/${file}?v=${PACK_REV}`;
+  const packFile = (file) => assetUrl(`${root}/${file}`);
   pack.promise = fetch(packFile("manifest.json"))
     .then((res) => { if (!res.ok) throw new Error("manifest"); return res.json(); })
     .then(async (manifest) => {

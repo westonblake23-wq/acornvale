@@ -2592,5 +2592,5 @@ window.AcornFurnFX?.configure({ catalog: () => S.catalog?.furniture || [] });
 connect();
 
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
 }

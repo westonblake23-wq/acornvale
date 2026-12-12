@@ -109,7 +109,12 @@
   function loadOne(spec, base, file) {
     if (spec && typeof spec === "object") return Promise.resolve(spec);
     var url = typeof spec === "string" && spec ? spec : base + file;
-    try { url = new URL(url, doc.baseURI).href; } catch (e) { /* keep */ }
+    try {
+      var parsed = new URL(url, doc.baseURI);
+      var hash = root.ASSET_REV && parsed.origin === root.location.origin && root.ASSET_REV[parsed.pathname];
+      if (hash && !parsed.searchParams.has("v")) parsed.searchParams.set("v", hash);
+      url = parsed.href;
+    } catch (e) { /* keep */ }
     return import(url).catch(function (e) { warn("could not load " + url + " (continuing without it)", e); return null; });
   }
   function loadModules(opts) {
@@ -727,13 +732,19 @@
     }
     ctx.globalAlpha = 1;
   }
+  function assetUrl(file) {
+    var rev = root.ASSET_REV;
+    var hash = rev && rev[file];
+    return hash ? file + "?v=" + hash : file;
+  }
   function keyArtUrls() {
     var spec = S.opts.backgroundSrc;
     if (!spec || typeof spec !== "object" || !spec.portrait) return null;
     var wide = S.W >= S.H;
-    var still = wide ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape);
-    if (!still) return null;
-    return { still: still, video: String(still).replace(/\.jpe?g(\?.*)?$/i, ".mp4") };
+    var stillPath = wide ? (spec.landscape || spec.portrait) : (spec.portrait || spec.landscape);
+    if (!stillPath) return null;
+    var videoPath = String(stillPath).replace(/\.jpe?g(\?.*)?$/i, ".mp4");
+    return { still: assetUrl(stillPath), video: assetUrl(videoPath) };
   }
   function armVideoAttrs(vid) {
     vid.muted = true;
