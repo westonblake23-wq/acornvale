@@ -1,0 +1,53 @@
+{
+ "scale": 1.230379746835443,
+ "keys": [
+  {
+   "name": "climb_1",
+   "src_figure": 1,
+   "mirrored": false,
+   "coverage": {
+    "primary": 27397,
+    "secondary": 352,
+    "accent": 72,
+    "hair": 3894,
+    "skin": 1783
+   }
+  },
+  {
+   "name": "climb_2",
+   "src_figure": 2,
+   "mirrored": false,
+   "coverage": {
+    "primary": 27666,
+    "secondary": 806,
+    "accent": 78,
+    "hair": 7726,
+    "skin": 1509
+   }
+  },
+  {
+   "name": "climb_3",
+   "src_figure": 3,
+   "mirrored": true,
+   "coverage": {
+    "primary": 27205,
+    "secondary": 636,
+    "accent": 24,
+    "hair": 3843,
+    "skin": 1669
+   }
+  },
+  {
+   "name": "climb_4",
+   "src_figure": 4,
+   "mirrored": true,
+   "coverage": {
+    "primary": 27611,
+    "secondary": 683,
+    "accent": 58,
+    "hair": 7629,
+    "skin": 1088
+   }
+  }
+ ]
+}

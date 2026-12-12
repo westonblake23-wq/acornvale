@@ -19,7 +19,8 @@ export function stepBody(body, map, dtMs, input = {}) {
 
   const prevBottom = body.y + body.h;
   const ladder = ladderUnder(map, body);
-  const climbing = ladder && (input.up || input.down) && !input.jump;
+  // Stay on the rope with a still grip when up/down is released. A jump, or leaving the rope, lets go.
+  const climbing = ladder && !input.jump && (input.up || input.down || body.onLadder);
   if (climbing) {
     body.onLadder = true;
     if (input.up && !input.down) body.vy = -150;
@@ -60,7 +61,7 @@ export function stepBody(body, map, dtMs, input = {}) {
     }
   }
 
-  if (climbing && input.up && !body.onGround) {
+  if (climbing && input.up && !input.down && !body.onGround) {
     const bottom = body.y + body.h;
     for (const platform of map.platforms) {
       const overlap = body.x + body.w - 8 > platform.x && body.x + 8 < platform.x + platform.w;

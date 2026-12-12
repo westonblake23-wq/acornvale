@@ -270,10 +270,11 @@ export function paintFrames(ctx, look, pose) {
   }
   try {
     const training = usesTraining(P.weapon);
-    const name = clipFor(P.poseName, { training, air: P.air, speed: P.speed });
+    let name = clipFor(P.poseName, { training, air: P.air, speed: P.speed });
+    if (typeof P.clip === "string" && pack.manifest.animations[P.clip]) name = P.clip;
     const anim = pack.manifest.animations[name] || pack.manifest.animations.idle;
     if (!anim) return false;
-    const timed = anim.loop ? (Number(P.t) || 0) * 1000 : (Number(P.age) || 0);
+    const timed = name === P.clip && Number.isFinite(P.frameT) ? P.frameT : anim.loop ? (Number(P.t) || 0) * 1000 : (Number(P.age) || 0);
     const frame = anim.frames[frameIndex(anim, timed)];
     const key = pack.manifest.keys[frame.key];
     if (!key) return false;

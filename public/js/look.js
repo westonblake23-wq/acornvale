@@ -227,6 +227,8 @@ import { framesReady, paintFrames } from "./hero-frames.js";
       age: num(P.age, 0),
       speed: num(P.speed, 0),
       air: P.air === true,
+      clip: typeof P.frameClip === 'string' ? P.frameClip : null,
+      frameT: num(P.frameT, NaN),
     };
     if (!paintFrames(ctx, L, dollPose)) paintDoll(ctx, L, dollPose);
     ctx.restore();

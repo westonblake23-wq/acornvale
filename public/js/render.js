@@ -181,7 +181,7 @@ function applyWeaponMetrics(animHero) {
   animHero.bodyMetrics = { ...existing, tip };
 }
 
-function paintHero(ctx, hero, now, effects, space) {
+function paintHero(ctx, hero, now, effects, space, zoneId) {
   const pose = hero.pose || "idle";
   const climbing = !!hero.onLadder && pose === "idle";
   const airborne = !hero.onGround && !hero.onLadder && pose === "idle";
@@ -204,6 +204,8 @@ function paintHero(ctx, hero, now, effects, space) {
     class: animClass,
     frameBody: framed,
     vx: hero.vx || 0,
+    vy: hero.vy || 0,
+    zone: zoneId || hero.zoneId || "",
     onGround: hero.onGround !== false,
     onLadder: !!hero.onLadder,
     scale: WORLD_HERO_SCALE,
@@ -815,7 +817,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     return screen < 8 ? worldY + (8 - screen) : worldY;
   };
   for (const hero of snap.others || []) {
-    paintHero(ctx, hero, now, snap.effects, space);
+    paintHero(ctx, hero, now, snap.effects, space, snap.zone?.id);
     const tag = fitTag(heroTagY(hero), hero.bubble ? 24 : 0);
     plate(ctx, hero.x + 13, tag, hero.name, rankLabel(hero), false);
     if (hero.bubble) {
@@ -830,7 +832,7 @@ function draw(ctx, snap, now, view, cam, dt) {
       ctx.fillText(hero.bubble.slice(0, 16), hero.x + 15, bubbleY + 9);
     }
   }
-  paintHero(ctx, self, now, snap.effects, space);
+  paintHero(ctx, self, now, snap.effects, space, snap.zone?.id);
   if (snap.warpUntil > now) {
     const life = Math.max(0, (snap.warpUntil - now) / 700);
     ctx.save();
