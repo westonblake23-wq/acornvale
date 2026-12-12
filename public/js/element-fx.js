@@ -15,7 +15,8 @@
 const root = typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : undefined;
 const ElementFX = (function (root) {
   'use strict';
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
+  // v1.0.2: Heavenly Bow arrow styles. cfg.heavenlyBowStyle / hero.heavenlyBowStyle / info.heavenlyBowStyle = 'A' | 'B' | 'C' draws a small slim arrow (HBV2) on the heavenly bow shot. '' = unchanged.
   // v1.0.1: Flower removed (Lakai). A saved 'flower' (or its aliases) is treated as no element: draws nothing, and no crash.
   var TAU = Math.PI * 2, PI = Math.PI, HALF = Math.PI / 2;
   var INK = '#14060c', GOLD = '#ffc94a', GOLD_HI = '#fff0b8', GOLD_D = '#b8740f', RED = '#c0142e', RED_HI = '#ff4d5e', WHITE = '#ffffff';
@@ -66,7 +67,8 @@ const ElementFX = (function (root) {
     maxParticlesLow: 14,    // per draw, Effects Low
     frameBudget: 240,       // particles across every hero drawn in the same frame (crowded maps degrade, never stall)
     scale: 1.35,            // global size multiplier (1.35 = phone-fit default at the live hero scale 1.62)
-    enabled: true
+    enabled: true,
+    heavenlyBowStyle: ''     // '' (original) | 'A' Gold Feather | 'B' Celestial Streak | 'C' Brushstroke Arrow; only the Heavenly Bow shot is affected
   };
   function config(o) { if (o && typeof o === 'object') for (var k in o) if (Object.prototype.hasOwnProperty.call(cfg, k)) cfg[k] = o[k]; rmAt = -1e9; return cfg; }
   function nowMs() { return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now(); }
@@ -841,8 +843,444 @@ const ElementFX = (function (root) {
     impact(ctx, S.tx, S.ty, H + flight, S.god ? 14 : 12);
   }
   function shardTick(ctx, x, y, an, a) { var k = S.k; ctx.globalAlpha = a; ctx.beginPath(); ctx.moveTo(x + Math.cos(an) * 1.1 * k, y + Math.sin(an) * 1.1 * k); ctx.lineTo(x - Math.sin(an) * 0.6 * k, y + Math.cos(an) * 0.6 * k); ctx.lineTo(x - Math.cos(an) * 1.1 * k, y - Math.sin(an) * 1.1 * k); ctx.lineTo(x + Math.sin(an) * 0.6 * k, y - Math.cos(an) * 0.6 * k); ctx.closePath(); ctx.fillStyle = S.god ? GOLD : S.C.light; ctx.fill(); inkStroke(ctx, 0.35 * k); }
+/*HBV2-START*/
+  // ---------------------------------------------------------------- Heavenly Bow arrows v2 (3 selectable styles, shared by hero-anim.js and element-fx.js)
+  // 'A' Gold Feather: slim gold arrow, red ink ribbon trail with a soft falloff and gold embers, gold star-burst and feather flecks.
+  // 'B' Celestial Streak: white-gold needle arrow, hairline streak, 3 fading after-images, twinkling motes, ring pop with starlets.
+  // 'C' Brushstroke Arrow: ink-black arrow outlined in gold, tapering calligraphy brush trail with a wash and ink drips, ink splash with droplets.
+  // One shot is a pure function of (fl: flight 0..1, ik: impact 0..1): no state, no Math.random, no per-frame allocation, flat colours (no additive glow).
+  // Drawn in a local frame (x along the shot, origin at the muzzle, 1 unit = the caller's ctx unit x o.m).
+  var HBV2 = (function () {
+    var PI = Math.PI, TAU = PI * 2, NOD = [];
+    var K_INK = '#14060c', K_GOLD = '#ffc94a', K_GOLDHI = '#fff0b8', K_GOLDD = '#b8740f', K_RED = '#c0142e', K_REDHI = '#ff4d5e', K_REDD = '#7a0a1c', K_WHITE = '#ffffff', K_CREAM = '#fff6dc', K_CREAMD = '#e6d3b0', K_PALE = '#cdd5ee';
+    var NP = 20, PX = new Float32Array(NP), PY = new Float32Array(NP), WJ = new Float32Array(NP),
+      AX = new Float32Array(NP), AY = new Float32Array(NP), BX = new Float32Array(NP), BY = new Float32Array(NP);
+    var ctx = null, GX = 0, GY = 1;
+    function cl(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+    function ss(a, b, x) { var t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+    function eo(t) { t = 1 - cl(t); return 1 - t * t * t; }
+    function hs(i, s) { var v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); }
+    function norm(s) { if (typeof s !== 'string') return ''; s = s.trim().toUpperCase(); return s === 'A' || s === 'B' || s === 'C' || s === 'B1' || s === 'B2' || s === 'B3' || s === 'B4' ? s : ''; }
+    function base(s) { return s === 'B1' || s === 'B2' || s === 'B3' || s === 'B4' ? 'B' : s; }   // B1..B4 = Celestial Streak + small white feathers
+
+    // ---- small shapes
+    function star(x, y, R, r0, rot, fill, edge, ew, pts) {
+      var i, rr, an, k = pts * 2;
+      ctx.beginPath();
+      for (i = 0; i < k; i++) { rr = i & 1 ? r0 : (i % 4 === 0 ? R : R * 0.6); an = rot + i * PI / pts; ctx.lineTo(x + Math.cos(an) * rr, y + Math.sin(an) * rr); }
+      ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (ew > 0) { ctx.strokeStyle = edge; ctx.lineWidth = ew; ctx.stroke(); }
+    }
+    function twinkle(x, y, r, rot, fill, edge) {   // 4-point sparkle with a hair cross
+      ctx.beginPath(); ctx.moveTo(x - Math.cos(rot) * r * 1.9, y - Math.sin(rot) * r * 1.9); ctx.lineTo(x + Math.cos(rot) * r * 1.9, y + Math.sin(rot) * r * 1.9);
+      ctx.moveTo(x + Math.sin(rot) * r * 1.9, y - Math.cos(rot) * r * 1.9); ctx.lineTo(x - Math.sin(rot) * r * 1.9, y + Math.cos(rot) * r * 1.9); ctx.strokeStyle = fill; ctx.lineWidth = 0.14; ctx.stroke();
+      star(x, y, r, r * 0.22, rot, fill, edge, edge ? 0.2 : 0, 2);
+    }
+    function leaf(x, y, len, rot, fill, edge) {   // tiny feather fleck / leaf with a centre line
+      var c = Math.cos(rot), s = Math.sin(rot), w = len * 0.34;
+      ctx.beginPath(); ctx.moveTo(x + c * len, y + s * len); ctx.quadraticCurveTo(x - s * w, y + c * w, x - c * len * 0.8, y - s * len * 0.8); ctx.quadraticCurveTo(x + s * w, y - c * w, x + c * len, y + s * len); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = edge; ctx.lineWidth = 0.2; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x + c * len * 0.8, y + s * len * 0.8); ctx.lineTo(x - c * len * 0.6, y - s * len * 0.6); ctx.strokeStyle = edge; ctx.lineWidth = 0.1; ctx.stroke();
+    }
+    function drop(x, y, r, rot, stretch, fill, rim) {   // ink droplet, stretched along its travel
+      ctx.beginPath(); ctx.ellipse(x, y, r * stretch, r, rot, 0, TAU); ctx.fillStyle = fill; ctx.fill(); if (rim) { ctx.strokeStyle = rim; ctx.lineWidth = 0.2; ctx.stroke(); }
+    }
+
+
+    // ---- small white feather (heavenly bow B1..B4). Local frame: centre at (0,0), tip toward +x, length len.
+    // Layers: ink outline, white fill, cel shade on the lower vane, curved rachis + bare quill, barb strokes, soft notched tip, flutter (tumble = seen edge-on).
+    function feather(x, y, len, rot, tumble, alpha, variant) {
+      if (!(alpha > 0.02) || len < 0.4) return;
+      var fl = Math.cos(tumble), aw = Math.abs(fl), s = fl < 0 ? -1 : 1, w = len * 0.3 * Math.max(0.16, aw), L2 = len / 2, i, px, py;
+      var a0 = ctx.globalAlpha;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.globalAlpha = a0 * alpha;
+      // outline of the two vanes (asymmetric: the trailing edge is a little wider), with a couple of notches near the tip
+      ctx.beginPath();
+      ctx.moveTo(-L2 - len * 0.16, 0);
+      ctx.quadraticCurveTo(-L2 * 0.5, -w * 0.62, -L2 * 0.05, -w * 0.98);
+      ctx.lineTo(L2 * 0.12, -w * 0.9); ctx.lineTo(L2 * 0.2, -w * 0.62); ctx.lineTo(L2 * 0.34, -w * 0.66);      // notch
+      ctx.quadraticCurveTo(L2 * 0.78, -w * 0.5, L2, -w * 0.05 * s);
+      ctx.quadraticCurveTo(L2 * 0.8, w * 1.15 * 0.55, L2 * 0.3, w * 1.15);
+      ctx.lineTo(L2 * 0.2, w * 0.95); ctx.lineTo(L2 * 0.08, w * 1.18);
+      ctx.quadraticCurveTo(-L2 * 0.5, w * 1.12, -L2, w * 0.3);
+      ctx.closePath();
+      ctx.fillStyle = K_WHITE; ctx.fill(); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.3; ctx.stroke();
+      // cel shade: lower vane slightly cooler / darker
+      ctx.save(); ctx.clip(); ctx.beginPath(); ctx.moveTo(-L2 - len * 0.2, 0.06); ctx.lineTo(L2 + 0.3, 0.02);
+      ctx.quadraticCurveTo(L2 * 0.5, w * 1.4, -L2 * 0.4, w * 1.5); ctx.closePath(); ctx.fillStyle = '#d5dbee'; ctx.globalAlpha = a0 * alpha * (0.35 + 0.65 * aw); ctx.fill(); ctx.restore();
+      // gold-tinted edge on the upper vane highlight
+      ctx.beginPath(); ctx.moveTo(-L2 * 0.5, -w * 0.5); ctx.quadraticCurveTo(L2 * 0.1, -w * 0.82, L2 * 0.7, -w * 0.4); ctx.strokeStyle = '#fffdf4'; ctx.lineWidth = 0.18; ctx.stroke();
+      // rachis: curved, dark gold, with the bare quill sticking out at the base
+      ctx.beginPath(); ctx.moveTo(-L2 - len * 0.2, s * 0.02); ctx.quadraticCurveTo(-L2 * 0.2, s * 0.06, L2 * 0.94, -w * 0.02 * s); ctx.strokeStyle = K_GOLDD; ctx.lineWidth = 0.16; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-L2 - len * 0.2, s * 0.02); ctx.lineTo(-L2 * 0.92, s * 0.02); ctx.strokeStyle = K_GOLD; ctx.lineWidth = 0.24; ctx.stroke();
+      if (!LOW && w > 0.45) {   // barbs: short strokes from the rachis toward the vane edge, angled forward
+        ctx.beginPath();
+        for (i = 0; i < 4; i++) { px = -L2 * 0.6 + i * L2 * 0.34; ctx.moveTo(px, 0); ctx.lineTo(px + len * 0.12, -w * 0.78); ctx.moveTo(px, 0); ctx.lineTo(px + len * 0.12, w * 0.86); }
+        ctx.strokeStyle = '#b7bdd4'; ctx.lineWidth = 0.1; ctx.globalAlpha = a0 * alpha * 0.9; ctx.stroke();
+      }
+      ctx.restore(); ctx.globalAlpha = a0;
+    }
+    // ---- arrow art. palettes: shaft / shade / hi, head / headShade / headHi, vane / vaneShade / vaneEdge / band / barb, outline
+    var PAL_A = { sh: K_GOLD, shD: K_GOLDD, shH: K_GOLDHI, hd: K_GOLD, hdD: K_GOLDD, hdH: K_GOLDHI, vn: K_WHITE, vnD: K_CREAMD, vnE: K_INK, band: K_RED, barb: '#d8bf94', bind: K_RED, outline: K_INK, ow: 0 },
+      PAL_B = { sh: K_WHITE, shD: K_PALE, shH: K_WHITE, hd: K_WHITE, hdD: K_GOLD, hdH: K_WHITE, vn: K_CREAM, vnD: K_GOLDHI, vnE: K_INK, band: K_GOLD, barb: K_GOLD, bind: K_GOLD, outline: K_INK, ow: 0 },
+      PAL_B2 = { sh: K_WHITE, shD: K_PALE, shH: K_WHITE, hd: K_WHITE, hdD: K_GOLD, hdH: K_WHITE, vn: K_WHITE, vnD: '#dfe3f0', vnE: K_INK, band: K_GOLD, barb: '#a9b0c8', bind: K_GOLD, outline: K_INK, ow: 0 },
+      PAL_C = { sh: K_INK, shD: '#000000', shH: K_GOLD, hd: K_INK, hdD: '#000000', hdH: K_GOLD, vn: K_INK, vnD: '#2a0f19', vnE: K_GOLD, band: K_RED, barb: K_GOLD, bind: K_RED, outline: K_GOLD, ow: 1 };
+    var TT = 0;     // clock (ms) of the shot being drawn
+    var RM = false; // reduced motion of the shot being drawn
+    var BI = 0;    // B rendition index 1..4 (0 = plain B or other styles)
+    var VP = '';   // rendition being drawn (B2 gets an extra feather detail pass)
+    function vane(fx, vl, h, P, a, shadeK) {   // one feather vane: swept polygon, cel shade near the quill, barb strokes, ink / gold edge
+      var ah = Math.abs(h); if (ah < 0.08) return;
+      var s = h < 0 ? -1 : 1;
+      ctx.beginPath(); ctx.moveTo(fx + vl, s * 0.15); ctx.quadraticCurveTo(fx + vl * 0.5, h * 0.95, fx - 1.5, h); ctx.quadraticCurveTo(fx - 0.1, h * 0.3, fx + 0.5, 0); ctx.closePath();
+      ctx.fillStyle = shadeK ? P.vnD : P.vn; ctx.fill();
+      if (!shadeK) {   // cel band along the quill
+        ctx.beginPath(); ctx.moveTo(fx + vl, s * 0.15); ctx.quadraticCurveTo(fx + vl * 0.55, h * 0.42, fx - 1.2, h * 0.46); ctx.quadraticCurveTo(fx - 0.1, h * 0.14, fx + 0.5, 0); ctx.closePath(); ctx.fillStyle = P.vnD; ctx.fill();
+      }
+      ctx.strokeStyle = P.vnE; ctx.lineWidth = 0.42;
+      ctx.beginPath(); ctx.moveTo(fx + vl, s * 0.15); ctx.quadraticCurveTo(fx + vl * 0.5, h * 0.95, fx - 1.5, h); ctx.quadraticCurveTo(fx - 0.1, h * 0.3, fx + 0.5, 0); ctx.closePath(); ctx.stroke();
+      if (!LOW && ah > 0.7) {   // feather barbs
+        ctx.strokeStyle = P.barb; ctx.lineWidth = 0.15; ctx.globalAlpha *= 0.85; ctx.beginPath();
+        for (var b = 0; b < 3; b++) { var bx = fx + vl * (0.78 - b * 0.24); ctx.moveTo(bx, s * 0.12); ctx.lineTo(bx - 0.9 - b * 0.1, h * (0.78 - b * 0.06)); }
+        ctx.stroke(); ctx.globalAlpha /= 0.85;
+      }
+      ctx.beginPath(); ctx.moveTo(fx + vl * 0.78, s * 0.2); ctx.quadraticCurveTo(fx + vl * 0.38, h * 0.62, fx - 0.5, h * 0.84); ctx.strokeStyle = P.band; ctx.lineWidth = 0.4; ctx.stroke();   // colour stripe
+      if (VP === 'B2' && !LOW && ah > 0.6) {   // quill + extra barbs on the pronounced white fletching
+        ctx.beginPath(); ctx.moveTo(fx + vl * 1.02, s * 0.15); ctx.lineTo(fx - 1.4, h * 0.9); ctx.strokeStyle = K_GOLDD; ctx.lineWidth = 0.14; ctx.stroke();
+        ctx.beginPath(); for (var b2 = 0; b2 < 3; b2++) { var qx = fx + vl * (0.66 - b2 * 0.22); ctx.moveTo(qx, h * 0.08); ctx.lineTo(qx - 0.4, h * (0.5 - b2 * 0.04)); }
+        ctx.strokeStyle = '#a9b0c8'; ctx.lineWidth = 0.1; ctx.stroke();
+      }
+    }
+    var LOW = false;
+    function arrowBody(st, L, roll, t, V) {
+      V = V || ''; var isB = st === 'B' || st.charAt(0) === 'B';
+      VP = V;
+      var P = st === 'A' ? PAL_A : V === 'B2' ? PAL_B2 : isB ? PAL_B : PAL_C, k, th, h, hl = st === 'B' ? 5.3 : st === 'C' ? 3.8 : 4.8, hw = st === 'B' ? 1.55 : st === 'C' ? 2.05 : 1.95, vw = st === 'B' ? 2.5 : 2.7, i, nv = LOW ? 2 : 3;
+      // fletching: 3 vanes around the shaft (back ones first, darker); their height follows the roll, so the feathers visibly spin
+      for (k = 0; k < 2; k++) {
+        var fx = -L + 0.5 + k * 3.4, vl = k ? 3.1 : 4.4, vh = k ? vw * 0.76 : vw;
+        if (V === 'B2') { vl *= 1.5; vh *= 1.6; }
+        for (i = 0; i < nv; i++) { th = roll + (k ? 0.5 : 0) + i * TAU / nv; if (Math.cos(th) < 0) vane(fx, vl, vh * Math.sin(th), P, 1, true); }
+        for (i = 0; i < nv; i++) { th = roll + (k ? 0.5 : 0) + i * TAU / nv; if (Math.cos(th) >= 0) vane(fx, vl, vh * Math.sin(th), P, 1, false); }
+      }
+      // shaft: outline, base, cel shade underside, top highlight, spiral ticks that scroll with the roll, binding wraps, nock
+      var sx0 = -L + 1, sx1 = -hl + 0.9;
+      ctx.beginPath(); ctx.moveTo(sx0, 0); ctx.lineTo(sx1, 0);
+      if (P.ow) { ctx.strokeStyle = P.outline; ctx.lineWidth = 1.7; ctx.stroke(); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.92; ctx.stroke(); }
+      else { ctx.strokeStyle = P.outline; ctx.lineWidth = st === 'B' ? 1.4 : 1.6; ctx.stroke(); ctx.strokeStyle = P.sh; ctx.lineWidth = st === 'B' ? 0.62 : 0.86; ctx.stroke(); ctx.beginPath(); ctx.moveTo(sx0, 0.2); ctx.lineTo(sx1, 0.2); ctx.strokeStyle = P.shD; ctx.lineWidth = 0.34; ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(sx0 + 1, -0.2); ctx.lineTo(sx1 - 0.3, -0.2); ctx.strokeStyle = P.shH; ctx.lineWidth = P.ow ? 0.16 : 0.2; ctx.stroke();
+      if (!LOW) {
+        ctx.beginPath(); for (i = 0; i < 4; i++) { var tx = -L + 8.5 + ((i * 2.2 + roll * 1.4) % 8.8); if (tx < sx1 - 0.4 && tx > sx0 + 4) { ctx.moveTo(tx, -0.35); ctx.lineTo(tx - 0.5, 0.35); } }
+        ctx.strokeStyle = P.ow ? K_GOLD : P.outline; ctx.lineWidth = 0.12; ctx.globalAlpha *= 0.7; ctx.stroke(); ctx.globalAlpha /= 0.7;
+      }
+      for (i = 0; i < 2; i++) { var bx = -hl - 1.4 - i * 1.5; ctx.beginPath(); ctx.moveTo(bx, -0.95); ctx.lineTo(bx, 0.95); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.8; ctx.stroke(); ctx.strokeStyle = P.bind; ctx.lineWidth = 0.42; ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(-L + 0.6, 0, 0.62, 0, TAU); ctx.fillStyle = P.ow ? K_RED : K_GOLD; ctx.fill(); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.28; ctx.stroke();
+      // head
+      if (st === 'B') {   // needle: slim diamond, white upper half, gold lower half, ridge line, highlight
+        ctx.beginPath(); ctx.moveTo(0.9, 0); ctx.lineTo(-2.5, -hw); ctx.lineTo(-hl, 0); ctx.lineTo(-2.5, hw); ctx.closePath();
+        ctx.fillStyle = P.hd; ctx.fill(); ctx.save(); ctx.clip(); ctx.fillStyle = P.hdD; ctx.fillRect(-hl - 1, 0.04, hl + 3, 3); ctx.restore();
+        ctx.strokeStyle = K_INK; ctx.lineWidth = 0.52; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0.4, -0.12); ctx.lineTo(-2.3, -hw * 0.72); ctx.strokeStyle = K_WHITE; ctx.lineWidth = 0.26; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-0.6, 0); ctx.lineTo(-hl + 0.6, 0); ctx.strokeStyle = K_GOLDD; ctx.lineWidth = 0.14; ctx.stroke();
+      } else if (st === 'C') {   // broad barbed head with a notched back, gold outline over ink
+        ctx.beginPath(); ctx.moveTo(0.8, 0); ctx.lineTo(-hl + 0.2, -hw); ctx.quadraticCurveTo(-hl * 0.62, 0, -hl + 0.2, hw); ctx.closePath();
+        ctx.fillStyle = K_INK; ctx.fill(); ctx.strokeStyle = K_GOLD; ctx.lineWidth = 0.62; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0.1, -0.1); ctx.lineTo(-hl * 0.7, -hw * 0.62); ctx.strokeStyle = K_GOLDHI; ctx.lineWidth = 0.2; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-0.3, 0.05); ctx.lineTo(-2.4, 0.05); ctx.strokeStyle = K_RED; ctx.lineWidth = 0.38; ctx.stroke();
+      } else {   // gold leaf head: cel shade lower half, highlight edge, ridge
+        ctx.beginPath(); ctx.moveTo(0.7, 0); ctx.quadraticCurveTo(-hl * 0.42, -hw * 1.2, -hl, -hw * 0.72); ctx.lineTo(-hl * 0.74, 0); ctx.lineTo(-hl, hw * 0.72); ctx.quadraticCurveTo(-hl * 0.42, hw * 1.2, 0.7, 0); ctx.closePath();
+        ctx.fillStyle = P.hd; ctx.fill(); ctx.save(); ctx.clip(); ctx.fillStyle = P.hdD; ctx.fillRect(-hl - 1, 0.04, hl + 3, 3); ctx.restore();
+        ctx.strokeStyle = K_INK; ctx.lineWidth = 0.56; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0.1, -0.2); ctx.quadraticCurveTo(-hl * 0.4, -hw * 0.8, -hl * 0.82, -hw * 0.52); ctx.strokeStyle = P.hdH; ctx.lineWidth = 0.3; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-0.4, 0); ctx.lineTo(-hl * 0.7, 0); ctx.strokeStyle = K_GOLDD; ctx.lineWidth = 0.15; ctx.stroke();
+      }
+    }
+
+    // ---- ribbon helpers: PX / PY hold the centre line (tail of the arrow first), WJ the half width at each sample
+    function edges(n, wm, jag, seed) {
+      var i, a, b, dx, dy, l, nx, ny, w;
+      for (i = 0; i < n; i++) {
+        a = i > 0 ? i - 1 : 0; b = i < n - 1 ? i + 1 : n - 1; dx = PX[b] - PX[a]; dy = PY[b] - PY[a]; l = Math.sqrt(dx * dx + dy * dy) || 1; nx = -dy / l; ny = dx / l;
+        w = WJ[i] * wm; AX[i] = PX[i] + nx * w * (jag ? 0.72 + 0.56 * hs(i, seed) : 1); AY[i] = PY[i] + ny * w * (jag ? 0.72 + 0.56 * hs(i + 40, seed) : 1);
+        BX[i] = PX[i] - nx * w * (jag ? 0.72 + 0.56 * hs(i + 80, seed) : 1); BY[i] = PY[i] - ny * w * (jag ? 0.72 + 0.56 * hs(i + 120, seed) : 1);
+      }
+    }
+    function ribbonPath(n) {
+      var i, px = AX[0], py = AY[0], x, y;
+      ctx.beginPath(); ctx.moveTo(px, py);
+      for (i = 1; i < n; i++) { x = AX[i]; y = AY[i]; ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2); px = x; py = y; }
+      ctx.lineTo(px, py); px = BX[n - 1]; py = BY[n - 1]; ctx.lineTo(px, py);
+      for (i = n - 2; i >= 0; i--) { x = BX[i]; y = BY[i]; ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2); px = x; py = y; }
+      ctx.closePath();
+    }
+    function centreLine(n, from, to, off, wm) {
+      var i, x, y, px = 0, py = 0, a, b, dx, dy, l;
+      ctx.beginPath();
+      for (i = from; i <= to; i++) {
+        a = i > 0 ? i - 1 : 0; b = i < n - 1 ? i + 1 : n - 1; dx = PX[b] - PX[a]; dy = PY[b] - PY[a]; l = Math.sqrt(dx * dx + dy * dy) || 1;
+        x = PX[i] - dy / l * WJ[i] * wm * off; y = PY[i] + dx / l * WJ[i] * wm * off;
+        if (i === from) { ctx.moveTo(x, y); px = x; py = y; } else { ctx.quadraticCurveTo(px, py, (px + x) / 2, (py + y) / 2); px = x; py = y; }
+      }
+      ctx.lineTo(px, py);
+    }
+    // path samples from the arrow's tail backwards (index 0 = tail end next to the arrow, n-1 = far end of the trail)
+    function trailPts(n, e, span, len, arc, rip, ph, ripF, off) {
+      var j, u, ej, tl = len / span, e0 = e - off / span;
+      for (j = 0; j < n; j++) {
+        u = j / (n - 1); ej = e0 - u * tl; if (ej < 0) ej = 0;
+        PX[j] = 2 + span * ej; PY[j] = -arc * Math.sin(PI * ej) + Math.sin(u * ripF - ph) * rip * u * (0.4 + 0.6 * u);
+      }
+    }
+
+    // ---- one shot. o: { x, y, ang, m, D, fl, ik, sc, a, low, rm, seed, t (ms), pal? }
+    function drawShot(c, st, o) {
+      var fl = o.fl, ik = o.ik, a = o.a, i, j, n, span, e, sc = o.sc || 1, L, m = o.m, low = !!o.low, rm = !!o.rm, t = rm ? 0 : o.t || 0, seed = o.seed | 0; RM = rm; TT = t;
+      if (!(a > 0.01) || !(fl > 0) || !(m > 0)) return;
+      var pal = o.pal || null, vr = hs(7, seed), V = st, stb = base(st); BI = V === 'B1' ? 1 : V === 'B2' ? 2 : V === 'B3' ? 3 : V === 'B4' ? 4 : 0;
+      st = stb;
+      ctx = c; LOW = low;
+      c.save(); c.translate(o.x, o.y); c.rotate(o.ang); c.scale(m, m); c.lineCap = 'round'; c.lineJoin = 'round'; c.setLineDash(NOD);
+      GX = Math.sin(o.ang); GY = Math.cos(o.ang);   // world "down" in the local frame (droplets / embers fall)
+      L = (st === 'B' ? 18 : st === 'C' ? 16 : 17) * sc * (0.96 + 0.08 * vr);
+      var arc = 1.0 + 0.9 * vr;   // each shot lobs a little differently
+      span = o.D - 2; e = fl < 1 ? 1 - Math.pow(1 - fl, 1.55 + 0.3 * hs(3, seed)) : 1;
+      var born = ss(0, 0.1, fl), tf = 1 - ss(0.8, 1, fl), roll = rm ? 0.6 : seed * 1.7 + t * 0.016 * (0.8 + 0.4 * vr);
+      var clock = fl < 1 ? fl : 1 + ik * 0.55;
+      var tg = Math.atan2(-arc * PI * Math.cos(PI * e), span) + (rm ? 0 : 0.045 * Math.sin(t * 0.045 + seed) * (1 - fl));   // slight flutter that settles
+      var hx0 = 2 + span * e, hy0 = -arc * Math.sin(PI * e);
+      if (fl < 1) {
+        // ---------------- anticipation: a tiny mark appears at the landing point and tightens as the arrow arrives
+        var an = ss(0.72, 1, fl);
+        if (an > 0.02) anticipation(st, o.D, 0, an, a, low, pal);
+        // ---------------- layered trail
+        if (st === 'A') {   // red ink ribbon: soft wash, core, bright centre, gold hairline
+          n = low ? 9 : 16; trailPts(n, e, span, 21 * sc * born * tf, arc, 0.85, t * 0.02, 5.2, L * 0.86);
+          for (j = 0; j < n; j++) WJ[j] = 0.95 * Math.pow(1 - j / (n - 1), 1.25) * (0.55 + 0.45 * Math.min(1, j / 2));
+          if (!low) { c.globalAlpha = a * 0.22; edges(n, 2.3, false, 0); ribbonPath(n); c.fillStyle = pal ? pal.mid : K_RED; c.fill(); }
+          c.globalAlpha = a; edges(n, 1, false, 0); ribbonPath(n); c.strokeStyle = K_INK; c.lineWidth = 0.7; c.stroke(); c.fillStyle = pal ? pal.mid : K_RED; c.fill();
+          edges(n, 0.55, false, 0); ribbonPath(n); c.fillStyle = pal ? pal.light : K_REDHI; c.fill();
+          centreLine(n, 0, Math.floor(n * 0.7), 0, 1); c.strokeStyle = K_GOLD; c.lineWidth = 0.22; c.globalAlpha = a * 0.9; c.stroke();
+          motes(st, n, clock, fl, e, span, arc, a, low, seed, L, pal);
+        } else if (st === 'B') {   // hairline + soft falloff + after-images + twinkling motes
+          n = low ? 6 : 10; trailPts(n, e, span, 24 * sc * born * tf, arc, 0, 0, 0, L * 0.9);
+          for (j = 0; j < n; j++) WJ[j] = 0.36 * Math.pow(1 - j / (n - 1), 1.1);
+          var wd = pal ? pal.light : K_WHITE;
+          if (!low) { c.globalAlpha = a * 0.13; edges(n, 3.2, false, 0); ribbonPath(n); c.fillStyle = pal ? pal.mid : K_GOLDHI; c.fill(); c.globalAlpha = a * 0.2; edges(n, 1.9, false, 0); ribbonPath(n); c.fill(); }
+          c.globalAlpha = a * 0.5; edges(n, 1, false, 0); ribbonPath(n); c.fillStyle = wd; c.fill();
+          var nc = low ? 2 : 3;
+          for (i = nc; i >= 1; i--) {
+            var gE = Math.max(0, e - i * 7.5 * born * tf / span), gx = 2 + span * gE, gy = -arc * Math.sin(PI * gE), ga = a * (0.5 - i * 0.12) * Math.min(1, born * 1.5);
+            if (ga <= 0.02) continue;
+            c.save(); c.translate(gx, gy); c.rotate(tg); c.globalAlpha = ga;
+            c.beginPath(); c.moveTo(-4.4, 0); c.lineTo(-L * 0.8, 0); c.strokeStyle = wd; c.lineWidth = 0.6 - i * 0.1; c.stroke();
+            c.beginPath(); c.moveTo(0.8, 0); c.lineTo(-2.4, -1.4); c.lineTo(-5, 0); c.lineTo(-2.4, 1.4); c.closePath(); c.strokeStyle = K_GOLD; c.lineWidth = 0.42; c.stroke();
+            c.restore();
+            if (BI === 4 && !low) {   // B4: small white feather echoes riding each after-image (they fade with it)
+              for (var fi = 0; fi < 2; fi++) { var sgn = fi ? 1 : -1, fxp = gx - L * (0.62 + 0.16 * fi), fyp = gy + sgn * (1.9 + 0.5 * Math.sin(t * 0.02 + i + fi * 2 + seed));
+                feather(fxp, fyp, 3.0 - i * 0.4, tg + sgn * (0.5 + 0.3 * Math.sin(t * 0.017 + fi + i)) + PI, t * 0.012 + fi * 1.9 + i, Math.min(1, ga * 2.2), 0); }
+            }
+          }
+          motes(st, n, clock, fl, e, span, arc, a, low, seed, L, pal);
+        } else {   // calligraphy brush: wash, ragged ink core, gold rim, red edge, dry-brush gaps, ink drips
+          n = low ? 10 : 18; trailPts(n, e, span, 25 * sc * born * tf, arc, 1.2, t * 0.012, 3.4, L * 0.84);
+          for (j = 0; j < n; j++) { var u = j / (n - 1); WJ[j] = 1.3 * Math.pow(1 - u, 0.8) * (0.5 + 0.5 * ss(0, 0.16, u)) * (0.9 + 0.1 * Math.sin(u * 18)); }
+          if (!low) { c.globalAlpha = a * 0.2; edges(n, 2.2, true, seed + 5); ribbonPath(n); c.fillStyle = K_INK; c.fill(); }
+          c.globalAlpha = a; edges(n, 1, !low, seed); ribbonPath(n); c.fillStyle = K_INK; c.fill();
+          c.strokeStyle = K_GOLD; c.lineWidth = 0.28; c.globalAlpha = a * 0.85; centreLine(n, 0, Math.floor(n * 0.55), 0.95, 1); c.stroke();
+          if (!low) {
+            c.globalAlpha = a * 0.8; c.strokeStyle = pal ? pal.light : K_REDHI; c.lineWidth = 0.22; centreLine(n, 1, Math.floor(n * 0.75), -0.72, 1); c.stroke();
+            c.strokeStyle = K_GOLDHI; c.lineWidth = 0.2; c.setLineDash([1.6, 1.1, 0.5, 1.4]); c.lineDashOffset = -t * 0.01; centreLine(n, 2, n - 3, 0.1, 1); c.stroke(); c.setLineDash(NOD);
+          }
+          motes(st, n, clock, fl, e, span, arc, a, low, seed, L, pal);
+        }
+        // ---------------- the arrow
+        c.save(); c.translate(hx0, hy0); c.rotate(tg); c.globalAlpha = a * Math.min(1, born * 2.2); if (V === 'B3') orbit(0, 0, 0, 0, L * (0.62 + 0.38 * born), roll, t, a * Math.min(1, born * 2.2), low, rm, -1, 1, seed);
+        arrowBody(st, L * (0.62 + 0.38 * born), roll, t, V);
+        if (V === 'B3') orbit(0, 0, 0, 0, L * (0.62 + 0.38 * born), roll, t, a * Math.min(1, born * 2.2), low, rm, 1, 1, seed);
+        c.restore();
+      }
+      // ---------------- landing: stuck arrow quivers while the multi-stage impact plays; leftovers of the trail keep living
+      if (fl >= 1 && ik < 1) {
+        var tgE = Math.atan2(arc * PI, span), q = ik;
+        n = low ? 9 : 16; trailPts(n, 1, span, 1, arc, 0, 0, 0, 0);
+        motes(st, n, clock, 1, 1, span, arc, a, low, seed, L, pal);
+        var sa = a * (1 - ss(0.4, 0.68, q));
+        if (sa > 0.02) { c.save(); c.translate(o.D, 0); c.rotate(tgE + (rm ? 0 : 0.2 * Math.exp(-q * 9) * Math.sin(q * 46))); c.globalAlpha = sa; c.translate(-1.8, 0); if (V === 'B3') orbit(0, 0, 0, 0, L * 0.8, roll, t, sa, low, rm, -1, 1 - ss(0.3, 0.6, q), seed);
+        arrowBody(st, L * 0.8, roll, t, V);
+        if (V === 'B3') orbit(0, 0, 0, 0, L * 0.8, roll, t, sa, low, rm, 1, 1 - ss(0.3, 0.6, q), seed);
+        c.restore(); }
+        impact(st, o.D, 0, ik, sc, a, low, rm, seed, pal, t, tgE);
+      }
+      c.setLineDash(NOD); c.globalAlpha = 1; c.restore();
+    }
+    // particles shed along the path, each a pure function of the flight clock: born at a fixed point, drifts and fades
+    function motes(st, n, clock, fl, e, span, arc, a, low, seed, L, pal) {
+      var np = low ? 4 : 10, p, tb, age, life, q, ee, x, y, r, d, rot;
+      if (st === 'B' && BI) { fMotes(BI, clock, fl, span, arc, a, low, seed, L, RM, TT); return; }
+      for (p = 0; p < np; p++) {
+        tb = (p + 0.2 + 0.6 * hs(p, seed)) / np * Math.min(1, clock);
+        life = (st === 'C' ? 0.36 : 0.3) * (0.7 + 0.6 * hs(p + 11, seed)); age = clock - tb; if (age <= 0 || age >= life) continue;
+        q = age / life; ee = 1 - Math.pow(1 - Math.min(tb, 1), 1.55 + 0.3 * hs(3, seed));
+        x = 2 + span * ee - L * 0.8 - 1; y = -arc * Math.sin(PI * ee);
+        d = (hs(p + 3, seed) - 0.5) * 5 * eo(q);
+        x += -GY * 0 + 0; y += d + 3.2 * q * q * (st === 'C' ? 1.2 : 0.8) * GY; x += 3.2 * q * q * GX * (st === 'C' ? 1.2 : 0.8);
+        r = (0.5 + 0.35 * hs(p + 6, seed)) * (1 - q * 0.7); a = a || 1;
+        ctx.globalAlpha = a * (1 - ss(0.55, 1, q));
+        if (st === 'A') { rot = hs(p, seed) * TAU + q * 4; if (p % 3 === 0) leaf(x, y, r * 2.1, rot, K_WHITE, K_INK); else { ctx.beginPath(); ctx.moveTo(x, y - r * 1.3); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r * 1.3); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fillStyle = p & 1 ? K_GOLD : K_GOLDHI; ctx.fill(); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.18; ctx.stroke(); } }
+        else if (st === 'B') { twinkle(x, y, r * 1.5 * (0.6 + 0.4 * Math.abs(Math.sin(q * 9 + p))), q * 2 + p, p & 1 ? K_WHITE : K_GOLDHI, 0); }
+        else { drop(x, y, r * 1.1, 0.3 + q, 1 + 0.9 * (1 - q), K_INK, K_GOLD); }
+      }
+      ctx.globalAlpha = 1;
+    }
+    function anticipation(st, x, y, k, a, low, pal) {
+      ctx.globalAlpha = a * k;
+      if (st === 'A') { twinkle(x, y, 1.1 + 1.2 * k, 0.4, K_GOLDHI, K_INK); }
+      else if (st === 'B') { ctx.beginPath(); ctx.arc(x, y, 1.5 + 5.5 * (1 - k), 0, TAU); ctx.strokeStyle = K_INK; ctx.lineWidth = 0.8; ctx.stroke(); ctx.strokeStyle = K_WHITE; ctx.lineWidth = 0.38; ctx.stroke(); }
+      else { ctx.beginPath(); ctx.ellipse(x, y, 0.9 + 1.5 * k, 0.7 + 1.1 * k, 0.4, 0, TAU); ctx.fillStyle = K_INK; ctx.fill(); ctx.strokeStyle = K_GOLD; ctx.lineWidth = 0.3; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+    // multi-stage impact: hit spark (0..0.2) -> style burst + debris (0.04..0.7) -> fade / settle (0.55..1)
+    function impact(st, x, y, q, sc, a, low, rm, seed, pal, t, dirA) {
+      var i, an, d, r, e = eo(q * 2.6), fade = 1 - ss(0.5, 1, q), qs = cl(q / 0.22), spark = qs < 1 ? Math.sin(qs * PI * 0.5 + 0.2) * (1 - ss(0.55, 1, qs)) : 0;
+      ctx.globalAlpha = a;
+      // stage 1: crisp hit spark, shock spokes
+      if (spark > 0.03) {
+        var sr = (4.2 + 2.6 * qs) * sc;
+        star(x, y, sr * spark + 0.4, sr * 0.14, 0.6, K_WHITE, st === 'C' ? K_GOLD : K_INK, 0.38, 4);
+        ctx.beginPath(); var ns = low ? 4 : 8;
+        for (i = 0; i < ns; i++) { an = i * TAU / ns + 0.3 + 0.2 * hs(i, seed); ctx.moveTo(x + Math.cos(an) * sr * (0.9 + 0.3 * qs), y + Math.sin(an) * sr * (0.9 + 0.3 * qs)); ctx.lineTo(x + Math.cos(an) * sr * (1.5 + 1.4 * qs), y + Math.sin(an) * sr * (1.5 + 1.4 * qs)); }
+        ctx.strokeStyle = st === 'A' ? K_GOLD : st === 'B' ? K_WHITE : K_GOLD; ctx.lineWidth = 0.34 * (1 - qs * 0.6); ctx.globalAlpha = a * (1 - qs); ctx.stroke(); ctx.globalAlpha = a;
+      }
+      var qb = cl((q - 0.04) / 0.6);
+      if (BI) fImpact(BI, x, y, q, sc, a, low, rm, seed, t);
+      if (st === 'A') {   // gold star-burst + red ring + feather flecks and gold specks
+        r = 5.2 * sc * eo(qb * 2.4) * fade;
+        if (r > 0.3) { star(x, y, r, r * 0.2, 0.2 + q * 0.5, K_GOLD, K_INK, 0.5, 4); ctx.save(); ctx.beginPath(); ctx.rect(x - r * 2, y, r * 4, r * 2); ctx.clip(); star(x, y, r, r * 0.2, 0.2 + q * 0.5, K_GOLDD, K_GOLDD, 0, 4); ctx.restore(); star(x, y, r * 0.55, r * 0.12, 0.2 + q * 0.5 + 0.39, K_GOLDHI, K_INK, 0.3, 4); star(x, y, r, r * 0.2, 0.2 + q * 0.5, 'rgba(0,0,0,0)', K_INK, 0.5, 4); }
+        ctx.beginPath(); ctx.arc(x, y, 1.3 + 5.2 * eo(q * 1.4), 0, TAU); ctx.globalAlpha = a * Math.pow(1 - q, 1.6); ctx.strokeStyle = pal ? pal.mid : K_RED; ctx.lineWidth = 0.55 * (1 - q * 0.6); ctx.stroke();
+        var nf = low ? 3 : 7;
+        for (i = 0; i < nf; i++) {
+          an = i * TAU / nf + 0.5 + hs(i, seed) * 0.6; d = (2.5 + 6.5 * hs(i + 9, seed)) * eo(q * 1.5); r = 1 - ss(0.45, 1, q);
+          var fy = d * Math.sin(an) + 3.5 * q * q * (GY) * 2, fxp = d * Math.cos(an) + 3.5 * q * q * GX * 2;
+          ctx.globalAlpha = a * r; if (r > 0.05) { if (i % 3 === 0) { ctx.beginPath(); ctx.arc(x + fxp, y + fy, 0.5 * r + 0.15, 0, TAU); ctx.fillStyle = K_GOLD; ctx.fill(); } else leaf(x + fxp, y + fy, 1.5 * (0.7 + 0.3 * hs(i, seed)), an + q * 6 * (i & 1 ? 1 : -1), i & 1 ? K_WHITE : K_GOLDHI, K_INK); }
+        }
+      } else if (st === 'B') {   // ring pop (double ring), 4-point flare, starlets
+        var rr = 1 + 6.2 * eo(q * 1.8), ra = Math.pow(1 - cl(q * 1.2), 1.4);
+        if (ra > 0.02) { ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU); ctx.globalAlpha = a * ra; ctx.strokeStyle = K_INK; ctx.lineWidth = 1.05; ctx.stroke(); ctx.strokeStyle = pal ? pal.light : K_WHITE; ctx.lineWidth = 0.55; ctx.stroke();
+          if (!low) { ctx.beginPath(); ctx.arc(x, y, rr * 0.6, 0, TAU); ctx.strokeStyle = K_GOLD; ctx.lineWidth = 0.4; ctx.globalAlpha = a * ra * 0.85; ctx.stroke(); } }
+        r = 3.8 * sc * eo(qb * 3) * (1 - ss(0.2, 0.6, qb)); ctx.globalAlpha = a;
+        if (r > 0.3) { star(x, y, r, r * 0.16, 0, K_WHITE, K_INK, 0.3, 2); star(x, y, r * 0.7, r * 0.12, PI / 2, K_GOLDHI, K_INK, 0.25, 2); }
+        for (i = 0; i < (low ? 3 : 6); i++) {
+          an = i * TAU / 6 + 0.4 + hs(i, seed) * 0.5; d = (2.5 + 7 * hs(i + 4, seed)) * eo(q * 1.6); r = (0.6 + 0.4 * hs(i + 1, seed)) * (1 - ss(0.25, 0.95, q)) * (0.55 + 0.45 * Math.abs(Math.sin(q * 14 + i)));
+          if (r > 0.08) { ctx.globalAlpha = a; twinkle(x + Math.cos(an) * d, y + Math.sin(an) * d, r * 1.4, an + q * 3, i & 1 ? K_GOLD : K_WHITE, K_INK); }
+        }
+      } else {   // ink splash: ragged blot with splat spikes, gold rim, flung droplets that fall
+        var R = 3.7 * sc * (0.4 + 0.6 * eo(qb * 3)) * (1 - 0.55 * ss(0.5, 1, q)), nb = low ? 9 : 14;
+        ctx.globalAlpha = a;
+        if (R > 0.3) {
+          ctx.beginPath();
+          for (i = 0; i < nb; i++) { an = i * TAU / nb; r = R * (i & 1 ? 0.5 + 0.2 * hs(i, seed) : (low ? 1 : 1.0 + 0.5 * hs(i + 7, seed) * (1 - ss(0.2, 0.7, q)))); ctx.lineTo(x + Math.cos(an) * r, y + Math.sin(an) * r * 0.9); }
+          ctx.closePath(); ctx.fillStyle = K_INK; ctx.fill(); ctx.strokeStyle = K_GOLD; ctx.lineWidth = 0.5; ctx.stroke();
+          ctx.beginPath(); ctx.arc(x - R * 0.22, y - R * 0.28, R * 0.2, 0, TAU); ctx.fillStyle = pal ? pal.mid : K_RED; ctx.fill();
+          ctx.beginPath(); ctx.arc(x + R * 0.18, y - R * 0.34, R * 0.1, 0, TAU); ctx.fillStyle = K_GOLDHI; ctx.fill();
+        }
+        var nd = low ? 4 : 9;
+        for (i = 0; i < nd; i++) {
+          an = dirA + PI + (hs(i, seed) - 0.5) * 3.4; var v = 4 + 9 * hs(i + 5, seed); d = v * eo(q * 1.4 + 0.05);
+          var dx = Math.cos(an) * d + 5 * q * q * GX * (1 + hs(i, seed)), dy = Math.sin(an) * d + 5 * q * q * GY * (1 + hs(i, seed));
+          r = (0.45 + 0.65 * hs(i + 2, seed)) * (1 - ss(0.35, 1, q));
+          if (r > 0.1) { ctx.globalAlpha = a; ctx.beginPath(); ctx.moveTo(x + dx, y + dy); ctx.lineTo(x + dx - Math.cos(an) * r * 2.4 * (1 - q), y + dy - Math.sin(an) * r * 2.4 * (1 - q)); ctx.strokeStyle = K_INK; ctx.lineWidth = r * 1.1; ctx.stroke(); drop(x + dx, y + dy, r, an, 1.15, i === 3 ? K_RED : K_INK, K_GOLD); }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // ================================================================ B1..B4: small white feathers on top of the Celestial Streak (B) base
+    // feather motes shed along the path (B1) or drifting down behind the arrow (B4 tail). Pure function of the flight clock.
+    function fMotes(BI, clock, fl, span, arc, a, low, seed, L, RM, TT) {
+      var np = BI === 1 ? (low ? 4 : 8) : BI === 4 ? (low ? 2 : 4) : BI === 3 ? (low ? 2 : 4) : (low ? 2 : 5), p, tb, age, life, q, ee, x, y, rot, len;
+      var keep = BI !== 1 && BI !== 4 ? 0.5 : 1;   // B2 / B3 keep a few of B's twinkles
+      for (p = 0; p < np; p++) {
+        tb = (p + 0.2 + 0.6 * hs(p, seed)) / np * Math.min(1, clock);
+        life = (BI === 1 ? 0.42 : BI === 4 ? 0.4 : 0.3) * (0.75 + 0.5 * hs(p + 11, seed)); age = clock - tb; if (age <= 0 || age >= life) continue;
+        q = age / life; ee = 1 - Math.pow(1 - Math.min(tb, 1), 1.55 + 0.3 * hs(3, seed));
+        x = 2 + span * ee - L * 0.85; y = -arc * Math.sin(PI * ee);
+        var sway = RM ? 0 : Math.sin(q * 7 + p * 1.7 + seed) * 1.1 * q;
+        if (BI === 1) {          // B1: shed feathers drift sideways, sway and slowly sink, tumbling as they go
+          x += -(1.5 + 3.5 * hs(p + 5, seed)) * q + (hs(p + 3, seed) - 0.5) * 2 * q; y += (hs(p + 3, seed) - 0.5) * 4 * q + sway + 4.5 * q * q * GY; x += 4.5 * q * q * GX;
+        } else if (BI === 4) {   // B4: a few feathers left behind float down
+          x += -2 * q; y += sway * 0.6 + 5 * q * GY; x += 5 * q * GX;
+        } else {                 // B2 / B3: some twinkles stay
+          x += 3.2 * q * q * GX; y += (hs(p + 3, seed) - 0.5) * 5 * eo(q) + 3.2 * q * q * GY;
+          ctx.globalAlpha = a * (1 - ss(0.55, 1, q)) * 0.8; twinkle(x, y, 0.9 * (1 - q * 0.6), q * 2 + p, p & 1 ? K_WHITE : K_GOLDHI, 0); continue;
+        }
+        len = (BI === 1 ? 3.1 : 2.7) * (0.85 + 0.3 * hs(p + 6, seed)) * (1 - 0.25 * q);
+        rot = hs(p, seed) * TAU + (RM ? 0 : q * (4 + 3 * hs(p + 2, seed)) * (p & 1 ? 1 : -1)) + (BI === 4 ? PI * 0.5 : 0);
+        ctx.globalAlpha = a;
+        feather(x, y, len, rot, RM ? 0.3 : q * 9 + p * 1.3, (1 - ss(0.5, 1, q)) * Math.min(1, q * 8 + 0.25), 0);
+      }
+      ctx.globalAlpha = a;
+    }
+    // B3: tiny feathers orbiting the shaft along a helix. side -1 draws the ones behind the arrow, +1 the ones in front of it.
+    function orbit(zz, hx, hy, tg, L, roll, TT, alpha, low, RM, side, fade, seed) {
+      if (!(alpha > 0.02) || !(fade > 0.02)) return;
+      var n = low ? 3 : 5, i, ph, along, off, depth, len, behind;
+      ctx.save(); ctx.translate(hx, hy); ctx.rotate(tg);
+      for (i = 0; i < n; i++) {
+        ph = i * TAU / n + roll * 1.15 + seed * 0.3; depth = Math.cos(ph); behind = depth < 0 ? -1 : 1;
+        if (behind !== side) continue;
+        along = -L * 0.18 - L * 0.62 * (i / (n - 1)) - 0.6 * Math.sin(ph * 2); off = Math.sin(ph) * 2.9;
+        len = 2.5 * (0.8 + 0.25 * depth) * (i & 1 ? 0.9 : 1);
+        // the feather points along its orbit: tangent of the helix
+        var rot = Math.atan2(Math.cos(ph) * 2.9, -L * 0.05) * 0.35 + PI + (RM ? 0 : 0.25 * Math.sin(TT * 0.02 + i));
+        feather(along, off, len, rot, RM ? 0.2 : ph * 0.5 + TT * 0.004, alpha * fade * (depth < 0 ? 0.72 : 1), 0);
+      }
+      ctx.restore();
+    }
+    // impact feathers for B1..B4 (all keep B's double ring pop and starlets)
+    function fImpact(BI, x, y, q, sc, a, low, RM, seed, TT) {
+      var i, n, an, d, len, fade, rot, sgn;
+      if (BI === 1) {          // a few feathers drift up and away from the hit, then fall
+        n = low ? 2 : 4;
+        for (i = 0; i < n; i++) { an = -PI / 2 + (hs(i, seed) - 0.5) * 2.6; d = (3 + 5 * hs(i + 3, seed)) * eo(q * 1.6);
+          fade = 1 - ss(0.4, 1, q); if (fade <= 0.03) continue;
+          feather(x + Math.cos(an) * d + 2 * q * q * GX * 3, y + Math.sin(an) * d + 4 * q * q * GY * 3, 2.8, an + (RM ? 0 : q * 5) + PI * 0.5, RM ? 0.2 : q * 8 + i, fade, 0); }
+      } else if (BI === 2) {   // feathers burst out of the hit and tumble down
+        n = low ? 3 : 6;
+        for (i = 0; i < n; i++) { an = i * TAU / n + 0.35 + hs(i, seed) * 0.5; d = (2 + 7.5 * hs(i + 2, seed)) * eo(q * 1.9);
+          fade = 1 - ss(0.42, 1, q); if (fade <= 0.03) continue;
+          var bx = x + Math.cos(an) * d + 3 * q * q * GX * 2.2, by = y + Math.sin(an) * d + 3 * q * q * GY * 2.2;
+          feather(bx, by, 3.2 * (0.85 + 0.3 * hs(i + 8, seed)) * (1 - 0.2 * q), an + (RM ? 0 : q * 6 * (i & 1 ? 1 : -1)), RM ? 0.3 : q * 10 + i * 1.1, fade, 0); }
+      } else if (BI === 3) {   // the orbiting feathers are flung outward in a spiral
+        n = low ? 3 : 5;
+        for (i = 0; i < n; i++) { an = i * TAU / n + 0.2 + q * 2.2; d = 2 + (4 + 3 * hs(i + 4, seed)) * eo(q * 1.7);
+          fade = 1 - ss(0.4, 1, q); if (fade <= 0.03) continue;
+          feather(x + Math.cos(an) * d, y + Math.sin(an) * d * 0.9, 2.5, an + PI / 2 + (RM ? 0 : q * 4), RM ? 0.2 : q * 8 + i, fade, 0); }
+      } else {                 // B4: a feather-puff ring: feathers fly out in a ring, spin, then drift down
+        n = low ? 5 : 8;
+        var R = 1.5 + 7 * eo(q * 1.7);
+        for (i = 0; i < n; i++) { an = i * TAU / n + 0.2 + q * 0.9;
+          fade = 1 - ss(0.45, 1, q); if (fade <= 0.03) continue;
+          var px = x + Math.cos(an) * R + 2.5 * q * q * GX * 2, py = y + Math.sin(an) * R * 0.92 + 2.5 * q * q * GY * 2;
+          feather(px, py, 2.9 * (1 - 0.15 * q), an + PI / 2 + (RM ? 0 : Math.sin(q * 6 + i) * 0.5), RM ? 0.3 : q * 7 + i * 0.8, fade, 0); }
+      }
+      ctx.globalAlpha = a;
+    }
+    return { drawShot: drawShot, norm: norm, STYLES: ['A', 'B', 'C', 'B1', 'B2', 'B3', 'B4'], NAMES: { A: 'Gold Feather', B: 'Celestial Streak', C: 'Brushstroke Arrow', B1: 'Celestial Streak + shed feathers', B2: 'Celestial Streak + white fletching', B3: 'Celestial Streak + orbiting feathers', B4: 'Celestial Streak + feather echoes' }, RANGE: 70, FLIGHT_MS: 160, IMPACT_MS: 110 };
+  })();
+  /*HBV2-END*/
+  function deliverBowV2(ctx) {   // Heavenly Bow with a v2 style: element-tinted trail, element sparks, small crisp hit
+    var g = S.g, ts = S.ts, k = S.k, H = S.H, C = S.C, x0 = g.mx, y0 = g.my, m = 0.46 * k, flight = HBV2.FLIGHT_MS * ts;
+    setFlight(x0, y0, S.tx, S.ty, H, flight, 2 * k);
+    gather(ctx, x0, y0, 0, H, 3.4 * k);
+    if (S.age >= H && S.age < H + 110 * ts) { var ru = clamp01((S.age - H) / (110 * ts)); ringStroke(ctx, x0 + 2 * k * ru, y0, (2 + 6 * ru) * k * 0.45, 0.8 * k * (1 - ru), C.light, S.A * (1 - ru), 2.2); }
+    if (S.age > H) {
+      var dx = S.tx - x0, dy = S.ty - y0, dist = Math.sqrt(dx * dx + dy * dy) || 60;
+      HBV2.drawShot(ctx, S.hbs, { x: x0, y: y0, ang: Math.atan2(dy, dx), m: m, D: dist / m, fl: clamp01((S.age - H) / flight), ik: clamp01((S.age - H - flight) / (HBV2.IMPACT_MS * ts)), sc: 1, a: S.A, low: S.low, rm: S.rm, seed: S.seed, t: S.age, pal: { mid: C.mid, light: C.light } });
+      emitAlong(ctx, 1, S.low ? 2 : 5, H, H + flight, 240 * ts, 0.012 * k, 19);
+    }
+  }
   function deliverBow(ctx) {
     var g = S.g, ts = S.ts, k = S.k, H = S.H, C = S.C, heaven = S.kind === 'heavenbow';
+    if (S.hbs) { deliverBowV2(ctx); return; }
     var flight = 100 * ts, x0 = g.mx, y0 = g.my;
     setFlight(x0, y0, S.tx, S.ty, H, flight, 2 * k);
     gather(ctx, x0, y0, 0, H, (heaven ? 4.2 : 3.4) * k);   // the element gathers on the nocked arrow
@@ -953,6 +1391,7 @@ const ElementFX = (function (root) {
       S.ctx = ctx; S.taper = 1.4; S.sharp = false; S.el = el; S.C = EL[el].colors; S.cls = cls; S.kind = kind; S.tier = tier; S.god = tier >= 5; S.low = low; S.rm = rm;
       S.age = age; S.H = H; S.P = P; S.ts = P / ATTACK_MS; S.seed = seed; S.parts = 0; S.g = g;
       S.k = (0.86 + 0.07 * (tier - 1)) * fxK * fin(cfg.scale, 1);
+      S.hbs = kind === 'heavenbow' ? HBV2.norm(info.heavenlyBowStyle != null ? info.heavenlyBowStyle : hero.heavenlyBowStyle != null ? hero.heavenlyBowStyle : cfg.heavenlyBowStyle) : '';
       S.A = clamp01(fin(info.alpha, 1)) * (1 - sstep(P * 0.86, P + 25, age));
       S.tS = H * 0.5; S.tE = H + 105 * S.ts; S.a0 = g.a0; S.a1 = g.aE; S.R = g.R * (kind === 'scythe' ? 1.2 : 1) * (0.55 + 0.45 * S.k);
       S.fHit = clamp01((g.aH - g.a0) / (g.aE - g.a0)); if (S.fHit < 0.3) S.fHit = 0.3; if (S.fHit > 0.75) S.fHit = 0.75;
@@ -1049,7 +1488,7 @@ const ElementFX = (function (root) {
 
   return {
     VERSION: VERSION, ELEMENTS: ELEMENTS, ELEMENT_IDS: ELEMENT_IDS, ATTACK_MS: ATTACK_MS, HIT_MS: HIT_MS,
-    KINDS: KINDS, drawAttack: drawAttack, drawElementIcon: drawElementIcon, resolveElement: resolveElement,
+    KINDS: KINDS, HEAVENLY_BOW_STYLES: HBV2.NAMES, drawAttack: drawAttack, drawElementIcon: drawElementIcon, resolveElement: resolveElement,
     element: function (id) { return EL[resolveElement(id)]; }, weaponKind: weaponKind, tierOf: tierOf,
     config: config, beginFrame: beginFrame, stats: stats, resetStats: resetStats, reducedMotion: reducedMotion,
     _timing: function (on) { STATS.timing = !!on; }
