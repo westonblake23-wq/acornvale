@@ -491,21 +491,21 @@
     for (var i = 0; i < P.leaves.length; i++) {
       var l = P.leaves[i];
       l.y += l.vy * dt / H; l.x += (l.vx + Math.sin(t * l.sway + l.ph) * 18) * dt / W; l.rot += l.vr * dt;
-      if (l.y > 1.06) { l.y = -0.06; l.x = Math.random(); }
-      if (l.x > 1.06) l.x = -0.06;
+      if (l.y > 1.06) l.y -= 1.12;
+      if (l.x > 1.06) l.x -= 1.12;
     }
     for (var pi = 0; pi < P.petals.length; pi++) {
       var p = P.petals[pi];
       p.dx = (p.vx + Math.sin(t * p.sway + p.ph) * 26); p.dy = p.vy + Math.cos(t * p.sway * 0.7 + p.ph) * 10;
       p.y += p.dy * dt / H; p.x += p.dx * dt / W; p.rot += p.vr * dt;
-      if (p.y > 1.06) { p.y = -0.06; p.x = Math.random() * 0.9 - 0.1; }
-      if (p.x > 1.08) p.x = -0.08;
+      if (p.y > 1.06) p.y -= 1.12;
+      if (p.x > 1.08) p.x -= 1.16;
     }
     for (var j = 0; j < P.acorns.length; j++) {
       var a = P.acorns[j];
       a.y += a.vy * dt / H; a.x += (a.vx + Math.sin(t * 0.9 + a.ph) * 8) * dt / W; a.rot += a.vr * dt;
-      if (a.y > 1.06) { a.y = -0.08; a.x = Math.random(); }
-      if (a.x > 1.06) a.x = -0.06;
+      if (a.y > 1.06) a.y -= 1.14;
+      if (a.x > 1.06) a.x -= 1.12;
     }
   }
   function drawLeaves(ctx, far) {

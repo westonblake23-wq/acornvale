@@ -52,7 +52,7 @@ function pnoise(seed, freqs, falloff = 0.85) {
 }
 
 /** Call fn at x and at its wrapped copies so shapes crossing the tile edge stay seamless. */
-let curR = Math.random; // the active layer's rng, set by buildStep
+let curR = rng(1); // the active layer's rng, set by buildStep. Never Math.random: a rebuild must not re-roll.
 function rep(x, half, fn) {
   // Callbacks that take a second arg get the same private rng for every copy,
   // so randomized shapes are identical on both sides of the seam.
@@ -531,7 +531,8 @@ THEMES.orchard = {
       const pal = { light: "#ffe2a6", base: "#f4a38a", shade: "#8a5d9e", lx: -0.3, rim: "#fff1c8" };
       for (let i = 0; i < 7; i += 1) {
         const x = (i + r() * 0.5) * (TILE / 7), cw = 150 + r() * 220, ch = 34 + r() * 40;
-        rep(x, cw, (xx, r) => cloud(g, xx, h - 40 - r() * 300, cw, ch, pal, rng(i * 17 + 3)));
+        const y = h - 40 - r() * 300;
+        rep(x, cw, (xx) => cloud(g, xx, y, cw, ch, pal, rng(i * 17 + 3)));
       }
     } },
     { id: "far", h: 260, p: 0.06, dy: -40, paint(g, w, h, r) {
@@ -595,7 +596,8 @@ THEMES.hollow = {
       const pal = { light: "#7a3a44", base: "#4a2434", shade: "#ff7a3c", lx: 0, rim: "#ff9a5a" };
       for (let i = 0; i < 6; i += 1) {
         const x = (i + r() * 0.6) * (TILE / 6), cw = 200 + r() * 220, ch = 40 + r() * 40;
-        rep(x, cw, (xx, r) => cloud(g, xx, h - 120 - r() * 220, cw, ch, pal, rng(i * 13 + 1)));
+        const y = h - 120 - r() * 220;
+        rep(x, cw, (xx) => cloud(g, xx, y, cw, ch, pal, rng(i * 13 + 1)));
       }
     } },
     { id: "far", h: 330, p: 0.06, dy: -44, paint(g, w, h, r) {
@@ -674,7 +676,8 @@ THEMES.glass = {
       const pal = { light: "#ffffff", base: "#eef6ff", shade: "#b8cce8", lx: -0.25 };
       for (let i = 0; i < 7; i += 1) {
         const x = (i + r() * 0.5) * (TILE / 7), cw = 180 + r() * 200, ch = 28 + r() * 30;
-        rep(x, cw, (xx, r) => cloud(g, xx, h - 60 - r() * 300, cw, ch, pal, rng(i * 7 + 2)));
+        const y = h - 60 - r() * 300;
+        rep(x, cw, (xx) => cloud(g, xx, y, cw, ch, pal, rng(i * 7 + 2)));
       }
     } },
     { id: "far", h: 320, p: 0.06, dy: -52, paint(g, w, h) {
@@ -743,7 +746,8 @@ THEMES.spire = {
       const pal = { light: "#8a86c8", base: "#4a4490", shade: "#2a2460", lx: -0.3, rim: "#e8e6ff" };
       for (let i = 0; i < 6; i += 1) {
         const x = (i + r() * 0.5) * (TILE / 6), cw = 160 + r() * 200, ch = 26 + r() * 30;
-        rep(x, cw, (xx, r) => cloud(g, xx, h - 30 - r() * 260, cw, ch, pal, rng(i * 23 + 9)));
+        const y = h - 30 - r() * 260;
+        rep(x, cw, (xx) => cloud(g, xx, y, cw, ch, pal, rng(i * 23 + 9)));
       }
     } },
     { id: "far", h: 360, p: 0.06, dy: -40, paint(g, w, h, r) {
@@ -794,7 +798,10 @@ THEMES.spire = {
       const ag = g.createLinearGradient(0, 0, 0, h); ag.addColorStop(0, "#3a3080"); ag.addColorStop(0.5, "#1e1a50"); ag.addColorStop(1, "#0e0c2a");
       g.fillStyle = ag; g.fillRect(0, 0, TILE, h);
       const pal = { light: "#b8b0f0", base: "#6a60b8", shade: "#2a2460", lx: 0 };
-      for (let i = 0; i < 10; i += 1) { const x = (i + r()) * (TILE / 10); rep(x, 260, (xx, r) => cloud(g, xx, 60 + r() * 50, 200 + r() * 100, 26, pal, rng(i + 200))); }
+      for (let i = 0; i < 10; i += 1) {
+        const x = (i + r()) * (TILE / 10), y = 60 + r() * 50, cw = 200 + r() * 100;
+        rep(x, cw, (xx) => cloud(g, xx, y, cw, 26, pal, rng(i + 200)));
+      }
       for (let i = 0; i < 60; i += 1) { g.fillStyle = rgba("#ffffff", 0.4 + r() * 0.6); g.fillRect(r() * TILE, 90 + r() * 70, 1.5, 1.5); }
     } },
   ],
@@ -1652,6 +1659,8 @@ function genericTheme(zone) {
 // ---------------------------------------------------------------- runtime
 
 let scene = null; // { key, theme, layers: [{ spec, canvas, ready }], queue, starCanvas }
+// Painted tiles stay for the life of the page. A resize must not roll a new cloud field.
+const bakedLayers = new Map();
 const sprites = {};
 
 function themeFor(zone) {
@@ -1677,7 +1686,7 @@ function ensureScene(zone, out = Math.min(2, globalThis.devicePixelRatio || 1), 
   const seed = hash(zone?.id || "x");
   const layers = theme.layers
     .map((spec) => ({ spec, seed: seed + theme.layers.indexOf(spec) * 101, canvas: null, failed: false, scale: spec.p >= 1 ? o : o * kk }));
-  scene = { key, theme, out: o, k: kk, layers };
+  scene = { key, zoneId: zone?.id || "x", theme, out: o, k: kk, layers };
   return scene;
 }
 
@@ -1716,7 +1725,10 @@ function inkPass(c, g, L) {
 }
 
 function layerSkipped(spec, low) {
-  return !!(low && (spec.id === "high" || spec.front));
+  // Drifting cloud layers are part of the picture. Skipping them and painting
+  // them later makes a new cloud field pop in over the grove.
+  if (spec.drift) return false;
+  return !!(low && spec.front);
 }
 
 function buildStep(sc, budgetMs = 12, low = false) {
@@ -1724,6 +1736,13 @@ function buildStep(sc, budgetMs = 12, low = false) {
   for (const L of sc.layers) {
     if (L.canvas || L.failed) continue;
     if (layerSkipped(L.spec, low)) continue;
+    const bakeId = `${sc.zoneId}|${L.spec.id}|${L.seed}|${L.scale}`;
+    const kept = bakedLayers.get(bakeId);
+    if (kept) {
+      L.canvas = kept.canvas;
+      L.top = kept.top;
+      continue;
+    }
     try {
       const { c, g } = makeCanvas(TILE, L.spec.h, L.scale);
       curR = rng(L.seed);
@@ -1744,6 +1763,7 @@ function buildStep(sc, budgetMs = 12, low = false) {
         L.canvas = cut.c;
       } else L.canvas = c;
       L.top = top; // device rows cropped off the top
+      bakedLayers.set(bakeId, { canvas: L.canvas, top: L.top });
     } catch (error) {
       L.failed = true;
       console.error("Acornvale world layer failed", sc.key, L.spec?.id || "", error);
@@ -1802,7 +1822,9 @@ function drawLayer(ctx, sc, L, view, shot, drop, horizonY, low = false) {
   const k = spec.p >= 1 ? 1 : sc.k;
   const S = L.scale;                       // device px per CSS px of this tile
   const tw = TILE * k, th = spec.h * k;    // CSS size of one tile copy
-  const drift = spec.drift && !low ? (now / 1000) * spec.drift : 0;
+  // Drift stays on in low mode. Turning it off snapped the field back to
+  // the start of the tile, which reads as a brand new cloud layout.
+  const drift = spec.drift ? (now / 1000) * spec.drift : 0;
   let bottom = horizonY + spec.dy * k + shot.y * (1 - spec.p);
   if (spec.anchor === "top") bottom = th - shot.y * spec.p * 0.2;
   if (spec.front) bottom = th;
@@ -1899,7 +1921,7 @@ let staticHold = "";
 
 function staticLayer(spec, low) {
   if (spec.front || layerSkipped(spec, low)) return false;
-  if (spec.drift && !low) return false;
+  if (spec.drift) return false;
   return true;
 }
 
@@ -1930,7 +1952,7 @@ export function drawBack(ctx, zone, map, view, shot, drop, now, opts = {}) {
   let blitted = false;
   for (const L of sc.layers) {
     if (L.spec.front || (low && L.spec.id === "high")) continue;
-    if (L.spec.drift && !low) {
+    if (L.spec.drift) {
       drawLayer(ctx, sc, L, view, shot, drop, horizonY, low);
       continue;
     }
