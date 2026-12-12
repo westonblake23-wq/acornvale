@@ -735,6 +735,11 @@ function stepWorld(world, players, dt, emit) {
     stepBody(player.body, map, dt, input);
     const locked = swingFace.get(player);
     if (locked && world.time < locked.until) player.body.facing = locked.facing;
+    // Walking on the ground faces the way the hero moves. stepBody already does this; this keeps
+    // facing in step with movement if anything left it stale, and leaves a swing's facing lock alone.
+    else if (player.body.onGround && !player.body.onLadder && Math.abs(player.body.vx) > 8) {
+      player.body.facing = player.body.vx < 0 ? -1 : 1;
+    }
     if (player.body.fell) {
       const derived = derive(player);
       sufferHit(player, Math.max(1, Math.round(derived.maxHp * 0.06)), "a long drop", emitFor(emit, player));

@@ -181,6 +181,34 @@ function applyWeaponMetrics(animHero) {
   animHero.bodyMetrics = { ...existing, tip };
 }
 
+// Facing fix: the live server can leave "facing" stale (it stays at the last value while the hero
+// walks the other way), so the painted hero never turns. While a hero walks on the ground, face the
+// way it moves. If the server's facing disagreed with the movement, keep that movement facing while
+// idle, attacking, jumping or climbing; otherwise trust the server (attack aim, etc.).
+const facingMemo = new Map();
+export function walkFacing(hero, pose) {
+  const server = hero.facing < 0 ? -1 : 1;
+  const key = hero.id || hero.name || "hero";
+  const memo = facingMemo.get(key) || { face: server, stale: false, seen: 0 };
+  memo.seen = Date.now();
+  const moving = Math.abs(hero.vx || 0) > 8;
+  const grounded = hero.onGround !== false && !hero.onLadder;
+  const busy = pose === "attack" || pose === "skill" || pose === "down";
+  if (moving && grounded && !busy) {
+    const dir = hero.vx < 0 ? -1 : 1;
+    memo.face = dir;
+    memo.stale = server !== dir;
+  } else if (!memo.stale) {
+    memo.face = server;
+  }
+  facingMemo.set(key, memo);
+  if (facingMemo.size > 200) {
+    const cutoff = Date.now() - 60000;
+    for (const [k, v] of facingMemo) if (v.seen < cutoff) facingMemo.delete(k);
+  }
+  return memo.face;
+}
+
 function paintHero(ctx, hero, now, effects, space, zoneId) {
   const pose = hero.pose || "idle";
   const climbing = !!hero.onLadder && pose === "idle";
@@ -200,7 +228,7 @@ function paintHero(ctx, hero, now, effects, space, zoneId) {
   const animHero = {
     x: feetX,
     feetY,
-    facing: hero.facing < 0 ? -1 : 1,
+    facing: walkFacing(hero, pose),
     class: animClass,
     frameBody: framed,
     vx: hero.vx || 0,
@@ -217,6 +245,7 @@ function paintHero(ctx, hero, now, effects, space, zoneId) {
     skillName: pose === "skill" ? hero.skillName : undefined,
     effects,
     skillFxScale: skillFxScale(effects),
+    heavenlyBowStyle: "B4",
     weapon: heldDrawWeapon(hero),
     weaponElement: heldWeaponElement(hero),
     worn: hero.worn || null,
