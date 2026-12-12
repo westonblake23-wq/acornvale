@@ -324,7 +324,7 @@ const GLYPH = {
 export function drawSkillIcon(ctx, id, size) {
   const S = size || 64;
   const pal = PAL[skillClass(id)] || PAL.Warrior;
-  const draw = GLYPH[id] || GLYPH.crescent;
+  const draw = GLYPH[id];
   ctx.clearRect(0, 0, S, S);
   const pad = S * 0.04;
   roundBox(ctx, pad, pad, S - pad * 2, S - pad * 2, S * 0.22);
@@ -338,7 +338,14 @@ export function drawSkillIcon(ctx, id, size) {
   ctx.scale(S / 64, S / 64);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  draw(ctx, pal);
+  if (draw) draw(ctx, pal);
+  else {
+    ctx.fillStyle = pal.ink;
+    ctx.font = "700 28px Fredoka, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(id || "?").slice(0, 1).toUpperCase(), 0, 1);
+  }
   ctx.restore();
 }
 
@@ -346,7 +353,12 @@ export function skillIconUrl(id) {
   return `/img/skills/${encodeURIComponent(id)}.png`;
 }
 
-/** Icon element: procedural canvas immediately, swapped for the PNG when it loads. */
+function listedSkillArt(id) {
+  const list = globalThis.AcornUIConfig?.skillIcons?.available;
+  return Array.isArray(list) && list.includes(id);
+}
+
+/** Icon element: the code-drawn mark. A PNG replaces it only when that id is listed as shipped art. */
 export function skillIconEl(id) {
   const wrap = document.createElement("span");
   wrap.className = "skill-icon";
@@ -361,7 +373,7 @@ export function skillIconEl(id) {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawSkillIcon(g, id, size);
   wrap.appendChild(canvas);
-  if (!id) return wrap;
+  if (!id || !listedSkillArt(id)) return wrap;
   const img = new Image();
   img.alt = "";
   img.draggable = false;

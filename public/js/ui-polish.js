@@ -1015,7 +1015,7 @@
 
   var skillIcons = {
     wired: false, observer: null, onEvent: null, fxObserver: null, scheduled: false,
-    opts: { base: "/img/skills/", ext: ".png", version: "", art: "auto", available: null, low: "auto" },
+    opts: { base: "/img/skills/", ext: ".png", version: "", art: "auto", available: [], low: "auto" },
     status: {},                 // id -> "ok" | "missing" | "pending"
     waiters: {},                // id -> [callbacks] while pending
     lastEv: [null, null, null]  // per slot: { id, label } from acorn:skill-ready
@@ -1063,7 +1063,7 @@
 
   function glyphHasOwnArt(btn) {
     var g = btn.querySelector(".skill-glyph");
-    return !!(g && g.querySelector("img[src*='/skills/'], img[src*='/img/skills']"));
+    return !!(g && (g.querySelector(".skill-icon") || g.querySelector("img[src*='/skills/'], img[src*='/img/skills']")));
   }
 
   function ensureLayers(btn) {
