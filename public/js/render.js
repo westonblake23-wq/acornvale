@@ -246,7 +246,6 @@ function paintHero(ctx, hero, now, effects, space, zoneId) {
     effects,
     skillFxScale: skillFxScale(effects),
     heavenlyBowStyle: "B4",
-    heavenlyBowStyle: "B4",
     weapon: heldDrawWeapon(hero),
     weaponElement: heldWeaponElement(hero),
     worn: hero.worn || null,
