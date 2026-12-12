@@ -17,28 +17,33 @@ export function stepBody(body, map, dtMs, input = {}) {
     body.vx = 0;
   }
 
-  const prevBottom = body.y + body.h;
-  const ladder = ladderUnder(map, body);
-  // Stay on the rope with a still grip when up/down is released. A jump, or leaving the rope, lets go.
-  const climbing = ladder && !input.jump && (input.up || input.down || body.onLadder);
-  if (climbing) {
-    body.onLadder = true;
-    if (input.up && !input.down) body.vy = -150;
-    else if (input.down && !input.up) body.vy = 140;
-    else body.vy = 0;
-    body.vx *= 0.35;
-  } else if (!flying) {
-    body.onLadder = false;
-    body.vy = Math.min(760, body.vy + 1650 * dt);
-  }
-
-  if (input.jump && (body.onGround || body.onLadder)) {
+  // Jump before the rope is released. Clearing onLadder first made a ladder jump impossible.
+  const canJump = body.onGround || body.onLadder;
+  const jumping = !!(input.jump && canJump);
+  if (jumping) {
     body.vy = input.down ? 80 : -600;
     body.onGround = false;
     body.onLadder = false;
     if (input.down) body.dropUntil = 160;
   }
   if (body.dropUntil > 0) body.dropUntil -= dtMs;
+
+  const prevBottom = body.y + body.h;
+  const ladder = ladderUnder(map, body);
+  // Stay on the rope with a still grip when up/down is released. A jump, or leaving the rope, lets go.
+  const climbing = !jumping && ladder && !input.jump && (input.up || input.down || body.onLadder);
+  if (climbing) {
+    body.onLadder = true;
+    if (input.up && !input.down) body.vy = -150;
+    else if (input.down && !input.up) body.vy = 140;
+    else body.vy = 0;
+    body.vx *= 0.35;
+  } else if (!flying && !jumping) {
+    body.onLadder = false;
+    body.vy = Math.min(760, body.vy + 1650 * dt);
+  } else if (!flying) {
+    body.onLadder = false;
+  }
 
   body.x += body.vx * dt;
   body.y += body.vy * dt;

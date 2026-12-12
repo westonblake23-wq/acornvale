@@ -5,7 +5,7 @@
 const CLASS_IDS = { warrior: "warrior", mage: "mage", archer: "archer", thief: "thief" };
 // Bump with the service worker. Manifests and atlases are cached for a day, so a new walk
 // only shows up when this query changes. The unversioned URL can keep serving yesterday's pack.
-const PACK_REV = "61";
+const PACK_REV = "62";
 const GOD_IDS = new Set(["god-scythe", "god-staff", "heavenly-bow", "god-daggers"]);
 const TRAINING_CLIPS = { idle: "training/idle", attack: "training/attack", hurt: "training/hurt" };
 const PX = 50 / 420;
