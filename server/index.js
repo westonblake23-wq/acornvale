@@ -17,6 +17,7 @@ import {
   buy,
   catalog,
   toggleLoadout,
+  ensureBody,
   choosePath,
   createPlayer,
   equip,
@@ -41,6 +42,7 @@ import {
   friendTeleport,
 } from "./sim.js";
 import { sanitizeLook } from "../public/js/look.js";
+import { MAPS } from "./maps.js";
 import { stepZones } from "./world.js";
 import {
   addGuest,
@@ -122,6 +124,17 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const online = new Set(sockets.keys());
     if (extraKey) online.add(extraKey);
     return leaderboard(store.all(), online, extraKey || null);
+  }
+
+  // Same proximity the client uses to show the Class Master button (|heroX - counter center| <= 190),
+  // plus a small margin for lag between the last simulated step and the tap.
+  function atClassMaster(player) {
+    if (player.zoneId !== "guild") return false;
+    const npcs = MAPS.guild?.npcs || [];
+    if (!npcs.length) return false;
+    ensureBody(player);
+    const heroX = (player.body?.x || 0) + 13;
+    return npcs.some((npc) => Math.abs(heroX - (npc.x + npc.w / 2)) <= 190 + 60);
   }
 
   function roomOf(player) {
@@ -654,6 +667,11 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
       if (!player) return send(ws, { t: "err", code: "auth", message: "Sign in again." });
       const id = cleanId(msg.id);
       if (!id) return send(ws, { t: "err", message: "Unknown path." });
+      // Switching an existing class only works at the Class Master counter in the Guild Hall.
+      // The first path pick (no class yet) happens on the job screen and is left alone.
+      if (player.classId && player.classId !== id && !atClassMaster(player)) {
+        return send(ws, { t: "err", message: "Visit the Class Master to change class" });
+      }
       const result = choosePath(player, id);
       if (!result.ok) return send(ws, { t: "err", message: result.error });
       if (result.from && result.from !== result.to) {

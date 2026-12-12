@@ -69,6 +69,26 @@ test("class master buttons stay put between ticks and Switch works", { skip: !CH
     await page.touchscreen.touchEnd();
     await wait(1200);
     assert.match(await page.$eval("#who", (node) => node.textContent), /Mage/);
+    // The Hero tab must not offer any way to switch class; only the Class Master does.
+    await page.tap("#class-close");
+    await wait(400);
+    await page.evaluate(() => {
+      document.querySelector('nav button')?.click();
+    });
+    await wait(500);
+    await page.evaluate(() => document.querySelector('.menu-grid button[data-tab="hero"]')?.click());
+    await wait(600);
+    const heroSwitch = await page.evaluate(() => {
+      const panel = document.getElementById("panel-hero") || document.querySelector('[id*="hero"]');
+      const scope = document.getElementById("sheet") || document.body;
+      return {
+        switchRows: scope.querySelectorAll(".switch-row, .switch").length,
+        classButtons: [...scope.querySelectorAll("button")].filter((b) => /^(Warrior|Mage|Archer|Thief)\b/.test(b.textContent.trim()) || b.textContent.trim() === "Switch").length,
+        panel: !!panel,
+      };
+    });
+    assert.equal(heroSwitch.switchRows, 0, "Hero menu still has the class switch list");
+    assert.equal(heroSwitch.classButtons, 0, "Hero menu still has class switch buttons");
   } finally {
     await browser.close();
     await game.close();

@@ -675,17 +675,6 @@ function renderHero() {
       }),
       el("button", { type: "button", class: "ghost", text: "Log out", onclick: signOut }),
     ),
-    el("div", { class: "switch" },
-      el("div", { class: "fine", text: "Each path keeps its own level. The Class Master in the Guild Hall can switch you too." }),
-      el("div", { class: "switch-row" },
-        ...(me.paths || []).filter((path) => !path.active).map((path) => el("button", {
-          type: "button",
-          class: "ghost",
-          text: `${path.name} ${path.level}`,
-          onclick: () => send({ t: "classchange", id: path.id }),
-        })),
-      ),
-    ),
     el("div", { class: "fine", text: `${fmt(me.lifetimeKills)} foes downed` }),
   ]);
 }
