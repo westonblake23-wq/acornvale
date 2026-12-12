@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { clipFor, colorsFor, frameIndex, usesTraining } from "./hero-frames.js";
+import { clipFor, colorsFor, currentClip, frameIndex, usesTraining } from "./hero-frames.js";
 import { sanitizeLook } from "./look.js";
 
 const CLASSES = ["warrior", "mage", "archer", "thief"];
@@ -83,6 +83,10 @@ test("training frames are used until a god weapon is equipped", () => {
   assert.equal(clipFor("skill", { training: true }), "skill");
   assert.equal(clipFor("down", { training: true }), "death");
   assert.equal(clipFor("idle", { training: true, air: true }), "jump");
+  assert.equal(currentClip({ animations: { jump: {}, jump17: {}, walk: {}, walk_v15: {}, jump17_v17: {} } }, "jump"), "jump17");
+  assert.equal(currentClip({ animations: { jump: {}, jump17: {}, walk: {}, walk_v15: {}, jump17_v17: {} } }, "walk_v15"), "walk");
+  assert.equal(currentClip({ animations: { jump: {}, jump17: {}, walk: {}, walk_v15: {}, jump17_v17: {} } }, "jump17_v17"), "jump17");
+  assert.equal(currentClip({ animations: { walk: {} } }, "walk"), "walk");
   assert.equal(clipFor("idle", { training: false }), "idle");
   assert.equal(clipFor("attack", { training: false }), "attack");
 });

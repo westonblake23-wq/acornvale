@@ -137,8 +137,8 @@ h3 { margin: 12px 0 8px; font-size: 15px; }
 .h1 { background: #67b86d; bottom: 28px; }
 .h2 { background: #8ed08a; bottom: 28px; left: 40%; }
 .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 36px; background: #3d9a45; }
-.sprite {
-  position: absolute; left: 46%; bottom: 28px; width: 46px; height: 70px;
+.login-hero {
+  position: absolute; left: 42%; bottom: 18px; width: 84px; height: 112px;
   animation: bob 1.6s ease-in-out infinite;
 }
 .head {
@@ -161,7 +161,7 @@ h3 { margin: 12px 0 8px; font-size: 15px; }
   background: #7dcc6a; border: 3px solid #1d2733;
 }
 @keyframes bob { 50% { transform: translateY(-6px); } }
-@media (prefers-reduced-motion: reduce) { .sprite { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .login-hero { animation: none; } }
 
 label { display: block; font-weight: 800; font-size: 14px; margin: 10px 0; }
 input {

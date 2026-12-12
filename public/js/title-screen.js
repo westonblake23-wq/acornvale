@@ -609,6 +609,10 @@
       list.forEach(function (h, i) { h.i = i; h.dx = i - (m - 1) / 2; h.face = h.dx < 0 ? 1 : -1; if (m === 1) h.face = 1; });
     }
     S.heroes = list;
+    var pre = M.AcornLook && M.AcornLook.preload;
+    if (typeof pre === "function") {
+      ["warrior", "mage", "archer", "thief"].forEach(function (id) { try { pre(id); } catch (e) { /* the doll stays hidden until the pack answers */ } });
+    }
   }
 
   function applyWeaponMetrics(M, a) {
@@ -636,6 +640,7 @@
     var a = {
       x: h.x, feetY: h.y, facing: h.face, class: h.cls, scale: h.k * pop, time: S.reduced ? 4000 + h.off : t + h.off, id: "title-" + h.cls,
       effects: S.low ? "low" : "high", shadow: true, cutIn: false,
+      onGround: true, frameScale: 50 / 420,
       skillId: pose === "skill" ? skillId : undefined,
       skillFxScale: S.W < 860 ? 0.62 : 1.05, godAttackFxScale: S.W < 860 ? 0.55 : 0.9,
       weapon: h.weapon, viewportW: S.W, viewportH: S.H, heroScreenX: h.x, heroScreenY: h.y

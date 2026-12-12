@@ -590,6 +590,13 @@ const HeroAnimApi = (function () {
       chest: mix(a.chest, b.chest), arrow: fr < 0.5 ? a.arrow : b.arrow, angle: 0, frame: a.frame };
   }
   function frameClipOf(cls, name) { var S = FRAME_SETS[cls]; if (!S) return null; return S[name] || (name.indexOf('training/') === 0 ? S[name.slice(9)] : null) || S.idle || null; }
+  // Old clip names stay in the point table so a backup can be reviewed. Lookups use the clip that replaced them.
+  function currentFrameClip(cls, name) {
+    var S = FRAME_SETS[cls]; if (!S) return name;
+    if ((name === 'jump' || name === 'jump17_v17') && S.jump17) return 'jump17';
+    if (name === 'walk_v15' && S.walk) return 'walk';
+    return name;
+  }
   // HeroAnim.pointsFor(cls, clipOrPose, frameIdx, opts) -> { hand, tip, hand2, tip2, blade, chest, arrow, angle, frame } in hero units
   // (feet at 0,0, facing right, before hero.scale). clipOrPose: a manifest clip ('attack', 'skill', 'idle', 'walk', 'jump', 'training/attack',
   // 'training/idle') or a game pose; opts { training, scale (hero units per canvas px, default FRAME_SCALE), canvas: true (canvas px rel. foot),
@@ -598,6 +605,7 @@ const HeroAnimApi = (function () {
     var C = normClass(cls), o = opts || {}, nm = String(clip || 'idle');
     if (!FRAME_SETS[C]) return null;
     if (!(FRAME_SETS[C][nm])) nm = frameClipName(nm, !!o.training, false, 0);
+    nm = currentFrameClip(C, nm);
     var c = frameClipOf(C, nm); if (!c) return null;
     var k = o.canvas ? 1 : (finNum(o.scale) > 0 ? finNum(o.scale) : FRAME_PX), r = framePts(c, finNum(frameIdx) || 0, k, o.affine === 'offset');
     r.clip = nm; r.mark = c.mark; return r;
@@ -618,6 +626,7 @@ const HeroAnimApi = (function () {
     var k = finNum(hero.frameScale) > 0 ? finNum(hero.frameScale) : FRAME_PX, off = hero.frameAffine === 'offset' || (opts && opts.frameAffine === 'offset');
     var training = !(W && W.god), air = hero.onGround === false && !hero.onLadder;
     var name = typeof hero.frameClip === 'string' ? hero.frameClip : (clipName && (clipName !== 'walk' || Math.abs(+hero.vx || 0) > 25)) ? (training && FRAME_TRAINING[clipName] ? FRAME_TRAINING[clipName] : clipName) : frameClipName(poseName, training, air, hero.vx);
+    name = currentFrameClip(cls, name);
     var clip = FRAME_SETS[cls] ? frameClipOf(cls, name) : null;
     if (!ex && !clip) return null;
     var age = Math.max(0, +ageMs || 0), t = clip ? (clip.loop ? (ts || 0) * 1000 : age) : 0;

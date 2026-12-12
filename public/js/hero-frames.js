@@ -27,6 +27,15 @@ export function usesTraining(weapon) {
   return true;
 }
 
+const REPLACED_CLIPS = { jump: "jump17", walk_v15: "walk", jump17_v17: "jump17" };
+
+/** A newer clip with the same job wins, including when a caller names the old clip. */
+export function currentClip(manifest, name) {
+  const next = REPLACED_CLIPS[name];
+  if (next && manifest && manifest.animations && manifest.animations[next]) return next;
+  return name;
+}
+
 /** Which manifest clip plays for this game state. Training clips exist for idle, attack and hurt only. */
 export function clipFor(poseName, opts = {}) {
   const air = !!opts.air;
@@ -88,6 +97,12 @@ export function colorsFor(look, defaults) {
 export function framesReady(cls) {
   const id = classIdOf(cls);
   return !!(id && packs[id] && packs[id].status === "ready");
+}
+
+export function framesStatus(cls) {
+  const id = classIdOf(cls);
+  if (!id) return "missing";
+  return (packs[id] && packs[id].status) || "missing";
 }
 
 export function frameDefaults(cls) {
@@ -275,9 +290,13 @@ export function paintFrames(ctx, look, pose) {
     const training = usesTraining(P.weapon);
     let name = clipFor(P.poseName, { training, air: P.air, speed: P.speed });
     if (typeof P.clip === "string" && pack.manifest.animations[P.clip]) name = P.clip;
+    name = currentClip(pack.manifest, name);
     const anim = pack.manifest.animations[name] || pack.manifest.animations.idle;
     if (!anim) return false;
-    const timed = name === P.clip && Number.isFinite(P.frameT) ? P.frameT : anim.loop ? (Number(P.t) || 0) * 1000 : (Number(P.age) || 0);
+    const asked = typeof P.clip === "string" ? P.clip : "";
+    const timed = Number.isFinite(P.frameT) && asked && currentClip(pack.manifest, asked) === name
+      ? P.frameT
+      : anim.loop ? (Number(P.t) || 0) * 1000 : (Number(P.age) || 0);
     const frame = anim.frames[frameIndex(anim, timed)];
     const key = pack.manifest.keys[frame.key];
     if (!key) return false;

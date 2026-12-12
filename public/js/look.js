@@ -1,5 +1,5 @@
 import { paintDoll } from "./hero-doll.js";
-import { framesReady, paintFrames } from "./hero-frames.js";
+import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from "./hero-frames.js";
 // Acornvale character look: data + renderer. Plain JS, no deps.
 // v5: layered illustrated paper doll (hero-doll.js). Same look fields as v3, plus optional uniform.
 // look = { body, skin, hair, hairStyle, eyes, eyeStyle, outfit, outfitColor, uniform }
@@ -230,7 +230,10 @@ import { framesReady, paintFrames } from "./hero-frames.js";
       clip: typeof P.frameClip === 'string' ? P.frameClip : null,
       frameT: num(P.frameT, NaN),
     };
-    if (!paintFrames(ctx, L, dollPose)) paintDoll(ctx, L, dollPose);
+    if (!paintFrames(ctx, L, dollPose)) {
+      // While the current atlas is loading, don't cover it with the code-drawn doll.
+      if (framesStatus(dollPose.cls) !== "loading") paintDoll(ctx, L, dollPose);
+    }
     ctx.restore();
     if (realCtx) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -306,7 +309,7 @@ import { framesReady, paintFrames } from "./hero-frames.js";
   };
 
 const CLASS_GEAR = Object.keys(GEAR_REST);
-const api = { LOOK_OPTIONS, OUTFITS_BY_BODY, DEFAULT_LOOK, outfitsFor, sanitizeLook, randomLook, drawChibiLook, heroBody, CLASS_GEAR, BODY_METRICS, WEAPON_LOOKS, weaponLookFor, weaponMetrics, framesReady };
+const api = { LOOK_OPTIONS, OUTFITS_BY_BODY, DEFAULT_LOOK, outfitsFor, sanitizeLook, randomLook, drawChibiLook, heroBody, CLASS_GEAR, BODY_METRICS, WEAPON_LOOKS, weaponLookFor, weaponMetrics, framesReady, preload: preloadFrames };
 globalThis.AcornLook = api;
 
 export {
@@ -324,4 +327,5 @@ export {
   weaponLookFor,
   weaponMetrics,
   framesReady,
+  preloadFrames as preload,
 };

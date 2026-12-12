@@ -1449,6 +1449,40 @@ const CLASS_SHOW_LOOK = {
   thief: { body: "male", skin: "#e0a878", hair: "#1a1418", hairStyle: "spiky", eyes: "#c0392b", eyeStyle: "fierce", outfit: "cloak", outfitColor: "#c0392b" },
 };
 
+function startLoginHero() {
+  const canvas = $("login-hero");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cssW = 84;
+  const cssH = 112;
+  canvas.style.width = `${cssW}px`;
+  canvas.style.height = `${cssH}px`;
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  const look = CLASS_SHOW_LOOK.warrior;
+  const pose = { cls: "Warrior", weapon: { id: "god-scythe", tier: "god", element: "none" }, poseName: "idle" };
+  let raf = 0;
+  const loop = (ts) => {
+    raf = 0;
+    const screen = $("screen-login");
+    if (!screen || screen.classList.contains("hidden")) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    drawChibiLook(ctx, cssW * 0.5, cssH - 6, look, cssH / 78, ts / 1000, pose);
+    raf = requestAnimationFrame(loop);
+  };
+  const kick = () => {
+    const screen = $("screen-login");
+    if (screen && !screen.classList.contains("hidden") && !raf) raf = requestAnimationFrame(loop);
+  };
+  if (typeof MutationObserver === "function") {
+    const screen = $("screen-login");
+    if (screen) new MutationObserver(kick).observe(screen, { attributes: true, attributeFilter: ["class"] });
+  }
+  kick();
+}
+
 function classShowcase(classId) {
   return CLASS_SHOW[classId] || null;
 }
@@ -2590,6 +2624,8 @@ $("place-cancel")?.addEventListener("click", () => {
 });
 window.AcornFurnFX?.configure({ catalog: () => S.catalog?.furniture || [] });
 connect();
+for (const id of ["warrior", "mage", "archer", "thief"]) preloadFrames(id);
+startLoginHero();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
