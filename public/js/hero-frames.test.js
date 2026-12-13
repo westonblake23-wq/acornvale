@@ -108,3 +108,12 @@ test("only the mage walk drawings are mirrored so the mage faces the way it walk
   for (const k of ["idle_1", "idle_2", "attack_1", "skill_1", "jump_rise", "jump_apex", "jump_land", "training/idle_1", "walk_1"]) assert.equal(artMirror("mage", k), 1, k);
   for (const c of ["warrior", "archer", "thief"]) assert.equal(artMirror(c, "walk_s1"), 1, c);
 });
+
+test("only the warrior walk clip is drawn larger so the walking warrior matches his idle height", async () => {
+  const { artScale } = await import("./hero-frames.js");
+  for (const k of ["walk_s1", "walk_s2", "walk_s3", "walk_s4"]) assert.equal(artScale("warrior", "walk", k), 1.10, k);
+  assert.equal(artScale("warrior", "jump17", "walk_s1"), 1, "jump frames that reuse walk_s1 keep their size");
+  for (const k of ["idle_1", "attack_1", "walk_1"]) assert.equal(artScale("warrior", "walk", k), 1, k);
+  assert.equal(artScale("warrior", "idle", "idle_1"), 1);
+  for (const c of ["mage", "archer", "thief"]) assert.equal(artScale(c, "walk", "walk_s1"), 1, c);
+});

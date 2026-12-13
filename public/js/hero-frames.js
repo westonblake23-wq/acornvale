@@ -281,6 +281,16 @@ export function artMirror(id, key) {
   return id === "mage" && /^walk_s\d/.test(String(key || "")) ? -1 : 1;
 }
 
+/**
+ * Draw-time size for a clip's drawings. The warrior walk drawings (walk_s1..s4) are painted
+ * about 9% shorter (head to feet) than the warrior idle, so the warrior shrank when he turned
+ * to walk. 1.10 brings the tallest walk pose back to the idle head height. Feet stay planted
+ * because the frame origin is the feet.
+ */
+export function artScale(id, clip, key) {
+  return id === "warrior" && clip === "walk" && /^walk_s\d/.test(String(key || "")) ? 1.10 : 1;
+}
+
 export function paintFrames(ctx, look, pose) {
   const P = pose || {};
   const id = classIdOf(P.cls);
@@ -312,10 +322,12 @@ export function paintFrames(ctx, look, pose) {
     // The mage walk drawings (walk_s1..s4) are painted facing left, unlike every other clip and class.
     // Mirror them about the feet so the mage faces the way it walks. Jump frames that reuse walk_s* count too.
     const mirror = artMirror(id, frame.key);
-    if (mirror < 0) { ctx.save(); ctx.scale(-1, 1); }
+    const grow = artScale(id, name, frame.key);
+    const scaled = mirror < 0 || grow !== 1;
+    if (scaled) { ctx.save(); ctx.scale(mirror * grow, grow); }
     drawKey(ctx, sheets.body, key, frame, foot, scale);
     drawKey(ctx, sheets.hair, key, frame, foot, scale);
-    if (mirror < 0) ctx.restore();
+    if (scaled) ctx.restore();
     return true;
   } catch {
     return false;
