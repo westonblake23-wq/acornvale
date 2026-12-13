@@ -295,12 +295,12 @@ export function artScale(id, clip, key) {
  * Standing-pose drop, in the hero's draw units (the render scales them by 0.9 * 1.8).
  * In every class's idle drawings one boot is planted on the ground line and the back boot is drawn
  * about 4 canvas px higher, which reads as floating. Lakai chose to nudge the standing pose down a
- * little even if the planted boot sinks slightly: 2 canvas px (1 CSS px at the 2x stage), about half
- * that gap. Applied as a plain translate before the frame is drawn, so the idle bob (folded about
+ * little even if the planted boot sinks slightly: first 2 canvas px, then "almost, do it once more",
+ * so now 4 canvas px (2 CSS px at the 2x stage), the full raised-boot gap. Applied as a plain translate before the frame is drawn, so the idle bob (folded about
  * the feet) is unchanged. Walk, attack and jump clips are untouched.
  */
-// 2 canvas px -> CSS px (/2) -> draw units (/ hero scale 0.9 * 1.8).
-export const IDLE_FOOT_DROP = 2 / 2 / (0.9 * 1.8);
+// 4 canvas px -> CSS px (/2) -> draw units (/ hero scale 0.9 * 1.8).
+export const IDLE_FOOT_DROP = 4 / 2 / (0.9 * 1.8);
 
 export function idleFootDrop(clip) {
   return clip === "idle" || clip === "training/idle" ? IDLE_FOOT_DROP : 0;

@@ -118,10 +118,10 @@ test("only the warrior walk clip is drawn larger so the walking warrior matches 
   for (const c of ["mage", "archer", "thief"]) assert.equal(artScale(c, "walk", "walk_s1"), 1, c);
 });
 
-test("the standing pose is nudged down 2 canvas px for every class, idle clips only", async () => {
+test("the standing pose is nudged down 4 canvas px for every class, idle clips only", async () => {
   const { idleFootDrop, IDLE_FOOT_DROP } = await import("./hero-frames.js");
-  // 2 canvas px on the 2x stage = 1 CSS px = 1 / (0.9 * 1.8) draw units.
-  assert.ok(Math.abs(IDLE_FOOT_DROP * 0.9 * 1.8 - 1) < 1e-9);
+  // 4 canvas px on the 2x stage = 2 CSS px = 2 / (0.9 * 1.8) draw units.
+  assert.ok(Math.abs(IDLE_FOOT_DROP * 0.9 * 1.8 - 2) < 1e-9);
   for (const clip of ["idle", "training/idle"]) assert.equal(idleFootDrop(clip), IDLE_FOOT_DROP, clip);
   for (const clip of ["walk", "attack", "skill", "hurt", "death", "jump17", "training/attack", "training/hurt", undefined]) {
     assert.equal(idleFootDrop(clip), 0, String(clip));
