@@ -291,6 +291,21 @@ export function artScale(id, clip, key) {
   return id === "warrior" && clip === "walk" && /^walk_s\d/.test(String(key || "")) ? 1.10 : 1;
 }
 
+/**
+ * Standing-pose drop, in the hero's draw units (the render scales them by 0.9 * 1.8).
+ * In every class's idle drawings one boot is planted on the ground line and the back boot is drawn
+ * about 4 canvas px higher, which reads as floating. Lakai chose to nudge the standing pose down a
+ * little even if the planted boot sinks slightly: 2 canvas px (1 CSS px at the 2x stage), about half
+ * that gap. Applied as a plain translate before the frame is drawn, so the idle bob (folded about
+ * the feet) is unchanged. Walk, attack and jump clips are untouched.
+ */
+// 2 canvas px -> CSS px (/2) -> draw units (/ hero scale 0.9 * 1.8).
+export const IDLE_FOOT_DROP = 2 / 2 / (0.9 * 1.8);
+
+export function idleFootDrop(clip) {
+  return clip === "idle" || clip === "training/idle" ? IDLE_FOOT_DROP : 0;
+}
+
 export function paintFrames(ctx, look, pose) {
   const P = pose || {};
   const id = classIdOf(P.cls);
@@ -324,10 +339,13 @@ export function paintFrames(ctx, look, pose) {
     const mirror = artMirror(id, frame.key);
     const grow = artScale(id, name, frame.key);
     const scaled = mirror < 0 || grow !== 1;
+    const drop = idleFootDrop(name);
+    if (drop) { ctx.save(); ctx.translate(0, drop); }
     if (scaled) { ctx.save(); ctx.scale(mirror * grow, grow); }
     drawKey(ctx, sheets.body, key, frame, foot, scale);
     drawKey(ctx, sheets.hair, key, frame, foot, scale);
     if (scaled) ctx.restore();
+    if (drop) ctx.restore();
     return true;
   } catch {
     return false;
