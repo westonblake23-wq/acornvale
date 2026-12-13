@@ -204,9 +204,13 @@ export function walkFacing(hero, pose, now = performance.now()) {
   const dir = Math.abs(vx) > 8 ? (vx < 0 ? -1 : 1) : drift;
   const grounded = hero.onGround !== false && !hero.onLadder;
   const busy = pose === "attack" || pose === "skill" || pose === "down";
-  if (dir && grounded && !busy) {
+  if (dir && grounded && (!busy || pose === "attack" || pose === "skill")) {
+    // Walking on the ground (auto-hunt walks while it swings): face the way it moves.
+    // Standing still while attacking keeps the server's aim.
     memo.face = dir;
     memo.stale = server !== dir;
+  } else if (!dir && grounded && (pose === "attack" || pose === "skill")) {
+    memo.face = server;   // standing still while attacking: the server's aim
   } else if (!memo.stale) {
     memo.face = server;
   }

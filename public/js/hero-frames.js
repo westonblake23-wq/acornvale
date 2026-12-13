@@ -276,6 +276,11 @@ function drawKey(ctx, atlas, key, frame, foot, scale) {
   ctx.restore();
 }
 
+/** -1 when a painted drawing faces left although its clip is meant to face right, else 1. Only the mage walk drawings. */
+export function artMirror(id, key) {
+  return id === "mage" && /^walk_s\d/.test(String(key || "")) ? -1 : 1;
+}
+
 export function paintFrames(ctx, look, pose) {
   const P = pose || {};
   const id = classIdOf(P.cls);
@@ -304,8 +309,13 @@ export function paintFrames(ctx, look, pose) {
     const sheets = tinted(pack, colors);
     const foot = pack.manifest.foot_anchor;
     const scale = pack.manifest.scale || 0.5;
+    // The mage walk drawings (walk_s1..s4) are painted facing left, unlike every other clip and class.
+    // Mirror them about the feet so the mage faces the way it walks. Jump frames that reuse walk_s* count too.
+    const mirror = artMirror(id, frame.key);
+    if (mirror < 0) { ctx.save(); ctx.scale(-1, 1); }
     drawKey(ctx, sheets.body, key, frame, foot, scale);
     drawKey(ctx, sheets.hair, key, frame, foot, scale);
+    if (mirror < 0) ctx.restore();
     return true;
   } catch {
     return false;

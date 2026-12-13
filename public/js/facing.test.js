@@ -23,7 +23,7 @@ test("a stale facing is held through jumps, climbs and attacks, then follows the
   hero.onGround = true; hero.onLadder = true; hero.vx = 60;
   assert.equal(walkFacing(hero, "idle"), -1, "climb keeps the last direction");
   hero.onLadder = false; hero.vx = 188;
-  assert.equal(walkFacing(hero, "attack"), -1, "attack keeps the last direction");
+  assert.equal(walkFacing(hero, "attack"), 1, "walking right while attacking faces right");
   assert.equal(walkFacing(hero, "idle"), 1, "walking right turns right");
   hero.vx = 0; hero.facing = -1;
   assert.equal(walkFacing(hero, "idle"), -1, "server facing is trusted again once it matched movement");
@@ -116,4 +116,15 @@ test("a swing made in another zone never freezes the facing in the Guild Hall", 
   assert.equal(player.body.facing, -1, "walking left in the guild faces left");
   step({ right: true }, 8);
   assert.equal(player.body.facing, 1, "walking right faces right");
+});
+
+test("a hero walking on the ground faces its movement even while attacking or casting", () => {
+  const hero = { id: "auto-hunt", facing: -1, vx: 188, onGround: true, onLadder: false };
+  assert.equal(walkFacing(hero, "attack"), 1, "attack pose while moving right faces right");
+  hero.vx = -188; hero.facing = 1;
+  assert.equal(walkFacing(hero, "skill"), -1, "skill pose while moving left faces left");
+  hero.vx = 0; hero.facing = 1;
+  assert.equal(walkFacing(hero, "attack"), 1, "standing still keeps the attack aim");
+  hero.facing = -1;
+  assert.equal(walkFacing(hero, "attack"), -1, "standing still keeps the attack aim to the left");
 });

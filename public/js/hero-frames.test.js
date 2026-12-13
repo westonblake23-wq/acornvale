@@ -101,3 +101,10 @@ test("frame timing follows the manifest clock", () => {
   assert.equal(frameIndex(once, 120), 2);
   assert.equal(frameIndex(once, 5000), 2);
 });
+
+test("only the mage walk drawings are mirrored so the mage faces the way it walks", async () => {
+  const { artMirror } = await import("./hero-frames.js");
+  for (const k of ["walk_s1", "walk_s2", "walk_s3", "walk_s4"]) assert.equal(artMirror("mage", k), -1, k);
+  for (const k of ["idle_1", "idle_2", "attack_1", "skill_1", "jump_rise", "jump_apex", "jump_land", "training/idle_1", "walk_1"]) assert.equal(artMirror("mage", k), 1, k);
+  for (const c of ["warrior", "archer", "thief"]) assert.equal(artMirror(c, "walk_s1"), 1, c);
+});
