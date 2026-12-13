@@ -191,6 +191,57 @@ function channelShift(targetHex, defaultHex) {
   return { h: t[0], scale };
 }
 
+
+/**
+ * Mage walk_s1..s4 and jump_* drawings: the hair layer also holds a copy of the face, and mask2
+ * marks the face under it as hair (R) instead of skin (G). The whole hair layer is tinted with the
+ * hair color, so with purple hair the walking mage's face turned purple/blue. Fix at tint time:
+ * tint the face pixels underneath with the skin color, and drop the hair layer's copy of the face
+ * (its skin pixels and the dark eyes/mouth inside the face) so the real face shows through.
+ * Other drawings keep the hair layer as painted, since there it only covers hair.
+ */
+const MAGE_FACE_IN_HAIR = /^(walk_s[1-4]|jump_(crouch|rise|apex|fall|land))$/;
+
+function isSkinPixel(src, i) {
+  const r = src[i], g = src[i + 1], b = src[i + 2];
+  return src[i + 3] > 128 && r > 190 && g > 140 && b > 80 && r > g + 12 && g > b + 15;
+}
+
+function restoreMageFace(pack, w, h, src, hairSrc, data, hd, shifts, apply) {
+  const keys = pack.manifest.keys || {};
+  for (const [name, key] of Object.entries(keys)) {
+    if (!MAGE_FACE_IN_HAIR.test(name) || !key.rect) continue;
+    const [rx, ry, rw, rh] = key.rect;
+    const x0 = Math.max(0, rx), y0 = Math.max(0, ry);
+    const x1 = Math.min(w, rx + rw), y1 = Math.min(h, ry + rh);
+    const idx = (x, y) => (y * w + x) * 4;
+    const covered = (x, y) => hairSrc[idx(x, y) + 3] >= 32;
+    // Face = body skin pixels hidden under the hair layer.
+    const face = new Set();
+    for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) {
+      const i = idx(x, y);
+      if (covered(x, y) && isSkinPixel(src, i)) face.add(y * w + x);
+    }
+    for (const p of face) {
+      const i = p * 4;
+      const rgb = apply(src[i], src[i + 1], src[i + 2], shifts[4]);
+      data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
+      hd[i + 3] = 0;
+    }
+    // Eyes, mouth and outline inside the face: dark hair-layer pixels within 2 px of the face.
+    for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) {
+      const p = y * w + x, i = p * 4;
+      if (face.has(p) || !covered(x, y)) continue;
+      if (hairSrc[i] + hairSrc[i + 1] + hairSrc[i + 2] >= 300) continue;
+      let near = false;
+      for (let dy = -2; dy <= 2 && !near; dy += 1) for (let dx = -2; dx <= 2; dx += 1) {
+        if (face.has((y + dy) * w + (x + dx))) { near = true; break; }
+      }
+      if (near) hd[i + 3] = 0;
+    }
+  }
+}
+
 function paintAtlas(pack, colors) {
   const w = pack.body.naturalWidth || pack.body.width;
   const h = pack.body.naturalHeight || pack.body.height;
@@ -207,6 +258,7 @@ function paintAtlas(pack, colors) {
   const read = (img) => { sg.clearRect(0, 0, w, h); sg.drawImage(img, 0, 0); return sg.getImageData(0, 0, w, h).data; };
   const pix = bg.getImageData(0, 0, w, h);
   const data = pix.data;
+  const srcBody = new Uint8ClampedArray(data);
   const mask = read(pack.mask);
   const mask2 = read(pack.mask2);
   const hairPx = read(pack.hair);
@@ -234,7 +286,8 @@ function paintAtlas(pack, colors) {
     const rgb = apply(data[i], data[i + 1], data[i + 2], shifts[bi]);
     data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2];
   }
-  bg.putImageData(pix, 0, 0);
+  const fixMageFace = pack.manifest.character === "mage";
+  if (!fixMageFace) bg.putImageData(pix, 0, 0);
   const hairImg = hg.getImageData(0, 0, w, h);
   const hd = hairImg.data;
   const hairShift = shifts[3];
@@ -243,6 +296,10 @@ function paintAtlas(pack, colors) {
     if (a < 8) continue;
     const rgb = apply(hairPx[i], hairPx[i + 1], hairPx[i + 2], hairShift);
     hd[i] = rgb[0]; hd[i + 1] = rgb[1]; hd[i + 2] = rgb[2]; hd[i + 3] = a;
+  }
+  if (fixMageFace) {
+    restoreMageFace(pack, w, h, srcBody, hairPx, data, hd, shifts, apply);
+    bg.putImageData(pix, 0, 0);
   }
   hg.putImageData(hairImg, 0, 0);
   return { body, hair };
