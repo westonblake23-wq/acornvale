@@ -486,3 +486,42 @@ test("auto-hunt roams the grove instead of looping one ladder", () => {
     }
   }
 });
+
+test("the mage's basic blast also hits a mob right on top of the hero, not just out in front", () => {
+  const body = { x: 100, y: 400, w: 26, h: 40, facing: 1 };
+  // Hero centre is (113, 420). Each of these sat in the blind spot of a blast centred 50px ahead.
+  const onTop = dummyMob({ name: "OnTop", x: 97, y: 403 });
+  const overhead = dummyMob({ name: "Overhead", x: 99, y: 388 });
+  const behindClose = dummyMob({ name: "BehindClose", x: 92, y: 403 });
+  const farBehind = dummyMob({ name: "FarBehind", x: 40, y: 403 });
+  const farAbove = dummyMob({ name: "FarAbove", x: 99, y: 300 });
+  const hit = attackTargets(body, "mage", [onTop, overhead, behindClose, farBehind, farAbove], false).map((mob) => mob.name);
+  assert.ok(hit.includes("OnTop") && hit.includes("Overhead") && hit.includes("BehindClose"), hit.join(","));
+  assert.equal(hit.includes("FarBehind"), false);
+  assert.equal(hit.includes("FarAbove"), false);
+});
+
+test("a mage on auto-hunt keeps attacking a mob that is hugging or hovering over her", () => {
+  for (const spot of [{ x: 97, y: 403 }, { x: 99, y: 388 }, { x: 103, y: 412 }]) {
+    resetWorlds();
+    const player = createPlayer("Mira");
+    choosePath(player, "mage");
+    player.autoHunt = true;
+    player.input = {};
+    player.cool = { swing: 0, skill: 0 };
+    const mob = dummyMob({ name: "Hugger", x: spot.x, y: spot.y });
+    mob.hp = 500000;
+    mob.maxHp = 500000;
+    testingSetMobs("clover", [mob]);
+    player.body.x = 100;
+    player.body.y = 400;
+    player.body.facing = 1;
+    player.body.onGround = true;
+    const grouped = new Map([["clover", [player]]]);
+    let hits = 0;
+    stepZones(grouped, 32, (who, event) => {
+      if (who === player && event.type === "hit" && event.who === "foe") hits += 1;
+    });
+    assert.ok(hits >= 1, `mage did not attack a mob at ${spot.x},${spot.y}`);
+  }
+});

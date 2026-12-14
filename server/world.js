@@ -515,7 +515,14 @@ function containsShape(body, mob, shape) {
   if (shape.kind === "circle") {
     const dx = mx - (hx + facing * shape.offset);
     const dy = my - hy;
-    return dx * dx + dy * dy <= shape.radius * shape.radius;
+    if (dx * dx + dy * dy <= shape.radius * shape.radius) return true;
+    // The blast is centred out in front of the hero, so on its own it has a blind spot right at the hero's
+    // feet: a flier hovering overhead or a mob that walked up onto the hero sat outside it and could never
+    // be hit, and Auto stood still beside it. Anything touching the caster counts as in range.
+    const gap = Math.max(0, shape.offset - shape.radius);
+    const nx = mx - hx;
+    const ny = my - hy;
+    return gap > 0 && nx * nx + ny * ny <= (gap + 18) * (gap + 18);
   }
   const dx = (mx - hx) * facing;
   const dy = my - hy;
