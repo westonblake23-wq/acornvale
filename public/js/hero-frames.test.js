@@ -127,3 +127,18 @@ test("the standing pose is nudged down 4 canvas px for every class, idle clips o
     assert.equal(idleFootDrop(clip), 0, String(clip));
   }
 });
+
+test("the mirrored mage walk keeps its stride shift and nudges each drawing; jump frames that reuse walk_s1 are untouched", async () => {
+  const { walkMirrorNudge, MAGE_WALK_NUDGE } = await import("./hero-frames.js");
+  for (const clip of ["walk", "walk_v15"]) {
+    for (const k of ["walk_s1", "walk_s2", "walk_s3", "walk_s4"]) {
+      assert.equal(walkMirrorNudge("mage", clip, k), MAGE_WALK_NUDGE[k], `${clip}/${k}`);
+      assert.ok(Number.isFinite(walkMirrorNudge("mage", clip, k)), `${clip}/${k}`);
+    }
+  }
+  for (const clip of ["jump17", "jump17_v17", "idle", "attack", "training/attack", undefined]) {
+    assert.equal(walkMirrorNudge("mage", clip, "walk_s1"), null, String(clip));
+  }
+  for (const c of ["warrior", "archer", "thief"]) assert.equal(walkMirrorNudge(c, "walk", "walk_s1"), null, c);
+  assert.equal(walkMirrorNudge("mage", "walk", "idle_1"), null);
+});

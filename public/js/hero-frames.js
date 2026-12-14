@@ -315,9 +315,12 @@ function tinted(pack, colors) {
   return made;
 }
 
-function drawKey(ctx, atlas, key, frame, foot, scale) {
+function drawKey(ctx, atlas, key, frame, foot, scale, keepStride = false) {
   if (!key) return;
-  const [a, b, tx, c, d, ty] = frame.affine || [1, 0, 0, 0, 1, 0];
+  let [a, b, tx, c, d, ty] = frame.affine || [1, 0, 0, 0, 1, 0];
+  // Under an outer horizontal flip the manifest's stride shift (tx) would be flipped too and the feet would glide. keepStride
+  // pre-negates it so the shift still runs the way the ground moves on screen.
+  if (keepStride) { b = -b; c = -c; tx = -tx; }
   const [rx, ry, rw, rh] = key.rect;
   const [trimX, trimY] = key.trim;
   const destW = rw / scale, destH = rh / scale;
@@ -331,6 +334,23 @@ function drawKey(ctx, atlas, key, frame, foot, scale) {
   ctx.translate(-foot[0], -foot[1]);
   ctx.drawImage(atlas, rx, ry, rw, rh, trimX, trimY, destW, destH);
   ctx.restore();
+}
+
+/**
+ * The mage walk drawings are mirrored about the foot anchor (see artMirror). The manifest's walk clip also carries a per-slot
+ * stride shift (affine tx) that keeps the planted boot fixed on the ground. That shift is authored in screen space, so it must
+ * NOT be flipped with the drawing: flipped, it drags the planted boot along with the hero (skating), and every drawing sits at
+ * a different spot (boots jump 4-12 px at key changes). These per-key nudges (canvas px, applied after the flip) put the planted boot of
+ * each mirrored drawing back where the stride shift expects it (boot world x within about 0.5 px across s4/s1/s2/s3) and
+ * centre the walk on the hero. Measured at 100 and 188 px/s.
+ */
+export const MAGE_WALK_NUDGE = { walk_s1: -21.3, walk_s2: 27.0, walk_s3: 5.7, walk_s4: 39.4 };
+
+/** Canvas px nudge for a mirrored mage walk drawing, or null when the frame is not part of the mage walk clip (jump frames that reuse walk_s1 stay fully mirrored). */
+export function walkMirrorNudge(id, clip, key) {
+  if (id !== "mage" || (clip !== "walk" && clip !== "walk_v15")) return null;
+  const n = MAGE_WALK_NUDGE[String(key || "")];
+  return Number.isFinite(n) ? n : null;
 }
 
 /** -1 when a painted drawing faces left although its clip is meant to face right, else 1. Only the mage walk drawings. */
@@ -395,12 +415,13 @@ export function paintFrames(ctx, look, pose) {
     // Mirror them about the feet so the mage faces the way it walks. Jump frames that reuse walk_s* count too.
     const mirror = artMirror(id, frame.key);
     const grow = artScale(id, name, frame.key);
+    const nudge = mirror < 0 ? walkMirrorNudge(id, name, frame.key) : null;
     const scaled = mirror < 0 || grow !== 1;
     const drop = idleFootDrop(name);
     if (drop) { ctx.save(); ctx.translate(0, drop); }
-    if (scaled) { ctx.save(); ctx.scale(mirror * grow, grow); }
-    drawKey(ctx, sheets.body, key, frame, foot, scale);
-    drawKey(ctx, sheets.hair, key, frame, foot, scale);
+    if (scaled) { ctx.save(); if (nudge !== null) ctx.translate(nudge * PX, 0); ctx.scale(mirror * grow, grow); }
+    drawKey(ctx, sheets.body, key, frame, foot, scale, nudge !== null);
+    drawKey(ctx, sheets.hair, key, frame, foot, scale, nudge !== null);
     if (scaled) ctx.restore();
     if (drop) ctx.restore();
     return true;

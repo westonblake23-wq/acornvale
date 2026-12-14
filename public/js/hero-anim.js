@@ -5911,8 +5911,9 @@ const HeroAnimApi = (function () {
         L.lean = (-0.11 * e + 0.035 * over) * rmK; L.skew = (0.06 * e - 0.02 * over) * rmK;   // the cape / hair carry on forward
         L.sy = 1 - 0.05 * e * rmK; L.sx = 1 + 0.04 * e * rmK; L.bob = 0.6 * e * rmK;
         if (ku < 0.45) {
-          L.clip = 'walk'; L.frameT = 3.5 * (1000 / 30);   // DEV clip hook: hold the planted 'down' drawing briefly
-          if (!L.doll && L16.WALKC[cls]) { var wk = L16.WALKC[cls], sw = S ? S.walkOn : 0, fpk = finNum(hero.frameScale) > 0 ? finNum(hero.frameScale) : FRAME_PX; L.bob += wk.dy[3] * fpk * sw; L.sy *= 1 + (wk.sy[3] - 1) * sw; }
+          var hs = cls === 'Mage' ? 1 : 3;   // v17d: the mage holds the first s2 slot (same drawing, stride shift -10 instead of -41), every other class keeps slot 3
+          L.clip = 'walk'; L.frameT = (hs + 0.5) * (1000 / 30);   // DEV clip hook: hold the planted 'down' drawing briefly
+          if (!L.doll && L16.WALKC[cls]) { var wk = L16.WALKC[cls], sw = S ? S.walkOn : 0, fpk = finNum(hero.frameScale) > 0 ? finNum(hero.frameScale) : FRAME_PX; L.bob += wk.dy[hs] * fpk * sw; L.sy *= 1 + (wk.sy[hs] - 1) * sw; }
         }
         return L;
       }
@@ -6536,7 +6537,7 @@ const HeroAnimApi = (function () {
     SKILL_NAMES: SKILL_NAMES,
     SKILLS: SKILLS,
     // v13 painted frames
-    VERSION: 'v17c',
+    VERSION: 'v17d',
     LOCO: L16,
     locoState: function (hero) { var k = hero && (hero.id != null ? hero.id : hero.name); var S = k != null ? LST[k] : null; return S ? { vx: S.vx, vy: S.vy, walkOn: S.walkOn, phase: S.ph % 1, climbPhase: S.cph % 1, onLadder: S.lad } : null; },
     resetLoco: function () { for (var k in LST) delete LST[k]; LSTN = 0; },
@@ -6625,7 +6626,7 @@ export {
 };
 const FRAME_SCALE = HeroAnimApi.FRAME_SCALE;
 const FRAME_POSE_MS = HeroAnimApi.FRAME_POSE_MS;
-const VERSION = 'v17c';
+const VERSION = 'v17d';
 const LOCO = HeroAnimApi.LOCO;
 const locoState = HeroAnimApi.locoState;
 const resetLoco = HeroAnimApi.resetLoco;
