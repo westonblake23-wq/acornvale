@@ -525,3 +525,46 @@ test("a mage on auto-hunt keeps attacking a mob that is hugging or hovering over
     assert.ok(hits >= 1, `mage did not attack a mob at ${spot.x},${spot.y}`);
   }
 });
+
+test("auto-hunt does not stand over a hopping mob that dropped to a lower platform; it goes for a mob on its own platform", () => {
+  resetWorlds();
+  const player = createPlayer("Mira");
+  choosePath(player, "mage");
+  player.autoHunt = true;
+  player.input = {};
+  player.cool = { swing: 0, skill: 0 };
+  // Shelf at y=332 (x 980..1620). The hopper calls this shelf home but has dropped to the ground below it.
+  const dropped = { ...dummyMob({ name: "Dropped", x: 1184, y: 452 }), role: "jump", homeX: 1200, homeFeet: 332, hp: 500000, maxHp: 500000 };
+  const same = { ...dummyMob({ name: "Same", x: 1400, y: 298 }), hp: 500000, maxHp: 500000 };
+  testingSetMobs("clover", [dropped, same]);
+  Object.assign(player.body, { x: 1187, y: 292, facing: 1, onGround: true });
+  const grouped = new Map([["clover", [player]]]);
+  let furthest = player.body.x;
+  for (let i = 0; i < 90; i += 1) {
+    stepZones(grouped, 32, () => {});
+    if (Math.abs(player.body.y - 292) < 4) furthest = Math.max(furthest, player.body.x);
+  }
+  assert.ok(furthest > 1230, "hero stayed at x=" + Math.round(furthest) + " above the dropped mob instead of walking to the mob on its shelf");
+});
+
+test("auto-hunt on the ground ignores a hopping mob that is high in the air over a shelf above", () => {
+  resetWorlds();
+  const player = createPlayer("Mira");
+  choosePath(player, "mage");
+  player.autoHunt = true;
+  player.input = {};
+  player.cool = { swing: 0, skill: 0 };
+  const high = { ...dummyMob({ name: "HighHop", x: 1184, y: 190 }), role: "jump", homeX: 1200, homeFeet: 332, hp: 500000, maxHp: 500000 };
+  const ground = { ...dummyMob({ name: "Ground", x: 1500, y: 452 }), hp: 500000, maxHp: 500000 };
+  testingSetMobs("clover", [high, ground]);
+  Object.assign(player.body, { x: 1187, y: 446, facing: 1, onGround: true });
+  const grouped = new Map([["clover", [player]]]);
+  let furthest = player.body.x;
+  for (let i = 0; i < 60; i += 1) {
+    // hold the hopper at the top of its hop above the shelf
+    high.y = 190; high.vy = 0; high.x = 1184;
+    stepZones(grouped, 32, () => {});
+    furthest = Math.max(furthest, player.body.x);
+  }
+  assert.ok(furthest > 1260, "hero stayed at x=" + Math.round(furthest) + " under the hopping mob instead of walking to the ground mob");
+});

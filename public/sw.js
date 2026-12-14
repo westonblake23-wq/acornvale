@@ -1,7 +1,7 @@
 // Hashed URLs stay in this cache across later deploys. Do not rename the cache
 // when a single file changes: the new hash is a new URL, and the old URL is dropped
 // here without downloading the files that did not change.
-const CACHE = "acornvale-v72";
+const CACHE = "acornvale-v73";
 
 function freshDocument(url, request) {
   return request.mode === "navigate"

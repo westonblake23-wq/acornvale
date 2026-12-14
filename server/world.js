@@ -247,6 +247,32 @@ function liveHomes(map, mobs, index, skipElite) {
   return mobs.filter((mob) => mob.alive && !(skipElite && mob.elite) && homePlatform(map, mob) === index);
 }
 
+// A mob belongs to the platform it calls home, but a hopping mob can drop off that platform and land on a
+// lower one. Auto used to keep chasing it by its home: it measured only horizontal distance, so a mob that
+// fell straight down looked "right here", and the hero stood still above it, unable to reach it, for up to
+// 15s while mobs on its own platform went unfought. Only mobs that are on the hero's platform right now
+// (standing on it, or hopping above it) can be walked to.
+function mobOnPlatform(map, mob, index) {
+  if (index < 0) return false;
+  const platform = map.platforms[index];
+  const cx = mob.x + (mob.w || 32) / 2;
+  if (cx < platform.x - 30 || cx > platform.x + platform.w + 30) return false;
+  const feet = mob.y + (mob.h || 34);
+  if (mob.role === "fly") return feet >= platform.y - 90 && feet <= platform.y + 60;
+  if (feet > platform.y + 30) return false;
+  if (feet >= platform.y - 40) return true;
+  // Hopping high above: it belongs to the platform directly beneath it, i.e. the highest platform
+  // that is below its feet and spans its x. (platformAt only sees platforms within 48px, so a mob at
+  // the top of a hop looked like it had nothing under it and was counted for the ground far below.)
+  let below = -1;
+  map.platforms.forEach((other, otherIndex) => {
+    if (cx < other.x - 10 || cx > other.x + other.w + 10) return;
+    if (other.y < feet - 8) return;
+    if (below < 0 || other.y < map.platforms[below].y) below = otherIndex;
+  });
+  return below === index;
+}
+
 function noteStand(mem, here) {
   if (here < 0 || here === mem.stood) return;
   if (mem.stood >= 0) mem.cameFrom = mem.stood;
@@ -303,10 +329,10 @@ function pickGoal(mem, map, mobs, here, skipElite, blocked = -1, heroX = 0) {
   };
 }
 
-function huntFinished(mem, mobs) {
+function huntFinished(mem, mobs, map) {
   const goal = mem.goal;
   if (!goal?.arrivedAt) return false;
-  const pending = [...goal.quota].some((id) => !goal.cleared.has(id) && mobs.some((mob) => mob.id === id && mob.alive));
+  const pending = [...goal.quota].some((id) => !goal.cleared.has(id) && mobs.some((mob) => mob.id === id && mob.alive && mobOnPlatform(map, mob, goal.platform)));
   if (!pending) return true;
   const quiet = mem.lastKill && mem.lastKill >= goal.arrivedAt ? mem.step - mem.lastKill : mem.step - goal.arrivedAt;
   if (quiet > NO_KILL_STEPS && mem.step - goal.arrivedAt > NO_KILL_STEPS) return true;
@@ -383,7 +409,7 @@ function autoInput(player, mobs, map, zone) {
 
   const travelTooLong = mem.goal && !mem.goal.arrivedAt && mem.step - mem.goal.chosenAt > GOAL_STEPS;
   const bossHere = skipElite && mem.goal && (here === eliteHome || mem.goal.platform === eliteHome) && mem.goal.arrivedAt;
-  if (travelTooLong || bossHere || (mem.goal?.arrivedAt && here === mem.goal.platform && huntFinished(mem, mobs))) {
+  if (travelTooLong || bossHere || (mem.goal?.arrivedAt && here === mem.goal.platform && huntFinished(mem, mobs, map))) {
     mem.lastVisit.set(mem.goal.platform, mem.step);
     mem.goal = null;
     mem.path = null;
@@ -406,15 +432,15 @@ function autoInput(player, mobs, map, zone) {
     mem.path = [];
   }
 
-  const hunting = mem.goal?.arrivedAt && here === mem.goal.platform && !huntFinished(mem, mobs);
+  const hunting = mem.goal?.arrivedAt && here === mem.goal.platform && !huntFinished(mem, mobs, map);
   let goalX = cx < map.w / 2 ? map.w - 80 : 80;
   if (hunting) {
     let target = null;
     let best = Infinity;
-    for (const id of mem.goal.quota) {
-      if (mem.goal.cleared.has(id)) continue;
-      const mob = mobs.find((entry) => entry.id === id && entry.alive);
-      if (!mob) continue;
+    // Go for the closest mob that is on this platform right now, whether or not it spawned here.
+    for (const mob of mobs) {
+      if (!mob.alive || (skipElite && mob.elite)) continue;
+      if (!mobOnPlatform(map, mob, here)) continue;
       const dx = Math.abs(mob.x + mob.w / 2 - cx);
       if (dx < best) {
         best = dx;
@@ -426,7 +452,7 @@ function autoInput(player, mobs, map, zone) {
   } else {
     const edge = mem.path?.[0];
     if (edge?.kind === "ladder") {
-      const blocked = here === mem.goal?.platform && mem.goal.arrivedAt && !huntFinished(mem, mobs);
+      const blocked = here === mem.goal?.platform && mem.goal.arrivedAt && !huntFinished(mem, mobs, map);
       goalX = edge.x;
       if (!blocked && Math.abs(cx - edge.x) <= 12 && (body.onGround || body.onLadder)) {
         if (edge.dir === "down" && body.onGround) body.y += 12;
