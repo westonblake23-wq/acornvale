@@ -198,7 +198,8 @@ test("auto-hunt fires the skill, then basic attacks, and both splash every mob i
   player.cool = { swing: 0, skill: 0 };
   const ahead = dummyMob({ name: "Ahead", x: 150, y: 400 });
   const beside = dummyMob({ name: "Beside", x: 146, y: 418 });
-  const behind = dummyMob({ name: "Behind", x: 20, y: 400 });
+  // Crescent Slash is drawn in an arc that reaches behind the warrior too, so "behind" sits well past that arc.
+  const behind = dummyMob({ name: "Behind", x: -60, y: 400 });
   testingSetMobs("clover", [ahead, beside, behind]);
   player.body.x = 90;
   player.body.y = 400;

@@ -19,6 +19,9 @@ const worlds = new Map();
 const leftover = new Map();
 let huntMemory = new WeakMap();
 let swingFace = new WeakMap();
+// A swing keeps the facing it was aimed with for as long as its animation is drawn (painted attack 500 ms,
+// skill effect 600 ms), so walking the other way mid-swing never turns the hero away from the attack.
+const SWING_FACE_MS = 600;
 
 function makeMob(zoneId, kind, x, feet, eliteForce = false) {
   const stats = mobByKind(zoneId, kind);
@@ -532,12 +535,98 @@ function attackShape(classId, skill) {
   return { kind: "arc", reach: big ? 108 : 78, arc: big ? 2.9 : 2.5 };
 }
 
+// Hit boxes fitted to what each attack draws on screen (world px from the hero's centre, facing right).
+// Measured by rendering every basic attack, god-weapon basic attack and skill effect over its whole animation
+// (hero scale 1.62, desktop and phone viewports, skill name banner hidden) and taking the drawn extents.
+// back / front: horizontal reach behind / ahead of the centre; up / down: vertical reach above / below it.
+// A box is joined with the class's old shape, so nothing that used to be hit stops being hit.
+const box = (back, front, up, down) => ({ kind: "box", back, front, up, down });
+const GOD_BASIC_BOX = {
+  // God Staff: the charge orb around her, then the beam that flies ~1220px ahead, widening as it goes.
+  mage: box(160, 1230, 190, 90),
+  // Heavenly Bow: the sigil around him and the fan of light arrows flying ~430px ahead.
+  archer: box(60, 445, 235, 160),
+  // Twin Blood Daggers: slash waves that fly ~550px ahead.
+  thief: box(105, 565, 175, 110),
+  // God Scythe: the reaping circle drawn all around him.
+  warrior: box(185, 230, 230, 165),
+};
+const BASIC_BOX = {
+  // Mage blast: drawn from just behind her to ~98px ahead.
+  mage: box(45, 105, 85, 48),
+  // Archer arrow: the shot reaches ~166px ahead.
+  archer: box(26, 175, 66, 26),
+  // Thief slash: ~70px ahead, a little past the old arc.
+  thief: box(30, 78, 74, 26),
+};
+const SKILL_BOX = {
+  warrior: {
+    crescent: box(82, 132, 126, 98),
+    whirlwind: box(142, 148, 122, 58),
+    quake: box(126, 160, 194, 94),
+    uppercut: box(70, 112, 274, 54),
+    aegis: box(54, 156, 118, 106),
+  },
+  mage: {
+    bloom: box(114, 148, 254, 50),
+    meteor: box(118, 160, 314, 86),
+    spirits: box(98, 148, 154, 38),
+    frost: box(98, 160, 142, 86),
+    vortex: box(122, 152, 182, 106),
+  },
+  archer: {
+    gale: box(50, 176, 142, 46),
+    rain: box(50, 176, 350, 54),
+    pierce: box(46, 176, 142, 58),
+    ricochet: box(38, 176, 146, 46),
+    thornvines: box(58, 176, 150, 58),
+  },
+  thief: {
+    flurry: box(50, 128, 134, 62),
+    shadowstep: box(114, 120, 110, 70),
+    kunai: box(30, 148, 110, 58),
+    smokebomb: box(66, 148, 114, 58),
+    chaindash: box(98, 148, 126, 86),
+  },
+};
+
+function holdsGodWeapon(player) {
+  return player?.equipment?.weapon?.tier === "god";
+}
+
+/** The hit shape of one attack: class, basic or skill, which skill effect is drawn, and whether a god weapon is held. */
+function attackShapeFor(player, skill, skillId = null) {
+  const classId = player?.classId;
+  const base = attackShape(classId, skill);
+  let fit = null;
+  if (skill) {
+    const table = SKILL_BOX[classId] || SKILL_BOX.warrior;
+    fit = (skillId && table[skillId]) || null;
+    if (!fit) {
+      // Unknown effect: cover every skill of the class.
+      const all = Object.values(table);
+      fit = box(Math.max(...all.map((b) => b.back)), Math.max(...all.map((b) => b.front)), Math.max(...all.map((b) => b.up)), Math.max(...all.map((b) => b.down)));
+    }
+  } else if (holdsGodWeapon(player)) {
+    fit = GOD_BASIC_BOX[classId] || GOD_BASIC_BOX.warrior;
+  } else {
+    fit = BASIC_BOX[classId] || null;
+  }
+  return fit ? { ...fit, base } : base;
+}
+
 function containsShape(body, mob, shape) {
   const hx = body.x + (body.w || 26) / 2;
   const hy = body.y + (body.h || 40) / 2;
   const mx = mob.x + (mob.w || 32) / 2;
   const my = mob.y + (mob.h || 34) / 2;
   const facing = body.facing >= 0 ? 1 : -1;
+  if (shape.kind === "box") {
+    const dx = (mx - hx) * facing;
+    const dy = my - hy;
+    if (dx >= -shape.back && dx <= shape.front && dy >= -shape.up && dy <= shape.down) return true;
+    return !!shape.base && containsShape(body, mob, shape.base);
+  }
   if (shape.kind === "circle") {
     const dx = mx - (hx + facing * shape.offset);
     const dy = my - hy;
@@ -561,8 +650,8 @@ function containsShape(body, mob, shape) {
   return Math.atan2(Math.abs(dy), Math.max(8, dx)) <= shape.arc / 2;
 }
 
-export function attackTargets(body, classId, mobs, skill = false) {
-  const shape = attackShape(classId, skill);
+export function attackTargets(body, classId, mobs, skill = false, opts = null) {
+  const shape = opts ? attackShapeFor({ classId, equipment: opts.god ? { weapon: { tier: "god" } } : null }, skill, opts.skillId || null) : attackShape(classId, skill);
   return mobs.filter((mob) => mob?.alive && containsShape(body, mob, shape));
 }
 
@@ -638,11 +727,11 @@ function chooseAttack(player, mobs, manual) {
   if (manual.attack && player.cool.swing <= 0) return "basic";
   if (player.autoHunt === false) return null;
   const cast = pickFlourish(player, null);
-  if (cast && aimAt(player.body, mobs, attackShape(player.classId, true))) {
+  if (cast && aimAt(player.body, mobs, attackShapeFor(player, true, cast.id))) {
     player._cast = cast;
     return "skill";
   }
-  if (player.cool.swing <= 0 && aimAt(player.body, mobs, attackShape(player.classId, false))) return "basic";
+  if (player.cool.swing <= 0 && aimAt(player.body, mobs, attackShapeFor(player, false))) return "basic";
   return null;
 }
 
@@ -789,19 +878,19 @@ function stepWorld(world, players, dt, emit) {
       const skill = cast?.gameplay;
       const flourish = effectChoices(player.classId).find((row) => row.id === cast?.id);
       if (skill && flourish) {
-        const shape = attackShape(player.classId, true);
+        const shape = attackShapeFor(player, true, flourish.id);
         if (player.autoHunt !== false && manual.skillSlot == null && manual.skill !== true) aimAt(player.body, world.mobs, shape);
         player.cool.slots ||= {};
         player.cool.slots[flourish.id] = skill.cd;
-        swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + 240 });
+        swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + SWING_FACE_MS });
         markSwing(player, skill.name, flourish.id);
         for (const hit of skill.hits) swing(player, world.mobs, shape, hit, Math.random, emit, skill.name);
       }
     } else if (kind === "basic") {
-      const shape = attackShape(player.classId, false);
+      const shape = attackShapeFor(player, false);
       if (player.autoHunt !== false && !manual.attack) aimAt(player.body, world.mobs, shape);
       player.cool.swing = player.classId === "thief" ? Math.max(220, derived.interval * 0.72) : derived.interval;
-      swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + 240 });
+      swingFace.set(player, { facing: player.body.facing, world, at: world.time, until: world.time + SWING_FACE_MS });
       markSwing(player, null);
       const specs = player.classId === "thief" ? [{ mult: 0.62 }, { mult: 0.62 }] : [{ mult: 1 }];
       for (const spec of specs) swing(player, world.mobs, shape, spec, Math.random, emit, null);

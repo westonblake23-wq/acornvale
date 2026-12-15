@@ -44,7 +44,7 @@ test("hashed assets stay cached and index.html does not", async () => {
 
     const worker = await fetch(`http://127.0.0.1:${app.port}/sw.js`);
     assert.equal(worker.headers.get("cache-control"), "no-cache");
-    assert.match(await worker.text(), /acornvale-v73/);
+    assert.match(await worker.text(), /acornvale-v74/);
 
     const hero = await fetch(`http://127.0.0.1:${app.port}/asset-rev.json`);
     const rev = await hero.json();

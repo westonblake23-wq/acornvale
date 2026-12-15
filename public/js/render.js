@@ -204,6 +204,14 @@ export function walkFacing(hero, pose, now = performance.now()) {
   const dir = Math.abs(vx) > 8 ? (vx < 0 ? -1 : 1) : drift;
   const grounded = hero.onGround !== false && !hero.onLadder;
   const busy = pose === "attack" || pose === "skill" || pose === "down";
+  if (pose === "attack" || pose === "skill") {
+    // While an attack or skill is drawn, the hero faces the way the attack was aimed (the server holds that
+    // facing for the whole swing), even if it is walking the other way or an older walk facing is remembered.
+    memo.face = server;
+    memo.stale = false;
+    facingMemo.set(key, memo);
+    return server;
+  }
   if (dir && grounded && (!busy || pose === "attack" || pose === "skill")) {
     // Walking on the ground (auto-hunt walks while it swings): face the way it moves.
     // Standing still while attacking keeps the server's aim.
