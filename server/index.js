@@ -42,6 +42,7 @@ import {
   friendTeleport,
 } from "./sim.js";
 import { sanitizeLook } from "../public/js/look.js";
+import { parseBodyChoice } from "../public/js/body-layers.js";
 import { MAPS } from "./maps.js";
 import { stepZones } from "./world.js";
 import {
@@ -342,7 +343,11 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     const key = name.toLowerCase();
     if (store.getAccount(key)) return send(ws, { t: "err", message: "That name is already taken." });
     if (store.count() >= LIMITS.players) return send(ws, { t: "err", message: "The vale is full right now." });
+    // Optional permanent body (hero look). Missing = not chosen; the hero then shows its class body, as today.
+    const body = parseBodyChoice(msg.bodyId);
+    if (!body.ok) return send(ws, { t: "err", message: "Pick a warrior, mage, archer, or thief body." });
     const player = createPlayer(name);
+    if (body.bodyId) player.bodyId = body.bodyId;
     store.putAccount({ username: name, createdAt: Date.now(), ...hashPassword(password) }, player);
     enter(ws, player);
   }

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { LOOK_OPTIONS, sanitizeLook } from "../public/js/look.js";
+import { resolveBodyId } from "../public/js/body-layers.js";
 import { SKILLS } from "../public/js/hero-anim.js";
 import { ELEMENT_IDS, ELEMENTS } from "../public/js/element-fx.js";
 import {
@@ -1421,6 +1422,7 @@ export function viewPlayer(player, presence = null) {
     name: player.name,
     id: player.nameKey,
     classId: player.classId,
+    bodyId: resolveBodyId(player),
     level: overallLevel(player),
     classLevel: player.level,
     className: player.classId ? CLASSES[player.classId].name : "",
@@ -1504,6 +1506,7 @@ export function viewCombatant(player) {
     className: CLASSES[player.classId]?.name || "",
     maxed: player.level >= MAX_LEVEL,
     classId: player.classId,
+    bodyId: resolveBodyId(player),
     zoneId: player.zoneId,
     houseOwner: player.zoneId === "house" ? (player.houseOwner || player.nameKey) : null,
     hp: Math.max(0, Math.round(player.hp)),

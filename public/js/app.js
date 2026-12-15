@@ -2181,6 +2181,8 @@ function heroView(hero, pose, pos) {
     color: job?.color || "#ff8fb3",
     hair: job?.hair || "#3a2418",
     classId: hero.classId,
+    // Permanent body (hero look). Older servers don't send it: fall back to the class, which is today's look.
+    bodyId: hero.bodyId || hero.classId || null,
     pose: pose.name,
     poseAge: pose.age,
     skillId: pose.skillId,

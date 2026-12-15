@@ -242,6 +242,11 @@ import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from
       clip: typeof P.frameClip === 'string' ? P.frameClip : null,
       frameT: num(P.frameT, NaN),
     };
+    if (P.bodyLayers === true) {
+      dollPose.bodyLayers = true;
+      dollPose.bodyId = typeof P.bodyId === 'string' ? P.bodyId : null;
+      dollPose.weaponClassId = typeof P.weaponClassId === 'string' ? P.weaponClassId : null;
+    }
     if (!paintFrames(ctx, L, dollPose)) {
       const status = framesStatus(dollPose.cls);
       if (status === "failed") preloadFrames(dollPose.cls);
@@ -283,6 +288,12 @@ import { framesReady, framesStatus, paintFrames, preload as preloadFrames } from
       const ex = Object.assign({}, extra), w = hero && hero.weapon;
       if (w != null && !(pose && pose.weapon != null)) ex.weapon = w;
       if (hero && hero.worn && !(pose && pose.worn)) ex.worn = hero.worn;
+      // Permanent body layers (only set by render.js while BODY_LAYERS is on).
+      if (hero && hero.bodyLayers === true) {
+        ex.bodyLayers = true;
+        ex.bodyId = hero.bodyId || null;
+        ex.weaponClassId = hero.weaponClassId || C.toLowerCase();
+      }
       ex.poseName = poseName || 'idle';
       ex.age = ageMs || 0;
       if (hero) {

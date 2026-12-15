@@ -3,6 +3,7 @@
 // returns false and the paper doll draws instead.
 
 import { assetUrl } from "./asset-url.js";
+import { bodyPackUrl, cleanBodyId, drawWeaponLayer, handAnchorFor } from "./body-layers.js";
 
 const CLASS_IDS = { warrior: "warrior", mage: "mage", archer: "archer", thief: "thief" };
 const GOD_IDS = new Set(["god-scythe", "god-staff", "heavenly-bow", "god-daggers"]);
@@ -12,6 +13,45 @@ const PX = 50 / 420;
 const packs = {};
 const tintCache = new Map();
 const TINT_MAX = 8;
+
+// Weaponless body packs for permanent bodies (BODY_LAYERS). Loaded from /heroes/bodies/<bodyId>/, never from
+// the current /heroes/<class>/ packs, which stay untouched. Missing folders simply stay "failed".
+const bodyPacks = {};
+
+function preloadBodyPack(bodyId) {
+  const id = cleanBodyId(bodyId);
+  if (!id) return Promise.resolve(false);
+  if (bodyPacks[id] && (bodyPacks[id].status === "ready" || bodyPacks[id].status === "loading")) return bodyPacks[id].promise;
+  if (typeof document === "undefined") return Promise.resolve(false);
+  const pack = { status: "loading", promise: null };
+  bodyPacks[id] = pack;
+  const packFile = (file) => assetUrl(bodyPackUrl(id) + "/" + file);
+  pack.promise = fetch(packFile("manifest.json"))
+    .then((res) => { if (!res.ok) throw new Error("manifest"); return res.json(); })
+    .then(async (manifest) => {
+      const [body, mask, mask2, hair] = await Promise.all([
+        loadImage(packFile("body.webp")),
+        loadImage(packFile("mask.webp")),
+        loadImage(packFile("mask2.webp")),
+        loadImage(packFile("hair.webp")),
+      ]);
+      pack.manifest = manifest;
+      pack.body = body;
+      pack.mask = mask;
+      pack.mask2 = mask2;
+      pack.hair = hair;
+      pack.layeredBody = true;
+      pack.status = "ready";
+      return true;
+    })
+    .catch(() => { pack.status = "failed"; return false; });
+  return pack.promise;
+}
+
+export function bodyPackReady(bodyId) {
+  const id = cleanBodyId(bodyId);
+  return !!(id && bodyPacks[id] && bodyPacks[id].status === "ready");
+}
 
 export function classIdOf(cls) {
   const key = String(cls || "").toLowerCase();
@@ -306,7 +346,7 @@ function paintAtlas(pack, colors) {
 }
 
 function tinted(pack, colors) {
-  const id = pack.manifest.character;
+  const id = (pack.layeredBody ? "body:" : "") + pack.manifest.character;
   const key = [id, colors.primary, colors.secondary, colors.accent, colors.hair, colors.skin, colors.eye].join("|");
   if (tintCache.has(key)) return tintCache.get(key);
   const made = paintAtlas(pack, colors);
@@ -387,7 +427,20 @@ export function paintFrames(ctx, look, pose) {
   const P = pose || {};
   const id = classIdOf(P.cls);
   if (!id) return false;
-  const pack = packs[id];
+  let pack = packs[id];
+  let layered = null;
+  if (P.bodyLayers === true) {
+    // Permanent body: draw the weaponless body pack for bodyId, then the class weapon layer on its hand anchor.
+    // Until those packs exist (or if one fails to load) fall back to today's class pack, so the hero looks as now.
+    const bodyId = cleanBodyId(P.bodyId) || id;
+    const bp = bodyPacks[bodyId];
+    if (bp && bp.status === "ready") {
+      pack = bp;
+      layered = { bodyId, weaponClassId: cleanBodyId(P.weaponClassId) || id };
+    } else if (!bp || (bp.status !== "loading" && bp.status !== "failed")) {
+      preloadBodyPack(bodyId);
+    }
+  }
   if (!pack || pack.status !== "ready") {
     if (!pack || pack.status === "failed") preload(id);
     else if (pack.status !== "loading") preload(id);
@@ -420,8 +473,20 @@ export function paintFrames(ctx, look, pose) {
     const drop = idleFootDrop(name);
     if (drop) { ctx.save(); ctx.translate(0, drop); }
     if (scaled) { ctx.save(); if (nudge !== null) ctx.translate(nudge * PX, 0); ctx.scale(mirror * grow, grow); }
-    drawKey(ctx, sheets.body, key, frame, foot, scale, nudge !== null);
-    drawKey(ctx, sheets.hair, key, frame, foot, scale, nudge !== null);
+    if (layered) {
+      // TODO(effs): hand anchors are read in the key's canvas px; map them through the same affine / mirror /
+      // scale drawKey applies before handing them to the weapon layer.
+      const anchor = handAnchorFor(pack.manifest, frame.key, name);
+      const behind = !!(anchor && ((anchor.front && anchor.front.behind) || (!anchor.front && anchor.back && anchor.back.behind)));
+      const weaponSpec = { ...layered, anchor, key: frame.key, clip: name, weapon: P.weapon };
+      if (behind) drawWeaponLayer(ctx, weaponSpec);
+      drawKey(ctx, sheets.body, key, frame, foot, scale, nudge !== null);
+      drawKey(ctx, sheets.hair, key, frame, foot, scale, nudge !== null);
+      if (!behind) drawWeaponLayer(ctx, weaponSpec);
+    } else {
+      drawKey(ctx, sheets.body, key, frame, foot, scale, nudge !== null);
+      drawKey(ctx, sheets.hair, key, frame, foot, scale, nudge !== null);
+    }
     if (scaled) ctx.restore();
     if (drop) ctx.restore();
     return true;

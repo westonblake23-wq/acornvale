@@ -53,6 +53,7 @@ function drawnClass(key, classId) {
   return classId;
 }
 import { framesReady } from "./hero-frames.js";
+import { BODY_LAYERS } from "./body-layers.js";
 import { heroBody } from "./look.js";
 
 const FONT = "Fredoka, Inter, sans-serif";
@@ -270,6 +271,12 @@ function paintHero(ctx, hero, now, effects, space, zoneId) {
     weaponElement: heldWeaponElement(hero),
     worn: hero.worn || null,
   };
+  // Permanent body layers (flag off today): only then does the drawn body follow bodyId instead of the class.
+  if (BODY_LAYERS) {
+    animHero.bodyLayers = true;
+    animHero.bodyId = hero.bodyId || hero.classId || null;
+    animHero.weaponClassId = drawnClass(fxKey, hero.classId) || hero.classId || null;
+  }
   if (space) {
     // CSS px of the playfield. The camera dead zone moves the hero off the 46%/58% default, so pass the real feet.
     animHero.viewportW = space.w;
