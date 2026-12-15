@@ -9,6 +9,7 @@ import { createStage, noteClassSwap, noteLevelUp, renderState, stagePixelRatio }
 import * as WorldBG from "./world-bg.js";
 import { furnitureSpot } from "./house-place.js";
 import { stepBody } from "./physics.js";
+import { BODY_IDS, BODY_LAYERS } from "./body-layers.js";
 
 const TOKEN_KEY = "acornvale-token";
 const LOOK_KEY = "acornLook";
@@ -1588,11 +1589,144 @@ function closeClassPanel() {
   $("class-panel")?.classList.add("hidden");
 }
 
+// Stylist: a counter beside the Class Master where the hero changes its look (free).
+const stylistUi = { look: null, tab: null, bodyId: null, frame: 0, open: false, saving: false };
+
+function stylistOpen() {
+  return !!$("stylist-panel") && !$("stylist-panel").classList.contains("hidden");
+}
+
+function stylistKeys() {
+  return lookKeys();
+}
+
+function renderStylistUi() {
+  const keys = stylistKeys();
+  if (!keys.includes(stylistUi.tab)) stylistUi.tab = keys[0];
+  stylistUi.look = sanitizeLook(stylistUi.look);
+  fill($("stylist-tabs"), keys.map((key) => el("button", {
+    type: "button",
+    class: key === stylistUi.tab ? "on" : "",
+    "data-stylist-key": key,
+    text: lookLabel(key),
+  })));
+  const options = lookChoices(stylistUi.tab, stylistUi.look);
+  const picked = (FRAME_COLORS.includes(stylistUi.tab) ? channelColor(stylistUi.look, stylistUi.tab) : stylistUi.look[stylistUi.tab] || "").toLowerCase();
+  const swatches = options.map((value) => {
+    const swatch = typeof value === "string" && value.startsWith("#");
+    return el("button", {
+      type: "button",
+      class: picked === String(value).toLowerCase() ? "look-opt on" : "look-opt",
+      "data-stylist-value": value,
+      style: swatch ? "background:" + value : "",
+      "aria-label": String(value),
+      text: swatch ? "" : String(value),
+    });
+  });
+  if (CUSTOM_COLOR.has(stylistUi.tab)) {
+    const current = channelColor(stylistUi.look, stylistUi.tab);
+    const custom = !options.map((value) => String(value).toLowerCase()).includes(current);
+    const picker = el("input", { type: "color", value: /^#[0-9a-fA-F]{6}$/.test(current) ? current : "#000000" });
+    picker.addEventListener("input", (event) => {
+      const patch = { [stylistUi.tab]: event.target.value };
+      if (stylistUi.tab === "outfitPrimary") patch.outfitColor = event.target.value;
+      if (stylistUi.tab === "skin") patch.skin = nearestHex(LOOK_OPTIONS.skin, event.target.value);
+      stylistUi.look = sanitizeLook({ ...stylistUi.look, ...patch });
+    });
+    picker.addEventListener("change", () => renderStylistUi());
+    swatches.push(el("label", {
+      class: custom ? "look-opt custom on" : "look-opt custom",
+      style: custom ? "background:" + current : "",
+      text: "Custom",
+    }, picker));
+  }
+  const opts = $("stylist-opts");
+  opts.classList.toggle("three", options.length === 5);
+  fill(opts, swatches);
+  const bodyPick = $("stylist-body-pick");
+  if (bodyPick) {
+    // Permanent body choice: only offered once body layers are switched on.
+    bodyPick.classList.toggle("hidden", !BODY_LAYERS);
+    if (BODY_LAYERS) {
+      fill(bodyPick, BODY_IDS.map((id) => el("button", {
+        type: "button",
+        class: stylistUi.bodyId === id ? "on" : "",
+        "data-stylist-body": id,
+        text: id,
+      })));
+    }
+  }
+}
+
+function startStylistLoop() {
+  const canvas = $("stylist-stage");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cancelAnimationFrame(stylistUi.frame);
+  const loop = (ts) => {
+    if (!stylistOpen()) { stylistUi.open = false; return; }
+    stylistUi.frame = requestAnimationFrame(loop);
+    const cssW = canvas.clientWidth || 150;
+    const cssH = canvas.clientHeight || 190;
+    if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+    }
+    const k = cssH / 240;
+    ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+    const w = cssW / k;
+    ctx.clearRect(0, 0, w, 240);
+    ctx.fillStyle = "#31445c";
+    ctx.beginPath();
+    ctx.ellipse(w / 2, 208, 64, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const shown = classShowcase(S.me?.classId) || { cls: "Warrior", weapon: { id: "training-blade", tier: "starter" } };
+    const weapon = S.me?.weapon?.id && S.me?.weapon?.tier ? { id: S.me.weapon.id, tier: S.me.weapon.tier } : shown.weapon;
+    drawChibiLook(ctx, w / 2, 214, stylistUi.look, 2.1, ts / 1000, {
+      ...shown, weapon, worn: S.me?.worn || { hat: false, top: false, shoes: false }, poseName: "idle", ground: true,
+    });
+  };
+  stylistUi.frame = requestAnimationFrame(loop);
+}
+
+function openStylistPanel() {
+  const panel = $("stylist-panel");
+  if (!panel || !S.me?.classId) return;
+  const sheet = $("sheet");
+  if (sheet && !sheet.classList.contains("hidden")) closeSheet();
+  closeClassPanel();
+  stylistUi.look = sanitizeLook(S.me.look || DEFAULT_LOOK);
+  stylistUi.tab = stylistKeys()[0] || null;
+  stylistUi.bodyId = S.me.bodyId || S.me.classId;
+  stylistUi.saving = false;
+  panel.classList.remove("hidden");
+  stylistUi.open = true;
+  renderStylistUi();
+  startStylistLoop();
+  preloadFrames(S.me.classId).then(() => { if (stylistOpen()) renderStylistUi(); });
+}
+
+function closeStylistPanel() {
+  $("stylist-panel")?.classList.add("hidden");
+  stylistUi.open = false;
+  stylistUi.saving = false;
+  cancelAnimationFrame(stylistUi.frame);
+}
+
+function saveStylistLook() {
+  if (!stylistOpen()) return;
+  stylistUi.saving = true;
+  const msg = { t: "look", look: sanitizeLook(stylistUi.look) };
+  if (BODY_LAYERS && stylistUi.bodyId) msg.bodyId = stylistUi.bodyId;
+  send(msg);
+}
+
 function placeNpc() {
   const button = $("btn-npc");
   const spot = renderState.npc;
   if (!button) return;
-  if (!spot || !$("class-panel")?.classList.contains("hidden")) {
+  if (!spot || !$("class-panel")?.classList.contains("hidden") || stylistOpen()) {
     button.classList.add("hidden");
     return;
   }
@@ -1950,6 +2084,10 @@ function onMessage(msg) {
       show("game");
       return;
     }
+    if (stylistUi.saving) {
+      closeStylistPanel();
+      toast("Your new look is saved.");
+    }
     if (msg.player.classId) show("game");
   } else if (msg.t === "tick") applyTick(msg);
   else if (msg.t === "fx" && msg.kind === "swap") noteClassSwap(msg.id, msg.from, msg.to);
@@ -1990,6 +2128,7 @@ function onMessage(msg) {
     for (const button of $("job-grid").querySelectorAll("button")) button.disabled = false;
     loginStatus.textContent = msg.message || "";
     toast(msg.message);
+    stylistUi.saving = false;
   } else if (msg.t === "kicked" || msg.t === "bye") {
     if (msg.t === "kicked") {
       localStorage.removeItem(TOKEN_KEY);
@@ -2576,7 +2715,40 @@ $("friend-form")?.addEventListener("submit", (event) => {
   send({ t: "friend-ask", name });
   $("friend-name").value = "";
 });
-$("btn-npc").addEventListener("click", () => openClassPanel());
+$("btn-npc").addEventListener("click", () => {
+    if (renderState.npc?.id === "stylist") openStylistPanel();
+    else openClassPanel();
+  });
+$("stylist-cancel")?.addEventListener("click", () => closeStylistPanel());
+$("stylist-cancel-2")?.addEventListener("click", () => closeStylistPanel());
+$("stylist-save")?.addEventListener("click", () => saveStylistLook());
+$("stylist-random")?.addEventListener("click", () => {
+  stylistUi.look = randomLook();
+  renderStylistUi();
+});
+$("stylist-tabs")?.addEventListener("click", (event) => {
+  const key = event.target.dataset.stylistKey;
+  if (!key || !stylistKeys().includes(key)) return;
+  stylistUi.tab = key;
+  renderStylistUi();
+});
+$("stylist-opts")?.addEventListener("click", (event) => {
+  const value = event.target.closest("button")?.dataset.stylistValue;
+  if (!value || !stylistUi.tab) return;
+  const patch = { [stylistUi.tab]: value };
+  if (stylistUi.tab === "outfitPrimary") patch.outfitColor = value;
+  stylistUi.look = sanitizeLook({ ...stylistUi.look, ...patch });
+  renderStylistUi();
+});
+$("stylist-body-pick")?.addEventListener("click", (event) => {
+  const id = event.target.closest("button")?.dataset.stylistBody;
+  if (!BODY_LAYERS || !BODY_IDS.includes(id)) return;
+  stylistUi.bodyId = id;
+  renderStylistUi();
+});
+$("stylist-panel")?.addEventListener("click", (event) => {
+  if (event.target.id === "stylist-panel") closeStylistPanel();
+});
 $("class-close").addEventListener("click", () => closeClassPanel());
 $("class-panel").addEventListener("click", (event) => {
   if (event.target.id === "class-panel") closeClassPanel();

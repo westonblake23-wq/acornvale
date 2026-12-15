@@ -113,6 +113,30 @@
         <button id="btn-portal" class="portal-tap hidden" type="button">The Guild Hall</button>
         <button id="btn-chest" class="portal-tap hidden" type="button">Storage</button>
         <button id="btn-npc" class="portal-tap hidden" type="button">Class Master</button>
+        <div id="stylist-panel" class="class-panel stylist-panel hidden">
+          <div class="class-card">
+            <div class="class-head">
+              <h2>Stylist</h2>
+              <button id="stylist-cancel" class="panel-close" type="button">Cancel</button>
+            </div>
+            <p class="fine">Change your look for free.</p>
+            <div class="stylist-body">
+              <div class="look-stage-wrap">
+                <canvas id="stylist-stage" width="220" height="240"></canvas>
+              </div>
+              <div class="stylist-choices">
+                <div id="stylist-body-pick" class="stylist-body-pick hidden"></div>
+                <div id="stylist-tabs" class="look-tabs"></div>
+                <div id="stylist-opts" class="look-opts"></div>
+              </div>
+            </div>
+            <div class="look-bar stylist-bar">
+              <button id="stylist-random" class="ghost" type="button">Random</button>
+              <button id="stylist-cancel-2" class="ghost" type="button">Cancel</button>
+              <button id="stylist-save" class="primary" type="button">Save</button>
+            </div>
+          </div>
+        </div>
         <div id="class-panel" class="class-panel hidden">
           <div class="class-card">
             <div class="class-head">

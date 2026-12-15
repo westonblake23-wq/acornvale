@@ -131,7 +131,7 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
   // plus a small margin for lag between the last simulated step and the tap.
   function atClassMaster(player) {
     if (player.zoneId !== "guild") return false;
-    const npcs = MAPS.guild?.npcs || [];
+    const npcs = (MAPS.guild?.npcs || []).filter((npc) => npc.id === "class-master");
     if (!npcs.length) return false;
     ensureBody(player);
     const heroX = (player.body?.x || 0) + 13;
@@ -714,6 +714,17 @@ export async function start({ port = 0, dataDir, databaseUrl = process.env.DATAB
     if (msg.t === "look") {
       const player = must(ws);
       if (!player?.classId) return send(ws, { t: "err", message: "Pick a path first." });
+      // Same cleaning as the look picked at character creation (sanitizeLook). A missing look is refused
+      // instead of quietly resetting the hero to the default look.
+      if (!msg.look || typeof msg.look !== "object" || Array.isArray(msg.look)) {
+        return send(ws, { t: "err", message: "That look didn't come through. Try again." });
+      }
+      // Optional permanent body (Stylist body choice, only offered while BODY_LAYERS is on).
+      if (msg.bodyId !== undefined && msg.bodyId !== null && msg.bodyId !== "") {
+        const body = parseBodyChoice(msg.bodyId);
+        if (!body.ok) return send(ws, { t: "err", message: "Pick a warrior, mage, archer, or thief body." });
+        player.bodyId = body.bodyId;
+      }
       player.look = sanitizeLook(msg.look);
       player._dirty = true;
       send(ws, { t: "full", player: present(player), board: boardFor(player.nameKey) });

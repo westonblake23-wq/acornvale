@@ -96,7 +96,11 @@ function hall() {
     spawn: { x: 86, y: 446 },
     spawns: [],
     portals: [{ id: "out", x: 16, y: 392, w: 58, h: 94, to: "clover", label: "Way out" }],
-    npcs: [{ id: "class-master", name: "Class Master", x: 448, y: 360, w: 176, h: 126 }],
+    npcs: [
+      // The Stylist stands just left of the Class Master counter (same size and height).
+      { id: "stylist", name: "Stylist", x: 260, y: 360, w: 176, h: 126 },
+      { id: "class-master", name: "Class Master", x: 448, y: 360, w: 176, h: 126 },
+    ],
   };
 }
 

@@ -459,6 +459,75 @@ function drawDoor(ctx, portal, sign) {
   ctx.fillText(sign, x + w / 2, y - 23);
 }
 
+/** The Stylist counter: the Class Master desk drawn in code with a plum sign, teal robe and a mirror. */
+function drawStylistCounter(ctx, npc, now, low) {
+  const x = npc.x;
+  const deskY = 428;
+  const bob = low ? 0 : Math.sin(now / 520 + 1.3) * 1;
+  ctx.fillStyle = "#d9a6d0";
+  roundRect(ctx, x + 36, 292, 104, 24, 6);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#2a1426";
+  ctx.font = "700 12px Fredoka, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("Stylist", x + 88, 304);
+  ctx.strokeStyle = "#1a120e";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + 88, 316);
+  ctx.lineTo(x + 88, 338);
+  ctx.stroke();
+  const kx = x + 88;
+  ctx.fillStyle = "#f4efe6";
+  roundRect(ctx, kx - 16, 358 + bob, 32, 30, 8);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#2f7f86";
+  ctx.fillRect(kx - 16, 374 + bob, 32, 16);
+  ctx.fillStyle = "#f0c9a0";
+  ctx.beginPath();
+  ctx.arc(kx, 346 + bob, 13, 0, Math.PI * 2);
+  ctx.fill();
+  ink(ctx, 2);
+  ctx.fillStyle = "#6a3a5a";
+  ctx.beginPath();
+  ctx.arc(kx, 342 + bob, 13, Math.PI, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(kx - 14, 340 + bob, 4, 12);
+  ctx.fillStyle = "#1a1410";
+  ctx.fillRect(kx - 5, 346 + bob, 2, 2);
+  ctx.fillRect(kx + 3, 346 + bob, 2, 2);
+  // standing mirror on the desk
+  ctx.fillStyle = "#cfe6f2";
+  ctx.beginPath();
+  ctx.ellipse(x + 34, 404, 11, 17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#d8b25a";
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = "#8a5a32";
+  ctx.fillRect(x + 32, 418, 4, 10);
+  ctx.fillStyle = "#6b3e24";
+  roundRect(ctx, x + 10, deskY, npc.w - 20, 58, 8);
+  ctx.fill();
+  ink(ctx, 3);
+  ctx.fillStyle = "#8a5a32";
+  ctx.fillRect(x + 10, deskY, npc.w - 20, 8);
+  // comb and scissors on the desk
+  ctx.fillStyle = "#f6e7c1";
+  ctx.fillRect(x + npc.w - 52, deskY - 5, 22, 5);
+  ctx.strokeStyle = "#d0d6de";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + npc.w - 70, deskY - 2);
+  ctx.lineTo(x + npc.w - 58, deskY - 12);
+  ctx.moveTo(x + npc.w - 70, deskY - 12);
+  ctx.lineTo(x + npc.w - 58, deskY - 2);
+  ctx.stroke();
+}
+
 function drawClassCounter(ctx, npc, now, low) {
   const x = npc.x;
   const deskY = 428;
@@ -572,7 +641,7 @@ function drawScenery(ctx, zone, map, now, low, layout) {
   // Trees, gates, lanterns, and the hall walls come from world-bg.js.
   // The Class Master desk and the way out stay, because they are the hall's controls.
   if (zone?.id === "guild") {
-    for (const npc of map.npcs || []) drawClassCounter(ctx, npc, now, low);
+    for (const npc of map.npcs || []) (npc.id === "stylist" ? drawStylistCounter : drawClassCounter)(ctx, npc, now, low);
     for (const portal of map.portals || []) drawDoor(ctx, portal, "Way out");
   }
   if (zone?.id === "house") {
@@ -834,8 +903,12 @@ function draw(ctx, snap, now, view, cam, dt) {
     };
   }
   renderState.portal = portal;
+  let npcDist = Infinity;
   for (const npc of map.npcs || []) {
-    if (Math.abs(heroX - (npc.x + npc.w / 2)) > 190) continue;
+    const dist = Math.abs(heroX - (npc.x + npc.w / 2));
+    // With two counters side by side, offer the nearer one.
+    if (dist > 190 || dist >= npcDist) continue;
+    npcDist = dist;
     npcSpot = {
       id: npc.id,
       name: npc.name,
