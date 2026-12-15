@@ -906,14 +906,19 @@ function draw(ctx, snap, now, view, cam, dt) {
   let npcDist = Infinity;
   for (const npc of map.npcs || []) {
     const dist = Math.abs(heroX - (npc.x + npc.w / 2));
-    // With two counters side by side, offer the nearer one.
-    if (dist > 190 || dist >= npcDist) continue;
+    // With two counters side by side, offer the nearer one. The Stylist now stands nearer the way-out
+    // door, so its reach is shorter and its button never shows while using the exit.
+    const reach = npc.id === "stylist" ? 120 : 190;
+    if (dist > reach || dist >= npcDist) continue;
     npcDist = dist;
     npcSpot = {
       id: npc.id,
       name: npc.name,
-      x: npc.x - shot.x,
-      y: Math.max(96, npc.y - shot.y + drop - 36),
+      // Centred over the counter (button is at least 120 wide) and above its hanging sign (sign top is
+      // world y 292), so the button never covers the character behind the desk.
+      x: npc.x + npc.w / 2 - 60 - shot.x,
+      y: Math.max(96, 292 - 52 - shot.y + drop),
+      w: npc.w,
     };
   }
   renderState.npc = npcSpot;

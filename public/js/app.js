@@ -1667,23 +1667,24 @@ function startStylistLoop() {
   const loop = (ts) => {
     if (!stylistOpen()) { stylistUi.open = false; return; }
     stylistUi.frame = requestAnimationFrame(loop);
-    const cssW = canvas.clientWidth || 150;
-    const cssH = canvas.clientHeight || 190;
+    // Same preview size and drawing as the creation look screen (220x240, scale 1.55).
+    const cssW = 220;
+    const cssH = 240;
+    canvas.style.width = cssW + "px";
+    canvas.style.height = cssH + "px";
     if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
     }
-    const k = cssH / 240;
-    ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
-    const w = cssW / k;
-    ctx.clearRect(0, 0, w, 240);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
     ctx.fillStyle = "#31445c";
     ctx.beginPath();
-    ctx.ellipse(w / 2, 208, 64, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(110, 208, 64, 12, 0, 0, Math.PI * 2);
     ctx.fill();
     const shown = classShowcase(S.me?.classId) || { cls: "Warrior", weapon: { id: "training-blade", tier: "starter" } };
     const weapon = S.me?.weapon?.id && S.me?.weapon?.tier ? { id: S.me.weapon.id, tier: S.me.weapon.tier } : shown.weapon;
-    drawChibiLook(ctx, w / 2, 214, stylistUi.look, 2.1, ts / 1000, {
+    drawChibiLook(ctx, 110, 214, stylistUi.look, 1.55, ts / 1000, {
       ...shown, weapon, worn: S.me?.worn || { hat: false, top: false, shoes: false }, poseName: "idle", ground: true,
     });
   };
@@ -1732,8 +1733,12 @@ function placeNpc() {
   }
   button.classList.remove("hidden");
   button.textContent = spot.name || "Class Master";
-  button.style.left = `${Math.max(8, spot.x)}px`;
-  button.style.top = `${spot.y}px`;
+  const stageW = $("stage")?.clientWidth || window.innerWidth;
+  const half = Math.max(120, button.offsetWidth || 120) / 2;
+  // spot.x is the button's left edge for a 120px button centred on the counter; keep it on screen.
+  const left = Math.max(8 + half, Math.min(stageW - 8 - half, spot.x + 60));
+  button.style.left = (left - half) + "px";
+  button.style.top = spot.y + "px";
 }
 
 function placePortal() {

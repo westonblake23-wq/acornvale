@@ -43,7 +43,13 @@ test("the Stylist counter stands beside the Class Master in the Guild Hall", () 
   assert.equal(stylist.name, "Stylist");
   assert.equal(stylist.y, master.y);
   assert.ok(stylist.x + stylist.w <= master.x, "stylist is left of the class master, no overlap");
-  assert.ok(master.x - (stylist.x + stylist.w) <= 24, "stylist is right beside the class master");
+  assert.ok(stylist.x + stylist.w < master.x, "stylist stays on the left side of the class master");
+  // The shoji door painted on the guild wall spans about x 339-461: the counter must not overlap it.
+  assert.ok(stylist.x + stylist.w <= 339, "stylist does not overlap the shoji door on the wall");
+  // The way-out door (x 16-74) and the quest board above it (ends about x 150) stay clear.
+  const out = MAPS.guild.portals.find((d) => d.id === "out");
+  assert.ok(stylist.x >= out.x + out.w + 40 && stylist.x >= 150, "stylist is clear of the exit door and quest board");
+  assert.equal(stylist.x, 156);
 });
 
 test("saving a look at the Stylist: valid, invalid, and class/items unchanged", { timeout: 40000 }, async () => {

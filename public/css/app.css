@@ -532,8 +532,8 @@ header {
 .stylist-body .look-stage-wrap { flex: 0 0 auto; }
 .stylist-choices { flex: 1; min-width: 0; }
 #stylist-stage {
-  width: 150px;
-  height: 190px;
+  width: 220px;
+  height: 240px;
   background: #243044;
   border: 3px solid var(--line);
   border-radius: 18px;
@@ -545,7 +545,7 @@ header {
 .stylist-bar { padding-bottom: 4px; }
 @media (max-width: 420px) {
   .stylist-body { flex-direction: column; align-items: stretch; }
-  #stylist-stage { width: 120px; height: 150px; }
+  .stylist-body .look-stage-wrap { justify-content: center; }
 }
 .class-card {
   background: var(--bg);
