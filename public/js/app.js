@@ -627,14 +627,6 @@ function renderHero() {
   ];
   const root = $("hero-body");
   fill(root, [
-    me.playerNumber
-      ? el("button", {
-        type: "button",
-        class: "sheet-id",
-        text: `Player #${me.playerNumber}`,
-        onclick: () => copyPlayerNumber(me.playerNumber),
-      })
-      : null,
     el("div", { class: "summary" },
       el("div", {}, el("b", { text: classOf(me.classId)?.title || "" }), el("div", { class: "fine", text: me.tip || "" })),
       el("div", { class: "power" }, el("div", { class: "fine", text: "Power" }), el("b", { text: fmt(d?.power || 0) })),

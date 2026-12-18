@@ -1020,6 +1020,11 @@ nav {
     transform: none;
     max-width: min(220px, 30vw);
   }
-  .auto-toggle, .conn { top: calc(78px + env(safe-area-inset-top)); }
+  .conn { top: calc(78px + env(safe-area-inset-top)); }
+  /* Landscape header is short, so the old 78px put Auto on top of the XP label.
+     Sit Auto just under the header, and move the chat peek and combat log down with it. */
+  .auto-toggle { top: calc(110px + env(safe-area-inset-top)); }
+  .chat-peek { top: calc(162px + env(safe-area-inset-top)); }
+  .combat-log { top: calc(214px + env(safe-area-inset-top)); }
   .sheet-card { max-height: 92dvh; }
 }
