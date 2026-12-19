@@ -400,6 +400,70 @@ function rankLabel(hero) {
   return hero?.level ?? "";
 }
 
+function plateSize(ctx, name, level, elite) {
+  ctx.save();
+  ctx.font = `700 11px ${FONT}`;
+  const nameW = ctx.measureText(name).width + 16;
+  ctx.font = `700 9px ${FONT}`;
+  const levelW = level === "" ? 0 : ctx.measureText(`Lv ${level}`).width + 16;
+  ctx.restore();
+  return { w: Math.min(176, Math.max(nameW, levelW)), h: elite ? 26 : 22 };
+}
+
+// Name tags that would overlap are slid sideways so each one can be read, and a
+// monster tag that lands on the hero or the hero's own tag is moved off to the side.
+// Tags keep their place when nothing overlaps, so a lone monster looks exactly as before.
+function layoutPlates(ctx, plates, heroBox) {
+  const gap = 4;
+  for (const p of plates) Object.assign(p, plateSize(ctx, p.name, p.level, p.elite));
+  const rect = (p) => ({ x: p.x - p.w / 2, y: p.y, w: p.w, h: p.h });
+  const hits = (a, b) => a.x < b.x + b.w + gap && b.x < a.x + a.w + gap && a.y < b.y + b.h + gap && b.y < a.y + a.h + gap;
+
+  if (heroBox) {
+    for (const p of plates) {
+      if (p.kind === "self") continue;
+      for (let guard = 0; guard < 6 && hits(rect(p), heroBox); guard += 1) {
+        const left = heroBox.x - gap - p.w / 2;
+        const right = heroBox.x + heroBox.w + gap + p.w / 2;
+        p.x = Math.abs(p.x - left) <= Math.abs(right - p.x) ? left : right;
+      }
+    }
+  }
+
+  for (let pass = 0; pass < 16; pass += 1) {
+    let moved = false;
+    const order = [...plates].sort((a, b) => a.x - b.x || a.y - b.y);
+    for (let i = 0; i < order.length; i += 1) {
+      for (let j = i + 1; j < order.length; j += 1) {
+        const a = order[i];
+        const b = order[j];
+        if (!hits(rect(a), rect(b))) continue;
+        const need = (a.w + b.w) / 2 + gap - (b.x - a.x);
+        const push = Math.max(need, 1);
+        if (a.kind === "self") b.x += push;
+        else if (b.kind === "self") a.x -= push;
+        else {
+          a.x -= push / 2;
+          b.x += push / 2;
+        }
+        moved = true;
+      }
+    }
+    // A sideways slide can land a monster tag back on the hero, so clear that again.
+    if (heroBox) {
+      for (const p of plates) {
+        if (p.kind === "self") continue;
+        if (!hits(rect(p), heroBox)) continue;
+        const left = heroBox.x - gap - p.w / 2;
+        const right = heroBox.x + heroBox.w + gap + p.w / 2;
+        p.x = Math.abs(p.x - left) <= Math.abs(right - p.x) ? left : right;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 function plate(ctx, x, y, name, level, elite) {
   ctx.save();
   ctx.font = `700 11px ${FONT}`;
@@ -939,21 +1003,39 @@ function draw(ctx, snap, now, view, cam, dt) {
   };
   drawPlatformLayer(ctx, map, zone, now, { ...deck, layer: "world" });
   globalThis.ElementFX?.beginFrame?.();
-  for (const mob of snap.mobs || []) {
-    drawMonster(ctx, mob, now);
-    plate(ctx, mob.x + mob.w / 2, mob.y - 28, mob.name, mob.elite ? "!" : "", mob.elite);
-    bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
-  }
-  const space = { w: view.w, h: view.h, camX: shot.x, camY: shot.y - drop };
-  // Keep the name stack on screen when the hero stands on a high shelf.
   const fitTag = (worldY, above = 0) => {
     const screen = worldY - above - shot.y + drop;
     return screen < 8 ? worldY + (8 - screen) : worldY;
   };
+  const plates = [];
+  for (const mob of snap.mobs || []) {
+    plates.push({ kind: "mob", mob, x: mob.x + mob.w / 2, y: mob.y - 28, name: mob.name, level: mob.elite ? "!" : "", elite: !!mob.elite });
+  }
+  for (const hero of snap.others || []) {
+    plates.push({ kind: "other", hero, x: hero.x + 13, y: fitTag(heroTagY(hero), hero.bubble ? 24 : 0), name: hero.name, level: rankLabel(hero), elite: false });
+  }
+  const selfPlate = { kind: "self", x: self.x + 13, y: fitTag(heroTagY(self), self.bubble ? 24 : 0), name: self.name, level: rankLabel(self), elite: false };
+  plates.push(selfPlate);
+  {
+    const size = plateSize(ctx, selfPlate.name, selfPlate.level, false);
+    // Keep monster tags off the hero's tag, health bar, and body.
+    const boxTop = Math.min(selfPlate.y, heroTopY(self));
+    const boxBottom = Math.max(selfPlate.y + size.h + 9, self.y + 40);
+    const half = Math.max(size.w / 2, 34);
+    layoutPlates(ctx, plates, { x: selfPlate.x - half, y: boxTop, w: half * 2, h: boxBottom - boxTop });
+  }
+  for (const mob of snap.mobs || []) {
+    drawMonster(ctx, mob, now);
+    bar(ctx, mob.x, mob.y - 8, mob.w, mob.maxHp ? mob.hp / mob.maxHp : 0, mob.elite ? "#ffd56a" : "#ff8fb3");
+  }
+  // Monster tags are drawn after every monster, so a nearby monster never covers a tag.
+  for (const p of plates) if (p.kind === "mob") plate(ctx, p.x, p.y, p.name, p.level, p.elite);
+  const space = { w: view.w, h: view.h, camX: shot.x, camY: shot.y - drop };
   for (const hero of snap.others || []) {
     paintHero(ctx, hero, now, snap.effects, space, snap.zone?.id);
-    const tag = fitTag(heroTagY(hero), hero.bubble ? 24 : 0);
-    plate(ctx, hero.x + 13, tag, hero.name, rankLabel(hero), false);
+    const tag = (plates.find((p) => p.kind === "other" && p.hero === hero) || {}).y ?? heroTagY(hero);
+    const tagX = (plates.find((p) => p.kind === "other" && p.hero === hero) || {}).x ?? hero.x + 13;
+    plate(ctx, tagX, tag, hero.name, rankLabel(hero), false);
     if (hero.bubble) {
       ctx.font = `700 11px ${FONT}`;
       ctx.textAlign = "center";
@@ -978,7 +1060,7 @@ function draw(ctx, snap, now, view, cam, dt) {
     ctx.stroke();
     ctx.restore();
   }
-  const selfTag = fitTag(heroTagY(self), self.bubble ? 24 : 0);
+  const selfTag = selfPlate.y;
   drawPlatformLayer(ctx, map, zone, now, { ...deck, layer: "front" });
   plate(ctx, self.x + 13, selfTag, self.name, rankLabel(self), false);
   bar(ctx, self.x, selfTag + 24, 26, self.maxHp ? self.hp / self.maxHp : 0, "#ff5d7a");
